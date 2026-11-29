@@ -361,6 +361,36 @@ class RetroFollowUpWordingTests(unittest.TestCase):
         self.assertTrue((self.references / "execution-changes.md").is_file())
 
 
+class ReadmeReleaseEntryTests(unittest.TestCase):
+    """The root README carries a 0.44.0 entry above 0.43.0 that names each retro candidate once."""
+
+    def readme(self) -> str:
+        return (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+    def test_the_044_entry_sits_directly_above_043_inside_releases(self) -> None:
+        text = self.readme()
+        self.assertEqual(text.count("\n## Releases\n"), 1)
+        releases = text[text.index("\n## Releases\n"):]
+        headings = re.findall(r"^### (\d+\.\d+\.\d+) .+$", releases, re.MULTILINE)
+        self.assertEqual(headings[:2], ["0.44.0", "0.43.0"])
+        self.assertEqual(headings.count("0.44.0"), 1)
+        sections = re.findall(r"^## (.+)$", text, re.MULTILINE)
+        self.assertEqual(
+            sections,
+            ["Install through a marketplace", "Python", "Development from a clone", "Releases", "Checks"],
+            "the entry adds no section",
+        )
+
+    def test_the_044_entry_names_c1_to_c12_once_each(self) -> None:
+        text = self.readme()
+        start = text.index("### 0.44.0 ")
+        end = text.index("### 0.43.0 ")
+        self.assertLess(start, end)
+        self.assertEqual(text[start:end].count("\n### "), 0)
+        tags = re.findall(r"\(c(\d+)\)", text[start:end])
+        self.assertEqual(sorted(tags, key=int), [str(n) for n in range(1, 13)])
+
+
 if __name__ == "__main__":
     unittest.main()
 
