@@ -3823,6 +3823,16 @@ class TestTaskWorktree:
         with pytest.raises(WorkspaceError, match=pattern):
             gates.task_worktree(state, task_plan("T01"), base)
 
+    def test_the_missing_target_remedy_says_the_entry_is_removed_first(self, tmp_path: Path) -> None:
+        state, repo, clone, base = two_worktrees(tmp_path)
+        touch(clone)
+        shutil.rmtree(repo)
+        with pytest.raises(WorkspaceError) as caught:
+            gates.task_worktree(state, task_plan("T01"), base)
+        assert str(caught.value).endswith(
+            "The missing entry is removed first; then restore it or record another target"
+        ), str(caught.value)
+
     def test_a_present_target_or_a_lone_additional_is_unchanged_by_the_missing_target_check(
         self, tmp_path: Path
     ) -> None:

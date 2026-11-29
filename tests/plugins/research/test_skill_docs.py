@@ -313,5 +313,27 @@ class ShellPortabilityNoteTests(unittest.TestCase):
         self.assertIn("grep -e", self.text)
 
 
+class RetroFollowUpWordingTests(unittest.TestCase):
+    """T03: the gates refusal list holds every cause, and the planning review points to the change procedure."""
+
+    references = PLUGINS_DIR / "research" / "skills" / "project" / "references"
+
+    def test_the_gates_refusal_cause_list_holds_the_worktree_causes(self) -> None:
+        text = (self.references / "gates.md").read_text(encoding="utf-8")
+        refusal = text.split("## Refusal", 1)[1].split("\n## ", 1)[0]
+        for cause in ("gates-missing-worktree", "gates-no-base"):
+            self.assertIn(f"`{cause}`", refusal)
+        self.assertIn("removed first", refusal)
+
+    def test_the_planning_review_restores_the_execution_changes_sentence(self) -> None:
+        text = " ".join((self.references / "planning-review.md").read_text(encoding="utf-8").split())
+        self.assertIn(
+            "For changes during execution follow [execution-changes.md](execution-changes.md): "
+            "revised agreement does not itself update assignments or make old evidence applicable.",
+            text,
+        )
+        self.assertTrue((self.references / "execution-changes.md").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

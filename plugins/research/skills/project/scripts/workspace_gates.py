@@ -400,8 +400,8 @@ def task_worktree(state: dict[str, Any], task: dict[str, Any], base_commit: str)
     missing = _missing_target(state) if found else None
     if missing:
         raise WorkspaceError(
-            f"gates-missing-worktree: the recorded target worktree {missing} is missing on disk; "
-            "restore it or record another target"
+            f"gates-missing-worktree: the recorded target worktree {missing} is missing on disk. "
+            "The missing entry is removed first; then restore it or record another target"
         )
     if len(found) < 2:
         return Path(found[0]["path"]) if found else None

@@ -38,8 +38,14 @@ worktree may be recorded from a repository subdirectory.
 `correct`, backfill). The message names the cause: `gates-not-approved`,
 `gate-not-run`, `gate-failed`, `gates-stale`, `gates-source-changed`, `bypass-added`,
 `floor-lowered`, `coverage-missing`, `gates-subdirectory`, `gates-no-repository`,
-`gates-snapshot` or `gates-not-code-task`. A change to the tree after a run makes it stale.
-Floors: diff coverage 90%, complexity 10 per touched function.
+`gates-snapshot`, `gates-not-code-task`, `gates-missing-worktree` or `gates-no-base`. A change to
+the tree after a run makes it stale. Floors: diff coverage 90%, complexity 10 per touched function.
+
+- `gates-missing-worktree`: the recorded `target` worktree is missing on disk while another
+  candidate exists. The missing entry is removed first; then restore the worktree or record another
+  target.
+- `gates-no-base`: no recorded worktree holds the approved base commit. Approve the gates again in
+  the worktree that holds the work.
 
 `gate-run` refuses a task that is not a code task. Once a task has
 started, its outputs and effect are locked, even after it goes back to TODO. To change them, skip
