@@ -27,6 +27,7 @@ from workspace_lib import (
     commit_state,
     coordinator_enabled,
     delivery_rules,
+    design_file_hints,
     has_target_rules,
     load_json,
     modes_enabled,
@@ -206,7 +207,7 @@ def _result(
         # An assignment is the moment before the first write, which is exactly when a repository
         # target without a recorded worktree has to be noticed.
         result["worktree"] = worktree_status(state)
-        result["warnings"] = list(result["worktree"]["warnings"])
+        result["warnings"] = [*result["worktree"]["warnings"], *design_file_hints(project_dir, selected)]
     return result
 
 

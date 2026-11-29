@@ -1877,6 +1877,41 @@ def verification_order_warnings(tasks: object) -> "list[str]":
     return found
 
 
+DESIGN_PATH_SPAN = re.compile(r"`([^`]+)`")
+DESIGN_PATH = re.compile(r"[\w.-]+(/[\w.-]+)*\.[A-Za-z0-9]{1,5}")
+DESIGN_VERSION = re.compile(r"[\d.]+")
+
+
+def design_file_hints(project_dir: Path, task: "dict[str, Any]") -> "list[str]":
+    """Warn when the design names a file for `task` that the task does not list among its outputs.
+
+    Only the `Module and files` cell of the `Implementation status` row whose first cell is the task
+    id is read, so a bare name or a version in the deviation cell never warns. Matching is by text and
+    exact path equality, so it is a warning and never an error; a missing file, section, row or path
+    gives no hint. The wording does not assume a lock: a project without gates does not lock outputs.
+    """
+    task_id = task.get("id")
+    try:
+        text = (project_dir / DESIGN_DOCUMENT).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return []
+    section = _design_section_text(text, DESIGN_STATUS_SECTION)
+    if section is None or not isinstance(task_id, str):
+        return []
+    rows = [line.strip().strip("|").split("|") for line in section.splitlines() if line.strip().startswith("|")]
+    spans = [span for row in rows if len(row) > 1 and row[0].strip().strip("`") == task_id
+             for span in DESIGN_PATH_SPAN.findall(row[1])]
+    named = [span for span in dict.fromkeys(spans)
+             if DESIGN_PATH.fullmatch(span) and not DESIGN_VERSION.fullmatch(span) and span != DESIGN_DOCUMENT]
+    return [
+        f"task {task_id}: {DESIGN_DOCUMENT} names {path} for {task_id}, which is not among its outputs; if this "
+        "project locks outputs at the first start (a gated project does), skip the task and add a new one that "
+        "lists the file; otherwise add the file to the task's outputs"
+        for path in named
+        if path not in _output_paths(task)
+    ]
+
+
 PROJECT_REFERENCE = re.compile(r"\b\d{4}-\d{2}-\d{2}-\d{3}\b")
 
 

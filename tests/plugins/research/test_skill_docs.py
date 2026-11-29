@@ -363,3 +363,30 @@ class RetroFollowUpWordingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkerBriefTests(unittest.TestCase):
+    """The worker brief template exists, is linked from both documents that send a coordinator to it."""
+
+    project = PLUGINS_DIR / "research" / "skills" / "project"
+
+    def test_the_brief_exists_and_states_its_rules(self) -> None:
+        text = (self.project / "references" / "worker-brief.md").read_text(encoding="utf-8")
+        flat = " ".join(text.split())
+        self.assertIn("```text", text)
+        for field in ("Task:", "Roots:", "Write scope:", "Read first:", "Failing-first tests:", "Rules:",
+                      "Do not:", "Checks:", "Report:"):
+            self.assertIn(field, text)
+        measure = "uv run ruff check --isolated --select C901 --config 'lint.mccabe.max-complexity=10'"
+        self.assertIn(f"{measure} --ignore-noqa <file>", flat)
+        self.assertIn("`task_operation` is 30", flat)
+        self.assertIn("git grep", flat)
+        self.assertIn("uv run pytest -q", flat)
+
+    def test_task_workers_and_skill_link_the_brief(self) -> None:
+        workers = (self.project / "references" / "task-workers.md").read_text(encoding="utf-8")
+        skill = (self.project / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Write the brief from [worker-brief.md](worker-brief.md).", " ".join(workers.split()))
+        self.assertIn("[worker-brief.md](references/worker-brief.md)", skill)
+        self.assertIn("[task-workers.md](references/task-workers.md), [worker-brief.md](references/worker-brief.md))",
+                      " ".join(skill.split()))
