@@ -165,7 +165,7 @@ FIELDS = {
     },
     "retarget": {"delivery_target", "reason", "confirmation"},
     "settings": {"review_risk", "review_fallback", "options", "confirmation"},
-    "gates": {"operation", "commands", "confirmation", "reason", "kinds"},
+    "gates": {"operation", "commands", "remove", "confirmation", "reason", "kinds"},
     "correct": {"task", "replacement", "reason", "continuation"},
     "reconcile": {"patch", "decision", "continuation"},
     "worker-event": set(WORKER_EVENT_FIELDS),
@@ -206,7 +206,7 @@ RETARGET_REQUIRED = frozenset({"confirmation", "delivery_target", "reason"})
 SETTINGS_REQUIRED = frozenset({"confirmation"})
 GATES_REQUIRED = frozenset({"confirmation", "operation"})
 GATES_REQUIRED_BY = {
-    "operation=approve": frozenset({"commands"}),
+    "operation=approve": frozenset(),
     "operation=waive": frozenset({"kinds", "reason"}),
 }
 CONFIRM_REQUIRED_BY = {

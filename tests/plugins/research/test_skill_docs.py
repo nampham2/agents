@@ -325,6 +325,32 @@ class RetroFollowUpWordingTests(unittest.TestCase):
             self.assertIn(f"`{cause}`", refusal)
         self.assertIn("removed first", refusal)
 
+    def test_the_gates_cautions_state_the_line_coverage_rule(self) -> None:
+        text = (self.references / "gates.md").read_text(encoding="utf-8")
+        cautions = " ".join(text.split("## Cautions", 1)[1].split("\n## ", 1)[0].split())
+        for phrase in (
+            "`--cov-fail-under=0`",
+            "line coverage",
+            "branches not counted",
+            "the maximum of every `fail_under` and `--cov-fail-under`",
+            "can raise the floor and never lowers it",
+            "stricter than pytest and coverage",
+        ):
+            self.assertIn(phrase, cautions)
+
+    def test_the_gates_doc_documents_remove(self) -> None:
+        text = (self.references / "gates.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| `gates` |"))
+        self.assertIn("`remove`", row)
+        cautions = " ".join(text.split("## Cautions", 1)[1].split("\n## ", 1)[0].split())
+        for phrase in (
+            "`remove` drops approved commands by id",
+            "Earlier runs read `gates-stale`",
+            "unless a waiver covers the kind",
+            "keeps `base_commit` and `sources`",
+        ):
+            self.assertIn(phrase, cautions)
+
     def test_the_planning_review_restores_the_execution_changes_sentence(self) -> None:
         text = " ".join((self.references / "planning-review.md").read_text(encoding="utf-8").split())
         self.assertIn(

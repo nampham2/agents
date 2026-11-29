@@ -12,7 +12,7 @@ Send each with `research-project workflow <project-dir> <action> -`. Add `--sche
 | Action | Input | Result |
 | --- | --- | --- |
 | `gate-discover` | `{}` | Candidate commands and source files from the target repository. Writes nothing. |
-| `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format`. `waive` adds `kinds` and `reason`. |
+| `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format`, and `remove`, a list of command ids to drop; one of the two is needed. `waive` adds `kinds` and `reason`. |
 | `gate-run` | `task` | Runs the approved commands, the diff scan, diff coverage and complexity. Writes `observability/<task>.json` and a finding. |
 
 `gate-run` needs no `expected_revision`; `gates` does.
@@ -70,7 +70,21 @@ finished before approval and a `no-repository` project are exempt.
 - The diff scan reads string literals, so fixture lines holding `noqa` or `type: ignore` trip
   `bypass-added`. A changed `.gitattributes` trips it too. Only `typing.cast` and `cast` imported
   from `typing` or `typing_extensions` are caught. `cast (x, y)` and re-exports pass.
+- `remove` drops approved commands by id and replaces `approval`. Earlier runs read `gates-stale`.
+  An unknown or repeated id, an id also in `commands`, or `remove` on `waive` is refused. A removal
+  that leaves `lint`, `types` or `tests` with no command is refused unless a waiver covers the
+  kind; replace the command in the same call instead. A remove-only call keeps `base_commit` and
+  `sources`.
 - An approved `--no-cov`, `-p no:cov` or own `--cov-report=json` is refused.
+- The runner measures branches and adds its own `--cov-fail-under=0` after the approved arguments,
+  so pytest-cov never fails on its branch-inclusive total. It judges the repository's own floor
+  afterwards on line coverage: covered lines over statements, branches not counted. No floor
+  anywhere means no coverage failure.
+- The floor is the maximum of every `fail_under` and `--cov-fail-under` it finds: the coverage
+  tables, pytest `addopts`, the approved command, and files named by `-c`, `-o` or `--cov-config`.
+  An approved `--cov-fail-under=N` can raise the floor and never lowers it. This is stricter than
+  pytest and coverage, which read one file and let a command-line value win. A floor that cannot be
+  read, or is not a number from 0 to 100, fails the run.
 
 ## Limits
 

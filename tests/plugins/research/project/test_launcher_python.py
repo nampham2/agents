@@ -261,7 +261,9 @@ def test_the_gate_actions_print_their_schema_through_both_launchers(surface: Pat
     assert schema["action"] == action
     if action == "gates":
         variants = schema["required_by"]
-        assert {"commands", "confirmation"} <= set(variants["operation=approve"])
+        assert {"confirmation"} <= set(variants["operation=approve"])
+        assert "commands" not in variants["operation=approve"]
+        assert "remove" in schema["allowed"]
         assert {"kinds", "reason", "confirmation"} <= set(variants["operation=waive"])
         assert "commands" not in variants["operation=waive"]
         assert {"operation", "id", "expected_revision", "confirmation"} <= set(schema["required"])
