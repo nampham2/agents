@@ -2108,6 +2108,27 @@ def floor_project(tmp_path: Path, files: "dict[str, str]", argv: "list[str] | No
 
 
 class TestGateRunLineFloor:
+    @pytest.mark.parametrize(
+        ("variable", "value", "files"),
+        [
+            ("PYTEST_ADDOPTS", "--cov-fail-under=100", {}),
+            ("COVERAGE_RCFILE", "rc.ini", {"rc.ini": "[report]\nfail_under = 100\n"}),
+        ],
+    )
+    def test_a_floor_from_the_environment_reaches_a_full_gate_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str, files: "dict[str, str]"
+    ) -> None:
+        monkeypatch.setenv(variable, value)
+        project, repo = floor_project(tmp_path, {"app.py": LINE_GAP, **files})
+        (repo / "other.py").write_text("def h():\n    return 1\n", encoding="utf-8")
+        (repo / "tests/test_app.py").write_text(
+            "from app import f\nfrom other import h\n\n\ndef test_f():\n    assert f(1) == 1\n    assert h() == 1\n",
+            encoding="utf-8",
+        )
+        result = run_gates(project)
+        assert result["passed"] is False
+        assert any("below the repository floor 100" in item for item in result["failures"]), result["failures"]
+
     def test_a_floor_of_100_passes_when_every_line_is_covered_and_one_branch_is_not(self, tmp_path: Path) -> None:
         project, repo = floor_project(
             tmp_path, {"pyproject.toml": FLOOR_100, "app.py": BRANCHY, "tests/test_app.py": BRANCHY_TEST}
@@ -2160,6 +2181,13 @@ class TestGateRunLineFloor:
         result = run_gates(project)
         assert result["passed"] is False
         assert any("below the repository floor 100" in item for item in result["failures"]), result["failures"]
+
+
+@pytest.fixture(autouse=True)
+def _clean_ambient_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The floor reader and the gate runs see the environment: a developer's own options must not leak in."""
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.delenv("COVERAGE_RCFILE", raising=False)
 
 
 def write_files(repo: Path, files: "dict[str, str]") -> None:
@@ -2294,6 +2322,146 @@ class TestRepoFailUnder:
     def test_pyproject_keeps_only_the_prefixed_coverage_table(self, tmp_path: Path) -> None:
         write_files(tmp_path, {"pyproject.toml": "[report]\nfail_under = 99\n"})
         assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            (".coveragerc", "[coverage:report]\nfail_under = 90\n"),
+            (".coveragerc.toml", "[tool.coverage.report]\nfail_under = 90\n"),
+        ],
+    )
+    def test_a_default_own_coverage_file_reads_both_spellings(self, tmp_path: Path, name: str, text: str) -> None:
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 90.0
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("setup.cfg", "[report]\nfail_under = 99\n"),
+            ("tox.ini", "[report]\nfail_under = 99\n"),
+            ("pyproject.toml", "[report]\nfail_under = 99\n"),
+        ],
+    )
+    def test_a_probed_coverage_file_reads_only_the_prefixed_spelling(
+        self, tmp_path: Path, name: str, text: str
+    ) -> None:
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("ci/pyproject.toml", "[report]\nfail_under = 93\n"),
+            ("ci/setup.cfg", "[report]\nfail_under = 93\n"),
+            ("ci/tox.ini", "[report]\nfail_under = 93\n"),
+            ("ci/cov.ini", "[coverage:report]\nfail_under = 93\n"),
+            ("ci/rc", "[coverage:report]\nfail_under = 93\n"),
+        ],
+    )
+    def test_a_named_coverage_file_is_its_own_and_reads_both_spellings(
+        self, tmp_path: Path, name: str, text: str
+    ) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-config", name]) == 93.0
+
+    def test_coverage_rcfile_is_its_own_file_and_reads_both_spellings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_files(
+            tmp_path, {"rc.cfg": "[coverage:report]\nfail_under = 95\n", "p.toml": "[report]\nfail_under = 96\n"}
+        )
+        monkeypatch.setenv("COVERAGE_RCFILE", "rc.cfg")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 95.0
+        monkeypatch.setenv("COVERAGE_RCFILE", "p.toml")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 96.0
+
+    @pytest.mark.parametrize(
+        "files",
+        [
+            {"pytest.ini": "[pytest]\naddopts = --cov-config=ci/c.ini\n"},
+            {"pytest.ini": "[pytest]\naddopts = --cov-config ci/c.ini\n"},
+            {"pyproject.toml": "[tool.pytest]\naddopts = ['-q', '--cov-config=ci/c.ini']\n"},
+        ],
+    )
+    def test_a_cov_config_carried_in_config_addopts_is_followed(self, tmp_path: Path, files: "dict[str, str]") -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {**files, "ci/c.ini": "[report]\nfail_under = 93\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 93.0
+
+    def test_a_cov_config_carried_in_an_override_of_addopts_is_followed(self, tmp_path: Path) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {"ci/c.ini": "[report]\nfail_under = 93\n"})
+        argv = ["pytest", "-o", "addopts=--cov-config=ci/c.ini"]
+        assert gates.repo_fail_under(tmp_path, argv) == 93.0
+
+    def test_a_cov_config_carried_in_pytest_addopts_is_followed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {"ci/c.ini": "[report]\nfail_under = 93\n"})
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-q --cov-config=ci/c.ini")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 93.0
+        monkeypatch.setenv("PYTEST_ADDOPTS", "--cov-config=ci/gone.ini")
+        with pytest.raises(ValueError, match="does not exist"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+
+    def test_a_config_file_and_an_override_in_pytest_addopts_are_followed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """pytest prepends `PYTEST_ADDOPTS` to the arguments before it picks the config file."""
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {"ci/p.ini": "[pytest]\naddopts = --cov-fail-under=92\n"})
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-c ci/p.ini")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 92.0
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-o addopts=--cov-fail-under=91")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 91.0
+
+    def test_a_dash_c_inside_config_addopts_is_not_followed(self, tmp_path: Path) -> None:
+        """pytest has picked its config file before it expands the file's addopts, so a `-c` there does nothing."""
+        write_files(tmp_path, {"pytest.ini": "[pytest]\naddopts = -c gone.ini -o addopts=--cov-fail-under=99\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    @pytest.mark.parametrize("name", ["ci/p.cfg", "ci/setup.cfg", "ci/p.ini"])
+    def test_any_cfg_given_to_dash_c_reads_the_tool_pytest_section(self, tmp_path: Path, name: str) -> None:
+        (tmp_path / "ci").mkdir()
+        section = "pytest" if name.endswith(".ini") else "tool:pytest"
+        write_files(tmp_path, {name: f"[{section}]\naddopts = --cov-fail-under=92\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "-c", name]) == 92.0
+
+    def test_a_cfg_given_to_dash_c_does_not_read_a_plain_pytest_section(self, tmp_path: Path) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {"ci/p.cfg": "[pytest]\naddopts = --cov-fail-under=92\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "-c", "ci/p.cfg"]) is None
+
+    @pytest.mark.parametrize(
+        ("argv", "addopts"),
+        [
+            (["pytest", "--cov-config=ci/c.ini"], ""),
+            (["pytest", "-o", "addopts=--cov-config=ci/c.ini"], ""),
+            (["pytest"], "--cov-config=ci/c.ini"),
+        ],
+    )
+    def test_coverage_rcfile_is_ignored_when_a_cov_config_is_given(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: "list[str]", addopts: str
+    ) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(
+            tmp_path, {"ci/c.ini": "[report]\nfail_under = 93\n", "stale.ini": "[report]\nfail_under = 99\n"}
+        )
+        monkeypatch.setenv("COVERAGE_RCFILE", "stale.ini")
+        monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
+        assert gates.repo_fail_under(tmp_path, argv) == 93.0
+        monkeypatch.setenv("COVERAGE_RCFILE", "gone.ini")
+        assert gates.repo_fail_under(tmp_path, argv) == 93.0
+
+    def test_coverage_rcfile_still_counts_beside_the_default_cov_config_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """pytest-cov's own default is `.coveragerc`, which coverage treats as no name at all."""
+        write_files(tmp_path, {"rc.ini": "[report]\nfail_under = 95\n"})
+        monkeypatch.setenv("COVERAGE_RCFILE", "rc.ini")
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-config=.coveragerc"]) == 95.0
 
     def test_an_empty_argument_never_matches_an_option_with_no_short_name(self) -> None:
         assert gates._option_values([""], "", "--cov-fail-under") == []

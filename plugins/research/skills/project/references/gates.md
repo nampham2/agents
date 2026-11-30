@@ -89,16 +89,26 @@ finished before approval and a `no-repository` project are exempt.
 - Where the floor is read from, in the repository root: `fail_under` of `.coveragerc`,
   `.coveragerc.toml`, `setup.cfg`, `tox.ini` and `pyproject.toml`; `addopts` of `pyproject.toml`,
   `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini` and `setup.cfg`. Also read:
-  `-c` or `--config-file`, `--cov-config` and `-o addopts=...` in the approved command, and
-  `PYTEST_ADDOPTS` and `COVERAGE_RCFILE` in the environment the runner passes to the command. A
-  `pyproject.toml` takes `[tool.coverage.report]`, `[tool.pytest]` and `[tool.pytest.ini_options]`;
-  another coverage TOML file takes `[report]` or `[tool.coverage.report]`; `pytest.toml` and
-  `.pytest.toml` take `[pytest]`; any other pytest TOML file named by `-c` is read like
-  `pyproject.toml`. A named file that is missing or unreadable fails the run.
-- Not read: a floor in a config the test code loads at runtime (a `conftest.py` or plugin
-  that changes the options, `pytest.main` arguments in code), a pytest `-c` or `-o` carried only in
-  `PYTEST_ADDOPTS`, the `--cov-fail-under` of a `-p` plugin, and a config file in a parent or
-  `rootdir` directory other than the repository root. Such a floor is neither enforced nor refused.
+  `-c` or `--config-file`, `--cov-config` and `-o addopts=...` in the approved command;
+  `--cov-config` in any `addopts`; `-c` and `-o addopts=...` in `PYTEST_ADDOPTS`, as pytest takes
+  them; and `PYTEST_ADDOPTS` and `COVERAGE_RCFILE` in the environment the runner passes to the
+  command. `COVERAGE_RCFILE` counts only when no `--cov-config` names another file.
+- Section spelling follows the role of the coverage file. A file coverage is told to use is its
+  own and takes both spellings: `.coveragerc`, `.coveragerc.toml`, a `--cov-config` file and the
+  `COVERAGE_RCFILE` file, even one named `pyproject.toml`, `setup.cfg` or `tox.ini`. They take
+  `[report]` or `[coverage:report]`, and a TOML file `[report]` or `[tool.coverage.report]`. A file
+  coverage only probes (`pyproject.toml`, `setup.cfg`, `tox.ini`) takes the prefixed table alone.
+  For pytest, `pyproject.toml` and any other TOML file named by `-c` take `[tool.pytest]` and
+  `[tool.pytest.ini_options]`; `pytest.toml` and `.pytest.toml` take `[pytest]`; any `.cfg` file
+  takes `[tool:pytest]`; other files take `[pytest]`. A named file that is missing or unreadable
+  fails the run.
+- Not read: a pytest config in a child directory chosen by a positional path argument (pytest
+  searches upward from that path, this reader opens only the repository root); a `-c` or `-o`
+  inside a config file's own `addopts` (pytest has picked its file by then); a floor in a config
+  the test code loads at runtime (a `conftest.py` or plugin that changes the options,
+  `pytest.main` arguments in code); the `--cov-fail-under` of a `-p` plugin; and a config file in a
+  parent or `rootdir` directory other than the repository root. Such a floor is neither enforced
+  nor refused.
 
 ## Limits
 
