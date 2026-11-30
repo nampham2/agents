@@ -667,7 +667,9 @@ def _approved_commands(value: object) -> "list[dict[str, Any]]":
     """The request's command list after its refusals: closed objects, a known kind, a pytest tests command."""
     commands = list_input(value, 20, "commands")
     if not commands:
-        raise WorkspaceError("approval-invalid: commands must be a non-empty list")
+        raise WorkspaceError(
+            "approval-invalid: commands must be a non-empty list; to only remove, leave commands out"
+        )
     checked: list[dict[str, Any]] = []
     for index, command in enumerate(commands):
         object_input(command, {"id", "kind", "argv"}, {"id", "kind", "argv"}, where=f"commands[{index}]")
@@ -1903,8 +1905,19 @@ def _record_failures(scan: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-COVERAGE_FLOOR_FILES = (".coveragerc", "setup.cfg", "tox.ini", "pyproject.toml")
-PYTEST_CONFIG_FILES = ("pyproject.toml", "pytest.toml", ".pytest.toml", "pytest.ini", "tox.ini", "setup.cfg")
+COVERAGE_FLOOR_FILES = (".coveragerc", ".coveragerc.toml", "setup.cfg", "tox.ini", "pyproject.toml")
+PYTEST_CONFIG_FILES = (
+    "pyproject.toml",
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "tox.ini",
+    "setup.cfg",
+)
+PYTEST_TABLE_TOML = ("pytest.toml", ".pytest.toml")
+ADDOPTS_ENVIRONMENT = "PYTEST_ADDOPTS"
+COVERAGE_RCFILE_ENVIRONMENT = "COVERAGE_RCFILE"
 FLOOR_OPTION = "--cov-fail-under"
 
 
@@ -1953,7 +1966,7 @@ def _option_values(args: list[str], short: str, long: str) -> list[str]:
     """Every value given to one pytest option, in `-o v`, `-ov`, `--opt v` and `--opt=v` spellings."""
     values: list[str] = []
     for position, item in enumerate(args):
-        if item in (short, long):
+        if item == long or (short and item == short):
             if position + 1 >= len(args):
                 raise ValueError(f"{item} has no value")
             values.append(args[position + 1])
@@ -1978,14 +1991,19 @@ def _addopts_tokens(raw: object, where: str) -> list[str]:
     raise ValueError(f"{where}: addopts must be a string or a list of strings")
 
 
-def _coverage_section(name: str) -> str:
+def _coverage_sections(name: str) -> tuple[str, ...]:
+    """The tables coverage reads `fail_under` from: a TOML file other than pyproject.toml accepts both spellings."""
     if name == "pyproject.toml":
-        return "tool.coverage.report"
-    return "coverage:report" if name in ("setup.cfg", "tox.ini") else "report"
+        return ("tool.coverage.report",)
+    if name.endswith(".toml"):
+        return ("report", "tool.coverage.report")
+    return ("coverage:report",) if name in ("setup.cfg", "tox.ini") else ("report",)
 
 
 def _pytest_sections(name: str) -> tuple[str, ...]:
-    if name == "pyproject.toml":
+    """The tables pytest reads `addopts` from: `[pytest]` for pytest.toml and .pytest.toml, the pyproject tables
+    for any other TOML file."""
+    if name.endswith(".toml") and name not in PYTEST_TABLE_TOML:
         return ("tool.pytest", "tool.pytest.ini_options")
     return ("tool:pytest",) if name == "setup.cfg" else ("pytest",)
 
@@ -1993,17 +2011,21 @@ def _pytest_sections(name: str) -> tuple[str, ...]:
 def _coverage_floors(repo: Path, args: list[str]) -> list[float]:
     """`fail_under` of the coverage config files, and of every file named by `--cov-config`."""
     named = _option_values(args, "", "--cov-config")
+    if os.environ.get(COVERAGE_RCFILE_ENVIRONMENT):
+        named.append(os.environ[COVERAGE_RCFILE_ENVIRONMENT])
     floors: list[float] = []
     for name, required in [*((name, False) for name in COVERAGE_FLOOR_FILES), *((name, True) for name in named)]:
         path = repo / name
-        value = _config_table(path, _coverage_section(path.name), required).get(FLOOR_KEYS[0])
-        if value is not None:
-            floors.append(_floor_number(value, f"{name} fail_under"))
+        for section in _coverage_sections(path.name):
+            value = _config_table(path, section, required).get(FLOOR_KEYS[0])
+            if value is not None:
+                floors.append(_floor_number(value, f"{name} fail_under"))
     return floors
 
 
 def _addopts_sources(repo: Path, args: list[str]) -> list[tuple[object, str]]:
-    """Every `addopts` value pytest could read, with where it came from: config files, `-c` files, `-o`."""
+    """Every `addopts` value pytest could read, with where it came from: config files, `-c` files, `-o`, and the
+    `PYTEST_ADDOPTS` variable of the environment the command runs in."""
     named = _option_values(args, "-c", "--config-file")
     sources: list[tuple[object, str]] = []
     for name, required in [*((name, False) for name in PYTEST_CONFIG_FILES), *((name, True) for name in named)]:
@@ -2016,6 +2038,8 @@ def _addopts_sources(repo: Path, args: list[str]) -> list[tuple[object, str]]:
         key, _, value = item.partition("=")
         if key == OPTION_KEYS[0]:
             sources.append((value, f"-o {item}"))
+    if os.environ.get(ADDOPTS_ENVIRONMENT):
+        sources.append((os.environ[ADDOPTS_ENVIRONMENT], ADDOPTS_ENVIRONMENT))
     return sources
 
 
@@ -2029,7 +2053,8 @@ def _pytest_floors(repo: Path, args: list[str]) -> list[float]:
 def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
     """The repository's own line-coverage floor: the maximum of every `fail_under` and `--cov-fail-under` found.
 
-    It reads the coverage tables, pytest `addopts` and the approved argv, following `-c`, `-o` and `--cov-config`.
+    It reads the coverage tables, pytest `addopts` and the approved argv, following `-c`, `-o` and `--cov-config`,
+    and the `PYTEST_ADDOPTS` and `COVERAGE_RCFILE` variables of the runner's environment, which the command inherits.
     None means no floor anywhere. Fail closed: ValueError when a file does not parse, a named file is missing or a
     value is not a number from 0 to 100.
     """

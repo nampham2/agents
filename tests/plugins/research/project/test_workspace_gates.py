@@ -848,7 +848,8 @@ class TestApproveRemove:
 
     def test_explicit_empty_commands_is_still_refused(self, approved: "tuple[Path, Path]") -> None:
         project, _ = approved
-        with pytest.raises(WorkspaceError, match="approval-invalid: commands must be a non-empty list"):
+        refusal = "approval-invalid: commands must be a non-empty list; to only remove, leave commands out"
+        with pytest.raises(WorkspaceError, match=refusal):
             workflow(
                 project,
                 "gates",
@@ -2180,6 +2181,9 @@ class TestRepoFailUnder:
             ("pytest.toml", "[pytest]\naddopts = '--cov-fail-under=90'\n"),
             (".pytest.toml", "[pytest]\naddopts = '--cov-fail-under=90'\n"),
             ("pytest.ini", "[pytest]\naddopts = -q\n  --cov-fail-under=90\n"),
+            (".pytest.ini", "[pytest]\naddopts = --cov-fail-under=90\n"),
+            (".coveragerc.toml", "[report]\nfail_under = 90\n"),
+            (".coveragerc.toml", "[tool.coverage.report]\nfail_under = 90\n"),
             ("tox.ini", "[pytest]\naddopts = --cov-fail-under 90\n"),
             ("setup.cfg", "[tool:pytest]\naddopts = --cov-fail-under=90\n"),
         ],
@@ -2245,7 +2249,10 @@ class TestRepoFailUnder:
         ("name", "text"),
         [
             ("ci/pyproject.toml", "[tool.pytest]\naddopts = '--cov-fail-under=92'\n"),
-            ("ci/p.toml", "[pytest]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/p.toml", "[tool.pytest.ini_options]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/p.toml", "[tool.pytest]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/pytest.toml", "[pytest]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/.pytest.toml", "[pytest]\naddopts = '--cov-fail-under=92'\n"),
             ("ci/setup.cfg", "[tool:pytest]\naddopts = --cov-fail-under=92\n"),
         ],
     )
@@ -2257,7 +2264,21 @@ class TestRepoFailUnder:
     @pytest.mark.parametrize(
         ("name", "text"),
         [
+            ("ci/p.toml", "[pytest]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/pytest.toml", "[tool.pytest]\naddopts = '--cov-fail-under=92'\n"),
+        ],
+    )
+    def test_the_other_tables_of_a_named_config_are_not_read(self, tmp_path: Path, name: str, text: str) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "-c", name]) is None
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
             ("ci/c.toml", "[report]\nfail_under = 93\n"),
+            ("ci/c.toml", "[tool.coverage.report]\nfail_under = 93\n"),
+            ("ci/.coveragerc.toml", "[tool.coverage.report]\nfail_under = 93\n"),
             ("ci/pyproject.toml", "[tool.coverage.report]\nfail_under = 93\n"),
             ("ci/setup.cfg", "[coverage:report]\nfail_under = 93\n"),
             ("ci/tox.ini", "[coverage:report]\nfail_under = 93\n"),
@@ -2269,6 +2290,55 @@ class TestRepoFailUnder:
         write_files(tmp_path, {name: text})
         assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-config", name]) == 93.0
         assert gates.repo_fail_under(tmp_path, ["pytest", f"--cov-config={name}"]) == 93.0
+
+    def test_pyproject_keeps_only_the_prefixed_coverage_table(self, tmp_path: Path) -> None:
+        write_files(tmp_path, {"pyproject.toml": "[report]\nfail_under = 99\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    def test_an_empty_argument_never_matches_an_option_with_no_short_name(self) -> None:
+        assert gates._option_values([""], "", "--cov-fail-under") == []
+        assert gates._option_values(["", "7"], "", "--cov-fail-under") == []
+        assert gates._option_values(["-c", "x"], "-c", "--config-file") == ["x"]
+
+    def test_pytest_addopts_of_the_environment_is_read(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-q --cov-fail-under=94")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 94.0
+        monkeypatch.setenv("PYTEST_ADDOPTS", "--cov-fail-under=abc")
+        with pytest.raises(ValueError, match="PYTEST_ADDOPTS"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+        monkeypatch.setenv("PYTEST_ADDOPTS", "'--cov-fail-under=1")
+        with pytest.raises(ValueError):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+        monkeypatch.setenv("PYTEST_ADDOPTS", "")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("ci/rc", "[report]\nfail_under = 95\n"),
+            ("ci/c.toml", "[report]\nfail_under = 95\n"),
+            ("ci/c.toml", "[tool.coverage.report]\nfail_under = 95\n"),
+            ("ci/pyproject.toml", "[tool.coverage.report]\nfail_under = 95\n"),
+        ],
+    )
+    def test_coverage_rcfile_of_the_environment_is_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str
+    ) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {name: text})
+        monkeypatch.setenv("COVERAGE_RCFILE", name)
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 95.0
+
+    def test_a_missing_or_broken_coverage_rcfile_fails_closed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("COVERAGE_RCFILE", "gone.toml")
+        with pytest.raises(ValueError, match="does not exist"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+        write_files(tmp_path, {"bad.toml": "[report\n"})
+        monkeypatch.setenv("COVERAGE_RCFILE", "bad.toml")
+        with pytest.raises(ValueError, match="cannot be parsed"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
 
     @pytest.mark.parametrize(
         "option", [["-c", "gone.ini"], ["--cov-config", "gone.ini"], ["-c"], ["--cov-config"], ["--cov-fail-under"]]

@@ -338,6 +338,21 @@ class RetroFollowUpWordingTests(unittest.TestCase):
         ):
             self.assertIn(phrase, cautions)
 
+    def test_the_gates_cautions_name_the_floor_sources_and_the_gaps(self) -> None:
+        text = (self.references / "gates.md").read_text(encoding="utf-8")
+        cautions = " ".join(text.split("## Cautions", 1)[1].split("\n## ", 1)[0].split())
+        for phrase in (
+            "`.coveragerc`, `.coveragerc.toml`",
+            "`.pytest.ini`",
+            "`PYTEST_ADDOPTS`",
+            "`COVERAGE_RCFILE`",
+            "`[tool.pytest.ini_options]`",
+            "Not read:",
+            "loads at runtime",
+            "to only remove, leave `commands` out",
+        ):
+            self.assertIn(phrase, cautions)
+
     def test_the_gates_doc_documents_remove(self) -> None:
         text = (self.references / "gates.md").read_text(encoding="utf-8")
         row = next(line for line in text.splitlines() if line.startswith("| `gates` |"))

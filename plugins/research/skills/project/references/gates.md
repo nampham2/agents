@@ -74,7 +74,8 @@ finished before approval and a `no-repository` project are exempt.
   An unknown or repeated id, an id also in `commands`, or `remove` on `waive` is refused. A removal
   that leaves `lint`, `types` or `tests` with no command is refused unless a waiver covers the
   kind; replace the command in the same call instead. A remove-only call keeps `base_commit` and
-  `sources`.
+  `sources`. An empty `commands` list is refused, also beside `remove`: to only remove, leave
+  `commands` out.
 - An approved `--no-cov`, `-p no:cov` or own `--cov-report=json` is refused.
 - The runner measures branches and adds its own `--cov-fail-under=0` after the approved arguments,
   so pytest-cov never fails on its branch-inclusive total. It judges the repository's own floor
@@ -85,6 +86,19 @@ finished before approval and a `no-repository` project are exempt.
   An approved `--cov-fail-under=N` can raise the floor and never lowers it. This is stricter than
   pytest and coverage, which read one file and let a command-line value win. A floor that cannot be
   read, or is not a number from 0 to 100, fails the run.
+- Where the floor is read from, in the repository root: `fail_under` of `.coveragerc`,
+  `.coveragerc.toml`, `setup.cfg`, `tox.ini` and `pyproject.toml`; `addopts` of `pyproject.toml`,
+  `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini` and `setup.cfg`. Also read:
+  `-c` or `--config-file`, `--cov-config` and `-o addopts=...` in the approved command, and
+  `PYTEST_ADDOPTS` and `COVERAGE_RCFILE` in the environment the runner passes to the command. A
+  `pyproject.toml` takes `[tool.coverage.report]`, `[tool.pytest]` and `[tool.pytest.ini_options]`;
+  another coverage TOML file takes `[report]` or `[tool.coverage.report]`; `pytest.toml` and
+  `.pytest.toml` take `[pytest]`; any other pytest TOML file named by `-c` is read like
+  `pyproject.toml`. A named file that is missing or unreadable fails the run.
+- Not read: a floor in a config the test code loads at runtime (a `conftest.py` or plugin
+  that changes the options, `pytest.main` arguments in code), a pytest `-c` or `-o` carried only in
+  `PYTEST_ADDOPTS`, the `--cov-fail-under` of a `-p` plugin, and a config file in a parent or
+  `rootdir` directory other than the repository root. Such a floor is neither enforced nor refused.
 
 ## Limits
 
