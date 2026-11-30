@@ -12,7 +12,7 @@ Send each with `research-project workflow <project-dir> <action> -`. Add `--sche
 | Action | Input | Result |
 | --- | --- | --- |
 | `gate-discover` | `{}` | Candidate commands and source files from the target repository. Writes nothing. |
-| `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format`. `waive` adds `kinds` and `reason`. |
+| `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format`, and `remove`, a list of command ids to drop; one of the two is needed. `waive` adds `kinds` and `reason`. |
 | `gate-run` | `task` | Runs the approved commands, the diff scan, diff coverage and complexity. Writes `observability/<task>.json` and a finding. |
 
 `gate-run` needs no `expected_revision`; `gates` does.
@@ -38,8 +38,14 @@ worktree may be recorded from a repository subdirectory.
 `correct`, backfill). The message names the cause: `gates-not-approved`,
 `gate-not-run`, `gate-failed`, `gates-stale`, `gates-source-changed`, `bypass-added`,
 `floor-lowered`, `coverage-missing`, `gates-subdirectory`, `gates-no-repository`,
-`gates-snapshot` or `gates-not-code-task`. A change to the tree after a run makes it stale.
-Floors: diff coverage 90%, complexity 10 per touched function.
+`gates-snapshot`, `gates-not-code-task`, `gates-missing-worktree` or `gates-no-base`. A change to
+the tree after a run makes it stale. Floors: diff coverage 90%, complexity 10 per touched function.
+
+- `gates-missing-worktree`: the recorded `target` worktree is missing on disk while another
+  candidate exists. The missing entry is removed first; then restore the worktree or record another
+  target.
+- `gates-no-base`: no recorded worktree holds the approved base commit. Approve the gates again in
+  the worktree that holds the work.
 
 `gate-run` refuses a task that is not a code task. Once a task has
 started, its outputs and effect are locked, even after it goes back to TODO. To change them, skip
@@ -64,7 +70,45 @@ finished before approval and a `no-repository` project are exempt.
 - The diff scan reads string literals, so fixture lines holding `noqa` or `type: ignore` trip
   `bypass-added`. A changed `.gitattributes` trips it too. Only `typing.cast` and `cast` imported
   from `typing` or `typing_extensions` are caught. `cast (x, y)` and re-exports pass.
+- `remove` drops approved commands by id and replaces `approval`. Earlier runs read `gates-stale`.
+  An unknown or repeated id, an id also in `commands`, or `remove` on `waive` is refused. A removal
+  that leaves `lint`, `types` or `tests` with no command is refused unless a waiver covers the
+  kind; replace the command in the same call instead. A remove-only call keeps `base_commit` and
+  `sources`. An empty `commands` list is refused, also beside `remove`: to only remove, leave
+  `commands` out.
 - An approved `--no-cov`, `-p no:cov` or own `--cov-report=json` is refused.
+- The runner measures branches and adds its own `--cov-fail-under=0` after the approved arguments,
+  so pytest-cov never fails on its branch-inclusive total. It judges the repository's own floor
+  afterwards on line coverage: covered lines over statements, branches not counted. No floor
+  anywhere means no coverage failure.
+- The floor is the maximum of every `fail_under` and `--cov-fail-under` it finds: the coverage
+  tables, pytest `addopts`, the approved command, and files named by `-c`, `-o` or `--cov-config`.
+  An approved `--cov-fail-under=N` can raise the floor and never lowers it. This is stricter than
+  pytest and coverage, which read one file and let a command-line value win. A floor that cannot be
+  read, or is not a number from 0 to 100, fails the run.
+- Where the floor is read from, in the repository root: `fail_under` of `.coveragerc`,
+  `.coveragerc.toml`, `setup.cfg`, `tox.ini` and `pyproject.toml`; `addopts` of `pyproject.toml`,
+  `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini` and `setup.cfg`. Also read:
+  `-c` or `--config-file`, `--cov-config` and `-o addopts=...` in the approved command;
+  `--cov-config` in any `addopts`; `-c` and `-o addopts=...` in `PYTEST_ADDOPTS`, as pytest takes
+  them; and `PYTEST_ADDOPTS` and `COVERAGE_RCFILE` in the environment the runner passes to the
+  command. `COVERAGE_RCFILE` counts only when no `--cov-config` names another file.
+- Section spelling follows the role of the coverage file. A file coverage is told to use is its
+  own and takes both spellings: `.coveragerc`, `.coveragerc.toml`, a `--cov-config` file and the
+  `COVERAGE_RCFILE` file, even one named `pyproject.toml`, `setup.cfg` or `tox.ini`. They take
+  `[report]` or `[coverage:report]`, and a TOML file `[report]` or `[tool.coverage.report]`. A file
+  coverage only probes (`pyproject.toml`, `setup.cfg`, `tox.ini`) takes the prefixed table alone.
+  For pytest, `pyproject.toml` and any other TOML file named by `-c` take `[tool.pytest]` and
+  `[tool.pytest.ini_options]`; `pytest.toml` and `.pytest.toml` take `[pytest]`; any `.cfg` file
+  takes `[tool:pytest]`; other files take `[pytest]`. A named file that is missing or unreadable
+  fails the run.
+- Not read: a pytest config in a child directory chosen by a positional path argument (pytest
+  searches upward from that path, this reader opens only the repository root); a `-c` or `-o`
+  inside a config file's own `addopts` (pytest has picked its file by then); a floor in a config
+  the test code loads at runtime (a `conftest.py` or plugin that changes the options,
+  `pytest.main` arguments in code); the `--cov-fail-under` of a `-p` plugin; and a config file in a
+  parent or `rootdir` directory other than the repository root. Such a floor is neither enforced
+  nor refused.
 
 ## Limits
 

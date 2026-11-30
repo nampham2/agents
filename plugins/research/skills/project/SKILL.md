@@ -115,9 +115,10 @@ recorded worktree, and an MR where the delivery target demands one, before its f
 
 Resolve worker ownership before takeover. If `execution_active` is true, read
 [legacy-executor.md](references/legacy-executor.md). At policy 5 and below, delegate only when
-isolation outweighs startup cost ([task-workers.md](references/task-workers.md)). At policy 6 read
-[modes.md](references/modes.md) before the first task: coordinator mode is on by default, so a fresh
-worker runs each task and `task finish` needs its recorded attempt.
+isolation outweighs startup cost
+([task-workers.md](references/task-workers.md), [worker-brief.md](references/worker-brief.md)). At
+policy 6 read [modes.md](references/modes.md) before the first task: coordinator mode is on by
+default, so a fresh worker runs each task and `task finish` needs its recorded attempt.
 
 Code task: read [coding-standard.md](references/coding-standard.md) before editing.
 

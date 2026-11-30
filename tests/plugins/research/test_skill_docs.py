@@ -313,5 +313,133 @@ class ShellPortabilityNoteTests(unittest.TestCase):
         self.assertIn("grep -e", self.text)
 
 
+class RetroFollowUpWordingTests(unittest.TestCase):
+    """T03: the gates refusal list holds every cause, and the planning review points to the change procedure."""
+
+    references = PLUGINS_DIR / "research" / "skills" / "project" / "references"
+
+    def test_the_gates_refusal_cause_list_holds_the_worktree_causes(self) -> None:
+        text = (self.references / "gates.md").read_text(encoding="utf-8")
+        refusal = text.split("## Refusal", 1)[1].split("\n## ", 1)[0]
+        for cause in ("gates-missing-worktree", "gates-no-base"):
+            self.assertIn(f"`{cause}`", refusal)
+        self.assertIn("removed first", refusal)
+
+    def test_the_gates_cautions_state_the_line_coverage_rule(self) -> None:
+        text = (self.references / "gates.md").read_text(encoding="utf-8")
+        cautions = " ".join(text.split("## Cautions", 1)[1].split("\n## ", 1)[0].split())
+        for phrase in (
+            "`--cov-fail-under=0`",
+            "line coverage",
+            "branches not counted",
+            "the maximum of every `fail_under` and `--cov-fail-under`",
+            "can raise the floor and never lowers it",
+            "stricter than pytest and coverage",
+        ):
+            self.assertIn(phrase, cautions)
+
+    def test_the_gates_cautions_name_the_floor_sources_and_the_gaps(self) -> None:
+        text = (self.references / "gates.md").read_text(encoding="utf-8")
+        cautions = " ".join(text.split("## Cautions", 1)[1].split("\n## ", 1)[0].split())
+        for phrase in (
+            "`.coveragerc`, `.coveragerc.toml`",
+            "`.pytest.ini`",
+            "`PYTEST_ADDOPTS`",
+            "`COVERAGE_RCFILE`",
+            "`[tool.pytest.ini_options]`",
+            "`--cov-config` in any `addopts`",
+            "`COVERAGE_RCFILE` counts only when no `--cov-config` names another file",
+            "A file coverage is told to use is its own and takes both spellings",
+            "A file coverage only probes (`pyproject.toml`, `setup.cfg`, `tox.ini`) takes the prefixed table alone",
+            "any `.cfg` file takes `[tool:pytest]`",
+            "Not read:",
+            "a pytest config in a child directory chosen by a positional path argument",
+            "pytest searches upward from that path",
+            "inside a config file's own `addopts`",
+            "loads at runtime",
+            "to only remove, leave `commands` out",
+        ):
+            self.assertIn(phrase, cautions)
+
+    def test_the_gates_doc_documents_remove(self) -> None:
+        text = (self.references / "gates.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| `gates` |"))
+        self.assertIn("`remove`", row)
+        cautions = " ".join(text.split("## Cautions", 1)[1].split("\n## ", 1)[0].split())
+        for phrase in (
+            "`remove` drops approved commands by id",
+            "Earlier runs read `gates-stale`",
+            "unless a waiver covers the kind",
+            "keeps `base_commit` and `sources`",
+        ):
+            self.assertIn(phrase, cautions)
+
+    def test_the_planning_review_restores_the_execution_changes_sentence(self) -> None:
+        text = " ".join((self.references / "planning-review.md").read_text(encoding="utf-8").split())
+        self.assertIn(
+            "For changes during execution follow [execution-changes.md](execution-changes.md): "
+            "revised agreement does not itself update assignments or make old evidence applicable.",
+            text,
+        )
+        self.assertTrue((self.references / "execution-changes.md").is_file())
+
+
+class ReadmeReleaseEntryTests(unittest.TestCase):
+    """The root README carries a 0.44.0 entry above 0.43.0 that names each retro candidate once."""
+
+    def readme(self) -> str:
+        return (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+    def test_the_044_entry_sits_directly_above_043_inside_releases(self) -> None:
+        text = self.readme()
+        self.assertEqual(text.count("\n## Releases\n"), 1)
+        releases = text[text.index("\n## Releases\n"):]
+        headings = re.findall(r"^### (\d+\.\d+\.\d+) .+$", releases, re.MULTILINE)
+        self.assertEqual(headings[:2], ["0.44.0", "0.43.0"])
+        self.assertEqual(headings.count("0.44.0"), 1)
+        sections = re.findall(r"^## (.+)$", text, re.MULTILINE)
+        self.assertEqual(
+            sections,
+            ["Install through a marketplace", "Python", "Development from a clone", "Releases", "Checks"],
+            "the entry adds no section",
+        )
+
+    def test_the_044_entry_names_c1_to_c12_once_each(self) -> None:
+        text = self.readme()
+        start = text.index("### 0.44.0 ")
+        end = text.index("### 0.43.0 ")
+        self.assertLess(start, end)
+        self.assertEqual(text[start:end].count("\n### "), 0)
+        tags = re.findall(r"\(c(\d+)\)", text[start:end])
+        self.assertEqual(sorted(tags, key=int), [str(n) for n in range(1, 13)])
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkerBriefTests(unittest.TestCase):
+    """The worker brief template exists, is linked from both documents that send a coordinator to it."""
+
+    project = PLUGINS_DIR / "research" / "skills" / "project"
+
+    def test_the_brief_exists_and_states_its_rules(self) -> None:
+        text = (self.project / "references" / "worker-brief.md").read_text(encoding="utf-8")
+        flat = " ".join(text.split())
+        self.assertIn("```text", text)
+        for field in ("Task:", "Roots:", "Write scope:", "Read first:", "Failing-first tests:", "Rules:",
+                      "Do not:", "Checks:", "Report:"):
+            self.assertIn(field, text)
+        measure = "uv run ruff check --isolated --select C901 --config 'lint.mccabe.max-complexity=10'"
+        self.assertIn(f"{measure} --ignore-noqa <file>", flat)
+        self.assertIn("`task_operation` is 30", flat)
+        self.assertIn("git grep", flat)
+        self.assertIn("uv run pytest -q", flat)
+
+    def test_task_workers_and_skill_link_the_brief(self) -> None:
+        workers = (self.project / "references" / "task-workers.md").read_text(encoding="utf-8")
+        skill = (self.project / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Write the brief from [worker-brief.md](worker-brief.md).", " ".join(workers.split()))
+        self.assertIn("[worker-brief.md](references/worker-brief.md)", skill)
+        self.assertIn("[task-workers.md](references/task-workers.md), [worker-brief.md](references/worker-brief.md))",
+                      " ".join(skill.split()))

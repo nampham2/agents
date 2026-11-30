@@ -75,6 +75,35 @@ Removing a Claude marketplace also removes plugins installed from it.
 
 ## Releases
 
+### 0.44.0 retro follow-ups for gates, worktrees and review rounds
+
+- `merge` accepts a diff round whose reviewed head is an ancestor of the merged head, when every
+  later commit is listed as a fix of that round's findings; the pinned-round close error names the
+  cause (c1).
+- `goldfish open` advises asking the user whether to stop at accepted-residual from the 5th round
+  on one spec, plan or design target and from the 8th on one diff target, and `goldfish-review.md`
+  says to write each rule once and fuzz a prototype before writing prose (c2).
+- Evidence-id and operation-id lists accept a JSON array or a comma list, and a single argument
+  with spaces gets an error that names zsh's lack of word splitting (c3).
+- `edit` and `round` warn when their write makes a closed Goldfish round stale, naming that round;
+  `goldfish-review.md` and `planning-review.md` carry the matching guidance (c4).
+- `pull_request` replaces a `local_only` exemption when the request sets `replaces_exemption`
+  (c5).
+- The references say to record every merge and production deploy as a user step at planning time
+  (c6).
+- `workflow readiness` lists every merge requirement: the release record, the full-hash gate and
+  the Goldfish diff gate, and the occupancy check ignores the project's own branch (c7).
+- The payload word-budget test prints the per-file overage and the rule or refusal rows a trim
+  deleted (c8).
+- `goldfish open` and `close` advise when the branch head moved or is detached, and
+  `goldfish-personas.md` says read-only includes no `git checkout` (c9).
+- `worktree close` tolerates a missing recorded directory, and its refusal names the removal
+  order: delivery records, the user's words, `git worktree remove`, close record (c10).
+- A target worktree can be recorded from a repository subdirectory, and `gate-run` and the design
+  and diff gates follow the recorded worktree (c11).
+- `goldfish open` names a `reviews/` path for each reviewer report, and `close` stores a
+  reviewer's Minor as Nit (c12).
+
 ### 0.43.0 quality gates, coding standard and observability
 
 - **Quality gates.** A new project starts with a `gates` object. A gated project cannot mark a

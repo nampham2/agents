@@ -67,7 +67,8 @@ approach.
 If the user changes a material decision after confirmation, reopen the affected review and obtain
 agreement on the revision before affected work. Editorial corrections need no new approval.
 
-Revised agreement does not update assignments or make old evidence applicable.
+For changes during execution follow [execution-changes.md](execution-changes.md): revised
+agreement does not itself update assignments or make old evidence applicable.
 
 ## Produce the planning document
 

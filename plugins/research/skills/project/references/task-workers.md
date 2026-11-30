@@ -17,6 +17,7 @@ research-project workflow <project-dir> packet -
 Select the task and needed sources using [packet input](automation-context.md). Supply constraints,
 current decisions, input paths, findings, write scope and relationship to the authorized outcome.
 Preserve lengthy requirements. Do not copy conversation history, the entire skill, or logs.
+Write the brief from [worker-brief.md](worker-brief.md).
 Workers can read relevant source and repository instructions beyond the input pointers.
 Include applicable adopted-lesson summaries and pending checks from project records; worker
 context omits shared-memory candidates. Return new reusable observations to the coordinator.

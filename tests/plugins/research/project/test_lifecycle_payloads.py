@@ -197,6 +197,8 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # automation.md; goldfish-review.md in closure) every ceiling rose to its new measurement: alignment-repository 7510
 # to 7590, alignment-plain 6800 to 6880, resume 5190 to 5270, resume-with-verifier 5380 to 5460, alignment-and-handoff
 # 8090 to 8170, material-change-after-resume 8730 to 8810, closure 6020 to 6100. modes.md is in no scenario.
+# At 0.44.0 planning-review.md regained its pointer to execution-changes.md (7 words), which put
+# material-change-after-resume over 8810: 8810 to 8820. The other scenarios stayed within their ceilings.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
     "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7590),
     "alignment-plain": ((*CORE, *ALIGNMENT), 6880),
@@ -204,7 +206,7 @@ SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
     "resume-with-verifier": ((*CORE, *RESUME, "handoff-verifiers"), 5460),
     "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8170),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8810),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8820),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
                  "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6100),
 }
@@ -253,6 +255,7 @@ CONDITIONAL = {
     "tags-and-follow-up": "only when creating a project, changing its tags or closing one that may leave a follow-up",
     "task-workers": "only when delegating to workers",
     "versioning": "only when proposing a base, recording an alpha line, moving a base or recording a release",
+    "worker-brief": "only when the coordinator writes a worker's brief",
     "worker-personas": "only for a worker on a code task; the coordinator hands the path to it",
     "workspace-schema": "only for schema, migration or validation-error repairs",
     "worktrees": "only for a repository target",

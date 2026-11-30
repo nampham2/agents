@@ -263,7 +263,7 @@ class TestGatesField:
 class TestRegistration:
     def test_the_actions_are_registered_with_their_inputs(self) -> None:
         assert "gates" in workflows.FIELDS
-        assert workflows.FIELDS["gates"] == {"operation", "commands", "confirmation", "reason", "kinds"}
+        assert workflows.FIELDS["gates"] == {"operation", "commands", "remove", "confirmation", "reason", "kinds"}
         assert READ_INPUTS["gate-discover"] == (frozenset(), frozenset())
         assert READ_INPUTS["gate-run"] == (frozenset({"task"}), frozenset({"task"}))
         assert {"gate-discover", "gate-run"} <= workflows.READ_ACTIONS
@@ -272,7 +272,7 @@ class TestRegistration:
         schema = workflows.input_schema("gates")
         assert {"confirmation", "operation"} <= set(schema["required"])
         assert schema["required_by"]["operation=approve"] == sorted(
-            {"id", "expected_revision", "confirmation", "operation", "commands"}
+            {"id", "expected_revision", "confirmation", "operation"}
         )
         assert schema["required_by"]["operation=waive"] == sorted(
             {"id", "expected_revision", "confirmation", "operation", "kinds", "reason"}
@@ -283,7 +283,7 @@ class TestRegistration:
 
     def test_a_missing_confirmation_or_command_list_is_refused_by_name(self, tmp_path: Path) -> None:
         project = make_project(tmp_path, gates_field=gates_object())
-        with pytest.raises(WorkspaceError, match=r"missing required field\(s\) \['commands'\]"):
+        with pytest.raises(WorkspaceError, match=r"^commands must be an array of at most 20 items$"):
             workflow(project, "gates", gates_request(project, "g1", "approve", confirmation=USER))
         with pytest.raises(WorkspaceError, match=r"confirmation: expected a JSON object"):
             workflow(project, "gates", gates_request(project, "g2", "waive", kinds=["types"], reason="no checker"))
@@ -676,6 +676,205 @@ class TestApprove:
         write_state(project, state)
         with pytest.raises(WorkspaceError, match="CANCELLED"):
             approve(project, [LINT])
+
+
+def remove(project: Path, ids: Any, identity: str = "gr", **extra: Any) -> dict[str, Any]:
+    fields = gates_request(project, identity, "approve", remove=ids, confirmation=USER, **extra)
+    return workflow(project, "gates", fields)
+
+
+class TestApproveRemove:
+    @pytest.fixture
+    def approved(self, documented: "tuple[Path, Path]") -> "tuple[Path, Path]":
+        project, repo = documented
+        approve(project, [LINT, TYPES, TESTS, {"id": "fmt", "kind": "format", "argv": ["ruff", "format", "."]}])
+        return project, repo
+
+    def test_a_remove_only_call_drops_the_ids_and_keeps_order_base_and_sources(
+        self, approved: "tuple[Path, Path]", monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project, repo = approved
+        before = raw_state(project)["gates"]
+        (repo / "more.py").write_text("x = 1\n", encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "second")
+
+        def refuse(_: Path) -> str:
+            raise AssertionError("current_head must not be called on a remove-only call")
+
+        monkeypatch.setattr(gates, "current_head", refuse)
+        result = remove(project, ["fmt"])
+        after = raw_state(project)["gates"]
+        assert after["commands"] == [LINT, TYPES, TESTS]
+        assert after["base_commit"] == before["base_commit"] and after["sources"] == before["sources"]
+        assert result["commands"] == ["lint", "types", "tests"] and result["missing_kinds"] == []
+        assert result["base_commit"] == before["base_commit"]
+        assert validate_v4_state(raw_state(project), project, check_files=False).errors == []
+
+    def test_the_approval_is_replaced_and_the_decision_lists_the_removed_ids(
+        self, approved: "tuple[Path, Path]"
+    ) -> None:
+        project, _ = approved
+        workflow(
+            project,
+            "gates",
+            gates_request(
+                project,
+                "gr",
+                "approve",
+                remove=["fmt"],
+                confirmation={"source": "user reply 2026-11-29", "response": "Drop the formatter"},
+            ),
+        )
+        approval = raw_state(project)["gates"]["approval"]
+        assert approval["source"] == "user reply 2026-11-29" and approval["response"] == "Drop the formatter"
+        spec = (project / "spec.md").read_text(encoding="utf-8")
+        assert "removed: fmt" in spec
+
+    def test_the_digest_changes_so_an_earlier_run_reads_stale(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        before = gates.commands_sha256(raw_state(project)["gates"]["commands"])
+        remove(project, ["fmt"])
+        assert gates.commands_sha256(raw_state(project)["gates"]["commands"]) != before
+
+    def test_a_mixed_call_removes_and_approves_with_the_usual_discovery_and_base(
+        self, approved: "tuple[Path, Path]"
+    ) -> None:
+        project, _ = approved
+        base = raw_state(project)["gates"]["base_commit"]
+        replacement = {"id": "unit", "kind": "tests", "argv": [sys.executable, "-m", "pytest", "-x"]}
+        result = workflow(
+            project,
+            "gates",
+            gates_request(project, "gm", "approve", commands=[replacement], remove=["tests"], confirmation=USER),
+        )
+        stored = raw_state(project)["gates"]
+        assert [item["id"] for item in stored["commands"]] == ["lint", "types", "fmt", "unit"]
+        assert stored["base_commit"] == base and result["missing_kinds"] == []
+        assert {item["path"] for item in stored["sources"]} == {"AGENTS.md", ".github/workflows/ci.yml"}
+
+    def test_the_last_tests_command_is_refused_without_a_waiver(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        before = snapshot_files(project)
+        gap = "approval-invalid: the removal leaves no command for tests and no waiver covers it"
+        with pytest.raises(WorkspaceError, match=gap):
+            remove(project, ["tests"])
+        assert snapshot_files(project) == before
+
+    def test_a_waiver_for_the_kind_lets_the_last_command_go(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        waive(project, ["tests"])
+        result = remove(project, ["tests"])
+        assert [item["id"] for item in raw_state(project)["gates"]["commands"]] == ["lint", "types", "fmt"]
+        assert result["missing_kinds"] == []
+
+    def test_a_kind_that_was_already_missing_does_not_block_an_unrelated_removal(
+        self, documented: "tuple[Path, Path]"
+    ) -> None:
+        project, _ = documented
+        approve(project, [LINT, {"id": "fmt", "kind": "format", "argv": ["ruff", "format", "."]}])
+        result = remove(project, ["fmt"])
+        assert result["missing_kinds"] == ["types", "tests"]
+
+    def test_lint_and_types_are_protected_like_tests(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        with pytest.raises(WorkspaceError, match="leaves no command for lint"):
+            remove(project, ["lint"])
+        with pytest.raises(WorkspaceError, match="leaves no command for types"):
+            remove(project, ["types"], "gr2")
+
+    def test_replacing_a_tests_command_passes(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        other = {"id": "unit", "kind": "tests", "argv": [sys.executable, "-m", "pytest"]}
+        result = workflow(
+            project,
+            "gates",
+            gates_request(project, "gp", "approve", commands=[other], remove=["tests"], confirmation=USER),
+        )
+        assert result["missing_kinds"] == []
+
+    def test_an_unknown_id_is_refused_and_nothing_is_written(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        before = snapshot_files(project)
+        with pytest.raises(WorkspaceError, match="approval-invalid: unknown command id 'nope'"):
+            remove(project, ["nope"])
+        assert snapshot_files(project) == before
+
+    def test_an_id_in_both_lists_is_refused(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        with pytest.raises(WorkspaceError, match="approval-invalid: command id 'lint' is in both commands and remove"):
+            workflow(
+                project,
+                "gates",
+                gates_request(project, "gb", "approve", commands=[LINT], remove=["lint"], confirmation=USER),
+            )
+
+    def test_a_duplicate_id_in_remove_is_refused(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        with pytest.raises(WorkspaceError, match="approval-invalid: duplicate command id 'fmt' in remove"):
+            remove(project, ["fmt", "fmt"])
+
+    def test_a_non_string_id_is_refused(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        with pytest.raises(WorkspaceError, match=r"remove\[0\]"):
+            remove(project, [3])
+
+    def test_neither_key_keeps_todays_message(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        with pytest.raises(WorkspaceError, match=r"^commands must be an array of at most 20 items$"):
+            workflow(project, "gates", gates_request(project, "gn", "approve", confirmation=USER))
+
+    def test_an_empty_remove_alone_is_refused(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        with pytest.raises(
+            WorkspaceError,
+            match="approval-invalid: nothing to do; give at least one command to approve or one id to remove",
+        ):
+            remove(project, [])
+
+    @pytest.mark.parametrize("value", [None, "fmt", ["x"] * 21])
+    def test_remove_that_is_not_a_short_list_is_refused(self, approved: "tuple[Path, Path]", value: Any) -> None:
+        project, _ = approved
+        with pytest.raises(WorkspaceError, match=r"^remove must be an array of at most 20 items$"):
+            remove(project, value)
+
+    def test_an_empty_remove_beside_commands_is_a_plain_approval(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        newer = {**LINT, "argv": ["ruff", "check", "src"]}
+        workflow(
+            project, "gates", gates_request(project, "ge", "approve", commands=[newer], remove=[], confirmation=USER)
+        )
+        assert raw_state(project)["gates"]["commands"][0] == newer
+
+    def test_explicit_empty_commands_is_still_refused(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        refusal = "approval-invalid: commands must be a non-empty list; to only remove, leave commands out"
+        with pytest.raises(WorkspaceError, match=refusal):
+            workflow(
+                project,
+                "gates",
+                gates_request(project, "gc", "approve", commands=[], remove=["fmt"], confirmation=USER),
+            )
+
+    def test_remove_on_waive_is_refused(self, approved: "tuple[Path, Path]") -> None:
+        project, _ = approved
+        with pytest.raises(WorkspaceError, match="remove is only for approve"):
+            workflow(
+                project,
+                "gates",
+                gates_request(
+                    project, "gw", "waive", kinds=["format"], reason="none", remove=["fmt"], confirmation=USER
+                ),
+            )
+
+    def test_remove_without_any_approval_names_the_id_as_unknown(self, documented: "tuple[Path, Path]") -> None:
+        project, _ = documented
+        with pytest.raises(WorkspaceError, match="unknown command id 'lint'"):
+            remove(project, ["lint"])
+
+    def test_the_key_table_lists_remove_and_approve_needs_only_the_confirmation(self) -> None:
+        assert "remove" in workflows.FIELDS["gates"]
+        assert workflows.GATES_REQUIRED_BY["operation=approve"] == frozenset()
 
 
 class TestWaive:
@@ -1507,6 +1706,7 @@ class TestTestsArgv:
         assert argv[4:] == [
             "--cov=.",
             "--cov-branch",
+            "--cov-fail-under=0",
             f"--cov-report=json:{tmp_path}/coverage.json",
             f"--junitxml={tmp_path}/junit.xml",
         ]
@@ -1529,6 +1729,10 @@ class TestTestsArgv:
     def test_python_dash_m_pytest_is_found(self, tmp_path: Path) -> None:
         argv = gates.tests_argv(["python", "-m", "pytest", "--", "x"], tmp_path)
         assert argv.index("--cov=.") < argv.index("--")
+
+    def test_the_zero_floor_goes_after_the_approved_args_and_before_the_separator(self, tmp_path: Path) -> None:
+        argv = gates.tests_argv(["pytest", "--cov-fail-under=100", "--", "t.py"], tmp_path)
+        assert argv.index("--cov-fail-under=100") < argv.index("--cov-fail-under=0") < argv.index("--")
 
 
 class TestGateRun:
@@ -1881,6 +2085,575 @@ def snapshot_files(project: Path) -> "dict[str, bytes]":
     return {name: data for name, data in tree_files(project).items() if not name.startswith(".operations")}
 
 
+BRANCHY = "def f(x):\n    y = 0\n    if x:\n        y = 1\n    return y\n"
+BRANCHY_TEST = "from app import f\n\n\ndef test_f():\n    assert f(1) == 1\n"
+LINE_GAP = "def f(x):\n    if x:\n        return 1\n    return 2\n"
+FLOOR_100 = "[tool.coverage.report]\nfail_under = 100\n"
+
+
+def floor_project(tmp_path: Path, files: "dict[str, str]", argv: "list[str] | None" = None) -> "tuple[Path, Path]":
+    """A gated project whose repository holds `files` plus the gate files; T01 is running."""
+    repo = make_repo(tmp_path, {**GATE_FILES, **files})
+    project = make_project(tmp_path, repo)
+    approve(
+        project,
+        [
+            ok_command("lint", "lint"),
+            ok_command("types", "types"),
+            {"id": "tests", "kind": "tests", "argv": argv or PYTEST},
+        ],
+    )
+    start(project)
+    return project, repo
+
+
+class TestGateRunLineFloor:
+    @pytest.mark.parametrize(
+        ("variable", "value", "files"),
+        [
+            ("PYTEST_ADDOPTS", "--cov-fail-under=100", {}),
+            ("COVERAGE_RCFILE", "rc.ini", {"rc.ini": "[report]\nfail_under = 100\n"}),
+        ],
+    )
+    def test_a_floor_from_the_environment_reaches_a_full_gate_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str, files: "dict[str, str]"
+    ) -> None:
+        monkeypatch.setenv(variable, value)
+        project, repo = floor_project(tmp_path, {"app.py": LINE_GAP, **files})
+        (repo / "other.py").write_text("def h():\n    return 1\n", encoding="utf-8")
+        (repo / "tests/test_app.py").write_text(
+            "from app import f\nfrom other import h\n\n\ndef test_f():\n    assert f(1) == 1\n    assert h() == 1\n",
+            encoding="utf-8",
+        )
+        result = run_gates(project)
+        assert result["passed"] is False
+        assert any("below the repository floor 100" in item for item in result["failures"]), result["failures"]
+
+    def test_a_floor_of_100_passes_when_every_line_is_covered_and_one_branch_is_not(self, tmp_path: Path) -> None:
+        project, repo = floor_project(
+            tmp_path, {"pyproject.toml": FLOOR_100, "app.py": BRANCHY, "tests/test_app.py": BRANCHY_TEST}
+        )
+        work_app = (repo / "app.py").read_text(encoding="utf-8")
+        (repo / "app.py").write_text(work_app + "\n\ndef g(x):\n    return x + 1\n", encoding="utf-8")
+        (repo / "tests/test_app.py").write_text(
+            BRANCHY_TEST.replace("import f", "import f, g") + "\n\ndef test_g():\n    assert g(1) == 2\n",
+            encoding="utf-8",
+        )
+        result = run_gates(project)
+        assert result["passed"] is True and result["failures"] == [], result["failures"]
+        assert result["diff_coverage"]["percent"] >= 90.0
+        evidence = (project / "evidence.md").read_text(encoding="utf-8")
+        assert "--cov-branch" in evidence and "--cov-fail-under=0" in evidence
+
+    def test_one_uncovered_line_below_the_floor_fails_with_the_line_message(self, tmp_path: Path) -> None:
+        project, repo = floor_project(tmp_path, {"pyproject.toml": FLOOR_100, "app.py": LINE_GAP})
+        (repo / "other.py").write_text("def h():\n    return 1\n", encoding="utf-8")
+        (repo / "tests/test_app.py").write_text(
+            "from app import f\nfrom other import h\n\n\ndef test_f():\n    assert f(1) == 1\n    assert h() == 1\n",
+            encoding="utf-8",
+        )
+        result = run_gates(project)
+        assert result["passed"] is False
+        assert any(
+            item.startswith("gate-failed: line coverage") and "below the repository floor 100" in item
+            for item in result["failures"]
+        ), result["failures"]
+
+    def test_a_repository_with_no_floor_is_never_failed_on_coverage(self, tmp_path: Path) -> None:
+        project, repo = floor_project(tmp_path, {"app.py": LINE_GAP})
+        (repo / "other.py").write_text("def h():\n    return 1\n", encoding="utf-8")
+        (repo / "tests/test_app.py").write_text(
+            "from app import f\nfrom other import h\n\n\ndef test_f():\n    assert f(1) == 1\n    assert h() == 1\n",
+            encoding="utf-8",
+        )
+        result = run_gates(project)
+        assert result["passed"] is True and result["failures"] == [], result["failures"]
+
+    def test_an_approved_zero_floor_does_not_lower_the_repository_floor(self, tmp_path: Path) -> None:
+        project, repo = floor_project(
+            tmp_path, {"pyproject.toml": FLOOR_100, "app.py": LINE_GAP}, [*PYTEST, "--cov-fail-under=0"]
+        )
+        (repo / "other.py").write_text("def h():\n    return 1\n", encoding="utf-8")
+        (repo / "tests/test_app.py").write_text(
+            "from app import f\nfrom other import h\n\n\ndef test_f():\n    assert f(1) == 1\n    assert h() == 1\n",
+            encoding="utf-8",
+        )
+        result = run_gates(project)
+        assert result["passed"] is False
+        assert any("below the repository floor 100" in item for item in result["failures"]), result["failures"]
+
+
+@pytest.fixture(autouse=True)
+def _clean_ambient_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The floor reader and the gate runs see the environment: a developer's own options must not leak in."""
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.delenv("COVERAGE_RCFILE", raising=False)
+
+
+def write_files(repo: Path, files: "dict[str, str]") -> None:
+    for name, text in files.items():
+        (repo / name).write_text(text, encoding="utf-8")
+
+
+class TestRepoFailUnder:
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            (".coveragerc", "[report]\nfail_under = 90\n"),
+            ("setup.cfg", "[coverage:report]\nfail_under = 90\n"),
+            ("tox.ini", "[coverage:report]\nfail_under = 90\n"),
+            ("pyproject.toml", "[tool.coverage.report]\nfail_under = 90\n"),
+            ("pyproject.toml", "[tool.pytest.ini_options]\naddopts = '-q --cov-fail-under=90'\n"),
+            ("pyproject.toml", "[tool.pytest]\naddopts = ['-q', '--cov-fail-under=90']\n"),
+            ("pyproject.toml", "[tool.pytest]\naddopts = ['-q --cov-fail-under 90']\n"),
+            ("pytest.toml", "[pytest]\naddopts = '--cov-fail-under=90'\n"),
+            (".pytest.toml", "[pytest]\naddopts = '--cov-fail-under=90'\n"),
+            ("pytest.ini", "[pytest]\naddopts = -q\n  --cov-fail-under=90\n"),
+            (".pytest.ini", "[pytest]\naddopts = --cov-fail-under=90\n"),
+            (".coveragerc.toml", "[report]\nfail_under = 90\n"),
+            (".coveragerc.toml", "[tool.coverage.report]\nfail_under = 90\n"),
+            ("tox.ini", "[pytest]\naddopts = --cov-fail-under 90\n"),
+            ("setup.cfg", "[tool:pytest]\naddopts = --cov-fail-under=90\n"),
+        ],
+    )
+    def test_every_place_a_floor_can_live_is_read(self, tmp_path: Path, name: str, text: str) -> None:
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 90.0
+
+    def test_no_floor_anywhere_is_none(self, tmp_path: Path) -> None:
+        write_files(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-q'\n", "tox.ini": "[tox]\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "-q"]) is None
+        assert gates.repo_fail_under(tmp_path / "missing", ["pytest"]) is None
+
+    def test_a_fail_under_under_another_tools_table_is_ignored(self, tmp_path: Path) -> None:
+        write_files(
+            tmp_path, {"pyproject.toml": "[tool.other]\nfail_under = 100\n[tool.other.report]\nfail_under = 100\n"}
+        )
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    def test_the_maximum_of_every_file_and_the_argv_wins(self, tmp_path: Path) -> None:
+        write_files(
+            tmp_path, {".coveragerc": "[report]\nfail_under = 80\n", "tox.ini": "[coverage:report]\nfail_under = 95\n"}
+        )
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 95.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-fail-under=99"]) == 99.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-fail-under", "50"]) == 95.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-fail-under=0"]) == 95.0
+
+    def test_an_approved_floor_alone_is_a_floor_and_zero_is_a_floor_of_zero(self, tmp_path: Path) -> None:
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-fail-under=0"]) == 0.0
+        assert gates.repo_fail_under(tmp_path, [sys.executable, "-m", "pytest", "--cov-fail-under", "85.5"]) == 85.5
+
+    def test_the_interpreters_own_dash_c_is_not_a_pytest_config(self, tmp_path: Path) -> None:
+        assert gates.repo_fail_under(tmp_path, [sys.executable, "-c", "pass", "pytest"]) is None
+
+    def test_options_after_a_double_dash_are_files_not_options(self, tmp_path: Path) -> None:
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--", "-c", "--cov-fail-under=abc"]) is None
+
+    @pytest.mark.parametrize(
+        "option",
+        [
+            ["-o", "addopts=--cov-fail-under=91"],
+            ["-oaddopts=--cov-fail-under=91"],
+            ["--override-ini", "addopts=--cov-fail-under=91"],
+            ["--override-ini=addopts=--cov-fail-under=91"],
+        ],
+    )
+    def test_an_override_of_addopts_is_followed(self, tmp_path: Path, option: "list[str]") -> None:
+        assert gates.repo_fail_under(tmp_path, ["pytest", *option]) == 91.0
+
+    def test_an_override_of_another_key_is_skipped(self, tmp_path: Path) -> None:
+        assert gates.repo_fail_under(tmp_path, ["pytest", "-o", "log_level=INFO", "-o", "novalue"]) is None
+
+    @pytest.mark.parametrize(
+        "option", [["-c", "ci/p.ini"], ["-cci/p.ini"], ["--config-file", "ci/p.ini"], ["--config-file=ci/p.ini"]]
+    )
+    def test_a_named_pytest_config_is_read(self, tmp_path: Path, option: "list[str]") -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {"ci/p.ini": "[pytest]\naddopts = --cov-fail-under=92\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest", *option]) == 92.0
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("ci/pyproject.toml", "[tool.pytest]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/p.toml", "[tool.pytest.ini_options]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/p.toml", "[tool.pytest]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/pytest.toml", "[pytest]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/.pytest.toml", "[pytest]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/setup.cfg", "[tool:pytest]\naddopts = --cov-fail-under=92\n"),
+        ],
+    )
+    def test_the_table_of_a_named_config_follows_its_name(self, tmp_path: Path, name: str, text: str) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "-c", name]) == 92.0
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("ci/p.toml", "[pytest]\naddopts = '--cov-fail-under=92'\n"),
+            ("ci/pytest.toml", "[tool.pytest]\naddopts = '--cov-fail-under=92'\n"),
+        ],
+    )
+    def test_the_other_tables_of_a_named_config_are_not_read(self, tmp_path: Path, name: str, text: str) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "-c", name]) is None
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("ci/c.toml", "[report]\nfail_under = 93\n"),
+            ("ci/c.toml", "[tool.coverage.report]\nfail_under = 93\n"),
+            ("ci/.coveragerc.toml", "[tool.coverage.report]\nfail_under = 93\n"),
+            ("ci/pyproject.toml", "[tool.coverage.report]\nfail_under = 93\n"),
+            ("ci/setup.cfg", "[coverage:report]\nfail_under = 93\n"),
+            ("ci/tox.ini", "[coverage:report]\nfail_under = 93\n"),
+            ("ci/cov.ini", "[report]\nfail_under = 93\n"),
+        ],
+    )
+    def test_a_named_coverage_config_is_read(self, tmp_path: Path, name: str, text: str) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-config", name]) == 93.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", f"--cov-config={name}"]) == 93.0
+
+    def test_pyproject_keeps_only_the_prefixed_coverage_table(self, tmp_path: Path) -> None:
+        write_files(tmp_path, {"pyproject.toml": "[report]\nfail_under = 99\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            (".coveragerc", "[coverage:report]\nfail_under = 90\n"),
+            (".coveragerc.toml", "[tool.coverage.report]\nfail_under = 90\n"),
+        ],
+    )
+    def test_a_default_own_coverage_file_reads_both_spellings(self, tmp_path: Path, name: str, text: str) -> None:
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 90.0
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("setup.cfg", "[report]\nfail_under = 99\n"),
+            ("tox.ini", "[report]\nfail_under = 99\n"),
+            ("pyproject.toml", "[report]\nfail_under = 99\n"),
+        ],
+    )
+    def test_a_probed_coverage_file_reads_only_the_prefixed_spelling(
+        self, tmp_path: Path, name: str, text: str
+    ) -> None:
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("ci/pyproject.toml", "[report]\nfail_under = 93\n"),
+            ("ci/setup.cfg", "[report]\nfail_under = 93\n"),
+            ("ci/tox.ini", "[report]\nfail_under = 93\n"),
+            ("ci/cov.ini", "[coverage:report]\nfail_under = 93\n"),
+            ("ci/rc", "[coverage:report]\nfail_under = 93\n"),
+        ],
+    )
+    def test_a_named_coverage_file_is_its_own_and_reads_both_spellings(
+        self, tmp_path: Path, name: str, text: str
+    ) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {name: text})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-config", name]) == 93.0
+
+    def test_coverage_rcfile_is_its_own_file_and_reads_both_spellings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        write_files(
+            tmp_path, {"rc.cfg": "[coverage:report]\nfail_under = 95\n", "p.toml": "[report]\nfail_under = 96\n"}
+        )
+        monkeypatch.setenv("COVERAGE_RCFILE", "rc.cfg")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 95.0
+        monkeypatch.setenv("COVERAGE_RCFILE", "p.toml")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 96.0
+
+    @pytest.mark.parametrize(
+        "files",
+        [
+            {"pytest.ini": "[pytest]\naddopts = --cov-config=ci/c.ini\n"},
+            {"pytest.ini": "[pytest]\naddopts = --cov-config ci/c.ini\n"},
+            {"pyproject.toml": "[tool.pytest]\naddopts = ['-q', '--cov-config=ci/c.ini']\n"},
+        ],
+    )
+    def test_a_cov_config_carried_in_config_addopts_is_followed(self, tmp_path: Path, files: "dict[str, str]") -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {**files, "ci/c.ini": "[report]\nfail_under = 93\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 93.0
+
+    def test_a_cov_config_carried_in_an_override_of_addopts_is_followed(self, tmp_path: Path) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {"ci/c.ini": "[report]\nfail_under = 93\n"})
+        argv = ["pytest", "-o", "addopts=--cov-config=ci/c.ini"]
+        assert gates.repo_fail_under(tmp_path, argv) == 93.0
+
+    def test_a_cov_config_carried_in_pytest_addopts_is_followed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {"ci/c.ini": "[report]\nfail_under = 93\n"})
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-q --cov-config=ci/c.ini")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 93.0
+        monkeypatch.setenv("PYTEST_ADDOPTS", "--cov-config=ci/gone.ini")
+        with pytest.raises(ValueError, match="does not exist"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+
+    def test_a_config_file_and_an_override_in_pytest_addopts_are_followed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """pytest prepends `PYTEST_ADDOPTS` to the arguments before it picks the config file."""
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {"ci/p.ini": "[pytest]\naddopts = --cov-fail-under=92\n"})
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-c ci/p.ini")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 92.0
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-o addopts=--cov-fail-under=91")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 91.0
+
+    def test_a_dash_c_inside_config_addopts_is_not_followed(self, tmp_path: Path) -> None:
+        """pytest has picked its config file before it expands the file's addopts, so a `-c` there does nothing."""
+        write_files(tmp_path, {"pytest.ini": "[pytest]\naddopts = -c gone.ini -o addopts=--cov-fail-under=99\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    @pytest.mark.parametrize("name", ["ci/p.cfg", "ci/setup.cfg", "ci/p.ini"])
+    def test_any_cfg_given_to_dash_c_reads_the_tool_pytest_section(self, tmp_path: Path, name: str) -> None:
+        (tmp_path / "ci").mkdir()
+        section = "pytest" if name.endswith(".ini") else "tool:pytest"
+        write_files(tmp_path, {name: f"[{section}]\naddopts = --cov-fail-under=92\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "-c", name]) == 92.0
+
+    def test_a_cfg_given_to_dash_c_does_not_read_a_plain_pytest_section(self, tmp_path: Path) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {"ci/p.cfg": "[pytest]\naddopts = --cov-fail-under=92\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "-c", "ci/p.cfg"]) is None
+
+    @pytest.mark.parametrize(
+        ("argv", "addopts"),
+        [
+            (["pytest", "--cov-config=ci/c.ini"], ""),
+            (["pytest", "-o", "addopts=--cov-config=ci/c.ini"], ""),
+            (["pytest"], "--cov-config=ci/c.ini"),
+        ],
+    )
+    def test_coverage_rcfile_is_ignored_when_a_cov_config_is_given(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: "list[str]", addopts: str
+    ) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(
+            tmp_path, {"ci/c.ini": "[report]\nfail_under = 93\n", "stale.ini": "[report]\nfail_under = 99\n"}
+        )
+        monkeypatch.setenv("COVERAGE_RCFILE", "stale.ini")
+        monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
+        assert gates.repo_fail_under(tmp_path, argv) == 93.0
+        monkeypatch.setenv("COVERAGE_RCFILE", "gone.ini")
+        assert gates.repo_fail_under(tmp_path, argv) == 93.0
+
+    def test_coverage_rcfile_still_counts_beside_the_default_cov_config_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """pytest-cov's own default is `.coveragerc`, which coverage treats as no name at all."""
+        write_files(tmp_path, {"rc.ini": "[report]\nfail_under = 95\n"})
+        monkeypatch.setenv("COVERAGE_RCFILE", "rc.ini")
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-config=.coveragerc"]) == 95.0
+
+    def test_an_empty_argument_never_matches_an_option_with_no_short_name(self) -> None:
+        assert gates._option_values([""], "", "--cov-fail-under") == []
+        assert gates._option_values(["", "7"], "", "--cov-fail-under") == []
+        assert gates._option_values(["-c", "x"], "-c", "--config-file") == ["x"]
+
+    def test_pytest_addopts_of_the_environment_is_read(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-q --cov-fail-under=94")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 94.0
+        monkeypatch.setenv("PYTEST_ADDOPTS", "--cov-fail-under=abc")
+        with pytest.raises(ValueError, match="PYTEST_ADDOPTS"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+        monkeypatch.setenv("PYTEST_ADDOPTS", "'--cov-fail-under=1")
+        with pytest.raises(ValueError):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+        monkeypatch.setenv("PYTEST_ADDOPTS", "")
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("ci/rc", "[report]\nfail_under = 95\n"),
+            ("ci/c.toml", "[report]\nfail_under = 95\n"),
+            ("ci/c.toml", "[tool.coverage.report]\nfail_under = 95\n"),
+            ("ci/pyproject.toml", "[tool.coverage.report]\nfail_under = 95\n"),
+        ],
+    )
+    def test_coverage_rcfile_of_the_environment_is_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str
+    ) -> None:
+        (tmp_path / "ci").mkdir()
+        write_files(tmp_path, {name: text})
+        monkeypatch.setenv("COVERAGE_RCFILE", name)
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 95.0
+
+    def test_a_missing_or_broken_coverage_rcfile_fails_closed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("COVERAGE_RCFILE", "gone.toml")
+        with pytest.raises(ValueError, match="does not exist"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+        write_files(tmp_path, {"bad.toml": "[report\n"})
+        monkeypatch.setenv("COVERAGE_RCFILE", "bad.toml")
+        with pytest.raises(ValueError, match="cannot be parsed"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+
+    @pytest.mark.parametrize(
+        "option", [["-c", "gone.ini"], ["--cov-config", "gone.ini"], ["-c"], ["--cov-config"], ["--cov-fail-under"]]
+    )
+    def test_a_missing_named_file_or_value_fails_closed(self, tmp_path: Path, option: "list[str]") -> None:
+        with pytest.raises(ValueError):
+            gates.repo_fail_under(tmp_path, ["pytest", *option])
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("pyproject.toml", "[tool.coverage.report\n"),
+            ("pytest.toml", "[pytest\n"),
+            ("tox.ini", "no section header\n"),
+            (".coveragerc", "[report]\nfail_under = 1\nfail_under = 2\n"),
+            ("pyproject.toml", "[tool.coverage.report]\nfail_under = true\n"),
+            ("pyproject.toml", "[tool.coverage.report]\nfail_under = 101\n"),
+            ("pyproject.toml", "[tool.coverage.report]\nfail_under = -1\n"),
+            ("pyproject.toml", "[tool.coverage.report]\nfail_under = 'high'\n"),
+            ("pyproject.toml", "[tool.coverage.report]\nfail_under = [1]\n"),
+            ("pyproject.toml", "[tool.coverage.report]\nfail_under = nan\n"),
+            (".coveragerc", "[report]\nfail_under = abc\n"),
+            ("pyproject.toml", "[tool.pytest]\naddopts = 5\n"),
+            ("pyproject.toml", "[tool.pytest]\naddopts = ['-q', 5]\n"),
+            ("pytest.ini", "[pytest]\naddopts = --cov-fail-under=abc\n"),
+            ("pytest.ini", "[pytest]\naddopts = '--cov-fail-under=1\n"),
+        ],
+    )
+    def test_an_unreadable_config_or_a_bad_value_fails_closed(self, tmp_path: Path, name: str, text: str) -> None:
+        write_files(tmp_path, {name: text})
+        with pytest.raises(ValueError):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+
+    def test_a_bad_floor_in_the_argv_fails_closed(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="not a number"):
+            gates.repo_fail_under(tmp_path, ["pytest", "--cov-fail-under=abc"])
+
+    def test_a_file_that_cannot_be_decoded_or_read_fails_closed(self, tmp_path: Path) -> None:
+        (tmp_path / "pyproject.toml").write_bytes(b"\xff\xfe")
+        with pytest.raises(ValueError, match="cannot be read"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+        (tmp_path / "pyproject.toml").unlink()
+        (tmp_path / "pyproject.toml").mkdir()
+        with pytest.raises(ValueError, match="cannot be read"):
+            gates.repo_fail_under(tmp_path, ["pytest"])
+
+    def test_a_table_that_is_not_a_table_is_empty(self, tmp_path: Path) -> None:
+        write_files(tmp_path, {"pyproject.toml": "[tool]\ncoverage = 1\n[tool.pytest]\nini_options = 2\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+        write_files(tmp_path, {"pyproject.toml": "tool = 3\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+
+
+def totals(covered: object, statements: object) -> "dict[str, Any]":
+    return {"totals": {"covered_lines": covered, "num_statements": statements, "percent_covered": 50.0}}
+
+
+class TestLineFloor:
+    def test_a_percent_at_or_above_the_floor_passes(self) -> None:
+        assert gates.line_floor_failures(totals(90, 100), 90.0, "tests t") == []
+        assert gates.line_floor_failures(totals(95, 100), 90.0, "tests t") == []
+        assert gates.line_floor_failures(totals(0, 0), 100.0, "tests t") == []
+
+    def test_a_floor_of_100_needs_every_statement(self) -> None:
+        assert gates.line_floor_failures(totals(1000, 1000), 100.0, "tests t") == []
+        [message] = gates.line_floor_failures(totals(9999, 10000), 100.0, "tests t")
+        assert message == (
+            "gate-failed: line coverage 99.9% (9999 of 10000 statements) is below the repository floor 100 (tests t)"
+        )
+
+    def test_a_percent_below_the_floor_fails_and_names_both(self) -> None:
+        [message] = gates.line_floor_failures(totals(89, 100), 90.0, "tests t")
+        assert message.startswith("gate-failed: line coverage 89.0% (89 of 100 statements)") and "floor 90" in message
+
+    def test_branches_are_not_counted(self) -> None:
+        report = totals(10, 10)
+        report["totals"].update({"covered_branches": 0, "num_branches": 4, "percent_covered": 71.0})
+        assert gates.line_floor_failures(report, 100.0, "tests t") == []
+
+    @pytest.mark.parametrize(
+        "report",
+        [
+            None,
+            [],
+            {},
+            {"totals": 1},
+            {"totals": {}},
+            totals(1, None),
+            totals(None, 1),
+            totals(True, 1),
+            totals(1.5, 2),
+            totals("1", 2),
+        ],
+    )
+    def test_totals_that_are_not_integers_are_a_format_failure(self, report: object) -> None:
+        [message] = gates.line_floor_failures(report, 100.0, "tests t")
+        assert message == "coverage-format: tests t report totals lack integer covered_lines and num_statements"
+
+
+def floor_case(tmp_path: Path, files: "dict[str, str]", ids: "list[str]") -> "tuple[Path, list[dict[str, Any]], Path]":
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    write_files(repo, files)
+    scratch = tmp_path / "scratch"
+    commands = [{"id": item, "kind": "tests", "argv": ["pytest"]} for item in ids]
+    for item in ids:
+        (scratch / item).mkdir(parents=True)
+    return repo, commands, scratch
+
+
+class TestFloorFailures:
+    def test_a_floor_with_a_short_report_fails_and_a_command_that_failed_is_skipped(self, tmp_path: Path) -> None:
+        repo, commands, scratch = floor_case(tmp_path, {".coveragerc": "[report]\nfail_under = 100\n"}, ["a", "b"])
+        for item in ("a", "b"):
+            (scratch / item / "coverage.json").write_text(json.dumps(totals(1, 2)), encoding="utf-8")
+        both = gates._floor_failures(repo, commands, [True, True], scratch)
+        assert [text.rsplit("(", 1)[1] for text in both] == ["tests a)", "tests b)"]
+        assert len(gates._floor_failures(repo, commands, [True, False], scratch)) == 1
+        assert gates._floor_failures(repo, commands, [False, False], scratch) == []
+
+    def test_a_non_tests_command_is_not_judged(self, tmp_path: Path) -> None:
+        repo, commands, scratch = floor_case(tmp_path, {".coveragerc": "[report]\nfail_under = 100\n"}, [])
+        assert gates._floor_failures(repo, [{"id": "lint", "kind": "lint", "argv": ["ruff"]}], [True], scratch) == []
+        assert commands == []
+
+    def test_no_floor_reads_nothing(self, tmp_path: Path) -> None:
+        repo, commands, scratch = floor_case(tmp_path, {}, ["a"])
+        assert gates._floor_failures(repo, commands, [True], scratch) == []
+
+    def test_an_unreadable_floor_fails_closed_naming_the_command(self, tmp_path: Path) -> None:
+        repo, commands, scratch = floor_case(
+            tmp_path, {"pyproject.toml": "[tool.coverage.report]\nfail_under = true\n"}, ["a"]
+        )
+        [message] = gates._floor_failures(repo, commands, [True], scratch)
+        assert message.startswith("gate-failed: cannot read the coverage floor for tests a: ")
+
+    def test_the_first_commands_unreadable_report_is_left_to_the_measurement_and_a_later_one_is_reported(
+        self, tmp_path: Path
+    ) -> None:
+        repo, commands, scratch = floor_case(tmp_path, {".coveragerc": "[report]\nfail_under = 100\n"}, ["a", "b"])
+        assert gates._floor_failures(repo, commands, [True, True], scratch) == [
+            "coverage-format: tests b wrote no readable coverage report"
+        ]
+        (scratch / "a" / "coverage.json").write_text("{not json", encoding="utf-8")
+        assert len(gates._floor_failures(repo, commands, [True, True], scratch)) == 1
+
+
 class TestFinishGate:
     def test_finish_is_refused_without_a_run_and_says_what_to_do(self, gated: "tuple[Path, Path]") -> None:
         project, repo = gated
@@ -1897,6 +2670,19 @@ class TestFinishGate:
         result = run_gates(project)
         assert result["passed"] is True
         finish(project, record=result["evidence"][0])
+        assert raw_state(project)["tasks"][0]["status"] == "DONE"
+
+    def test_a_run_before_a_removal_reads_stale_after_it(self, gated: "tuple[Path, Path]") -> None:
+        project, repo = gated
+        work(repo)
+        approve(project, [ok_command("fmt", "format")], "gf")
+        result = run_gates(project)
+        assert result["passed"] is True
+        remove(project, ["fmt"])
+        text = refused_text(lambda: finish(project, record=result["evidence"][0]))
+        assert "gates-stale" in text and "gate-run" in text
+        second = run_gates(project)
+        finish(project, record=second["evidence"][0])
         assert raw_state(project)["tasks"][0]["status"] == "DONE"
 
     def test_a_change_after_the_run_is_stale_until_the_gates_run_again(self, gated: "tuple[Path, Path]") -> None:
@@ -3822,6 +4608,16 @@ class TestTaskWorktree:
         pattern = "gates-missing-worktree: the recorded target worktree " + re.escape(str(repo)) + " is missing"
         with pytest.raises(WorkspaceError, match=pattern):
             gates.task_worktree(state, task_plan("T01"), base)
+
+    def test_the_missing_target_remedy_says_the_entry_is_removed_first(self, tmp_path: Path) -> None:
+        state, repo, clone, base = two_worktrees(tmp_path)
+        touch(clone)
+        shutil.rmtree(repo)
+        with pytest.raises(WorkspaceError) as caught:
+            gates.task_worktree(state, task_plan("T01"), base)
+        assert str(caught.value).endswith(
+            "The missing entry is removed first; then restore it or record another target"
+        ), str(caught.value)
 
     def test_a_present_target_or_a_lone_additional_is_unchanged_by_the_missing_target_check(
         self, tmp_path: Path

@@ -400,8 +400,8 @@ def task_worktree(state: dict[str, Any], task: dict[str, Any], base_commit: str)
     missing = _missing_target(state) if found else None
     if missing:
         raise WorkspaceError(
-            f"gates-missing-worktree: the recorded target worktree {missing} is missing on disk; "
-            "restore it or record another target"
+            f"gates-missing-worktree: the recorded target worktree {missing} is missing on disk. "
+            "The missing entry is removed first; then restore it or record another target"
         )
     if len(found) < 2:
         return Path(found[0]["path"]) if found else None
@@ -667,7 +667,9 @@ def _approved_commands(value: object) -> "list[dict[str, Any]]":
     """The request's command list after its refusals: closed objects, a known kind, a pytest tests command."""
     commands = list_input(value, 20, "commands")
     if not commands:
-        raise WorkspaceError("approval-invalid: commands must be a non-empty list")
+        raise WorkspaceError(
+            "approval-invalid: commands must be a non-empty list; to only remove, leave commands out"
+        )
     checked: list[dict[str, Any]] = []
     for index, command in enumerate(commands):
         object_input(command, {"id", "kind", "argv"}, {"id", "kind", "argv"}, where=f"commands[{index}]")
@@ -710,6 +712,8 @@ def gates_change(
     operation = request.get("operation")
     if operation not in ("approve", "waive"):
         raise WorkspaceError("gates operation must be approve or waive")
+    if operation == "waive" and "remove" in request:
+        raise WorkspaceError("approval-invalid: remove is only for approve")
     confirmation = _gate_confirmation(request)
     existing = state.get("gates")
     new: dict[str, Any] = (
@@ -737,6 +741,8 @@ def gates_change(
 def _approve(
     state: dict[str, Any], request: dict[str, Any], new: dict[str, Any], confirmation: dict[str, str]
 ) -> dict[str, Any]:
+    if "remove" in request:
+        return _approve_with_removal(state, request, new, confirmation)
     commands = _approved_commands(request.get("commands"))
     repo = _need_repository(state)
     head = current_head(repo)
@@ -758,6 +764,74 @@ def _approve(
         "summary": "commands: "
         + ", ".join(f"{item['id']} ({item['kind']}): {shlex.join(item['argv'])}" for item in commands),
     }
+
+
+def _removal_ids(value: object, requested: "list[dict[str, Any]]", stored: "list[dict[str, Any]]") -> list[str]:
+    """The ids a request removes: strings, each once, each stored, none also approved in the same call."""
+    ids = list_input(value, 20, "remove")
+    known = {item["id"] for item in stored}
+    asked = {item["id"] for item in requested}
+    seen: set[str] = set()
+    for index, identity in enumerate(ids):
+        string_input(identity, f"remove[{index}]")
+        if identity in seen:
+            raise WorkspaceError(f"approval-invalid: duplicate command id {identity!r} in remove")
+        if identity in asked:
+            raise WorkspaceError(f"approval-invalid: command id {identity!r} is in both commands and remove")
+        if identity not in known:
+            raise WorkspaceError(f"approval-invalid: unknown command id {identity!r}")
+        seen.add(identity)
+    return ids
+
+
+def _refuse_new_gaps(
+    stored: "list[dict[str, Any]]", final: "list[dict[str, Any]]", waiver: "dict[str, Any] | None"
+) -> None:
+    """Refuse a change that leaves a mandatory kind with no command and no waiver, unless it was already missing."""
+    before = missing_kinds(stored, waiver)
+    gaps = [kind for kind in missing_kinds(final, waiver) if kind not in before]
+    if gaps:
+        raise WorkspaceError(
+            f"approval-invalid: the removal leaves no command for {', '.join(gaps)} and no waiver covers it; "
+            "approve a replacement in the same call, or ask the user for a waiver"
+        )
+
+
+def _approve_with_removal(
+    state: dict[str, Any], request: dict[str, Any], new: dict[str, Any], confirmation: dict[str, str]
+) -> dict[str, Any]:
+    """`gates approve` with a `remove` list, alone or beside `commands`; a remove-only call keeps base and sources."""
+    commands = _approved_commands(request["commands"]) if "commands" in request else []
+    ids = _removal_ids(request["remove"], commands, new["commands"])
+    if not commands and not ids:
+        raise WorkspaceError(
+            "approval-invalid: nothing to do; give at least one command to approve or one id to remove"
+        )
+    merged = {item["id"]: item for item in new["commands"] if item["id"] not in ids}
+    for command in commands:
+        merged[command["id"]] = command
+    _refuse_new_gaps(new["commands"], list(merged.values()), _waiver_of(new))
+    if commands:
+        repo = _need_repository(state)
+        head = current_head(repo)
+        new.update(sources=discover_in(repo)["sources"], base_commit=new.get("base_commit") or head)
+    new.update(
+        enabled=True,
+        commands=list(merged.values()),
+        approval={"source": confirmation["source"], "response": confirmation["response"], "approved_at": now_iso()},
+    )
+    lines = [f"commands: {_command_lines(commands)}"] if commands else []
+    return {
+        "commands": list(merged),
+        "removed": ids,
+        "base_commit": new.get("base_commit"),
+        "sources": [item["path"] for item in new.get("sources", [])],
+        "summary": "\n".join([*lines, f"removed: {', '.join(ids)}"] if ids else lines),
+    }
+
+
+def _command_lines(commands: "list[dict[str, Any]]") -> str:
+    return ", ".join(f"{item['id']} ({item['kind']}): {shlex.join(item['argv'])}" for item in commands)
 
 
 def _waive(
@@ -1324,6 +1398,7 @@ KEY_ALIASES = {
     "per_file_ignores": "per-file-ignores",
 }
 FLOOR_KEYS = ("fail_under",)
+LINE_TOTAL_KEYS = ("covered_lines", "num_statements")
 CEILING_KEYS = ("max-complexity", "line-length")
 REQUIRED_KEYS = ("select", "testpaths")
 FORBID_KEYS = (
@@ -1716,10 +1791,17 @@ def tests_argv(argv: list[str], scratch: Path) -> list[str]:
 
     `--cov=.` is added only when the argv has no `--cov` option (without one pytest-cov writes no report); an
     approved `--cov=<dir>` is kept. The options go before a `--` separator that follows the pytest token.
+    `--cov-fail-under=0` comes after the approved args, so pytest-cov never fails on its branch-inclusive total;
+    the repository floor is judged afterwards on lines (`repo_fail_under`, `line_floor_failures`).
     """
     position = _pytest_position(argv)
     extra = [] if any(item == "--cov" or item.startswith("--cov=") for item in argv) else ["--cov=."]
-    extra += ["--cov-branch", f"--cov-report=json:{scratch}/coverage.json", f"--junitxml={scratch}/junit.xml"]
+    extra += [
+        "--cov-branch",
+        "--cov-fail-under=0",
+        f"--cov-report=json:{scratch}/coverage.json",
+        f"--junitxml={scratch}/junit.xml",
+    ]
     separator = next((index for index in range(position + 1, len(argv)) if argv[index] == "--"), len(argv))
     return [*argv[:separator], *extra, *argv[separator:]]
 
@@ -1823,6 +1905,254 @@ def _record_failures(scan: list[dict[str, Any]]) -> list[str]:
     ]
 
 
+COVERAGE_OWN_FILES = (".coveragerc", ".coveragerc.toml")
+COVERAGE_PROBE_FILES = ("setup.cfg", "tox.ini", "pyproject.toml")
+DEFAULT_COV_CONFIG = ".coveragerc"
+PYTEST_CONFIG_FILES = (
+    "pyproject.toml",
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "tox.ini",
+    "setup.cfg",
+)
+PYTEST_TABLE_TOML = ("pytest.toml", ".pytest.toml")
+ADDOPTS_ENVIRONMENT = "PYTEST_ADDOPTS"
+COVERAGE_RCFILE_ENVIRONMENT = "COVERAGE_RCFILE"
+FLOOR_OPTION = "--cov-fail-under"
+
+
+def _config_table(path: Path, section: str, required: bool = False) -> dict[str, Any]:
+    """One table of a config file read with the standard library: TOML by suffix (dotted section), else INI.
+
+    A missing file is an empty table unless `required`; a file that cannot be read or parsed raises ValueError.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if required:
+            raise ValueError(f"{path} does not exist") from None
+        return {}
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{path} cannot be read: {exc}") from exc
+    try:
+        if path.suffix == ".toml":
+            table: Any = tomllib.loads(text)
+            for key in section.split("."):
+                table = table.get(key, {}) if isinstance(table, dict) else {}
+            return table if isinstance(table, dict) else {}
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(text)
+        return dict(parser[section]) if parser.has_section(section) else {}
+    except (ValueError, configparser.Error) as exc:
+        raise ValueError(f"{path} cannot be parsed: {exc}") from exc
+
+
+def _floor_number(value: object, where: str) -> float:
+    """A coverage floor as a number from 0 to 100; a bool, a non-number or a value out of range is refused."""
+    number: "float | None" = None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = float(value)
+    elif isinstance(value, str):
+        try:
+            number = float(value)
+        except ValueError:
+            number = None
+    if number is None or not 0 <= number <= 100:
+        raise ValueError(f"{where}: {value!r} is not a number from 0 to 100")
+    return number
+
+
+def _option_values(args: list[str], short: str, long: str) -> list[str]:
+    """Every value given to one pytest option, in `-o v`, `-ov`, `--opt v` and `--opt=v` spellings."""
+    values: list[str] = []
+    for position, item in enumerate(args):
+        if item == long or (short and item == short):
+            if position + 1 >= len(args):
+                raise ValueError(f"{item} has no value")
+            values.append(args[position + 1])
+        elif item.startswith(f"{long}="):
+            values.append(item[len(long) + 1 :])
+        elif short and item.startswith(short) and not item.startswith("--"):
+            values.append(item[len(short) :])
+    return values
+
+
+def _token_floors(tokens: list[str], where: str) -> list[float]:
+    """The values of `--cov-fail-under=N` and `--cov-fail-under N` among argument tokens."""
+    return [_floor_number(value, f"{where} {FLOOR_OPTION}") for value in _option_values(tokens, "", FLOOR_OPTION)]
+
+
+def _addopts_tokens(raw: object, where: str) -> list[str]:
+    """The arguments of an `addopts` value: a string, or a list of strings each split like a string."""
+    if isinstance(raw, str):
+        return shlex.split(raw)
+    if isinstance(raw, list) and all(isinstance(item, str) for item in raw):
+        return [token for item in raw for token in shlex.split(item)]
+    raise ValueError(f"{where}: addopts must be a string or a list of strings")
+
+
+def _coverage_sections(name: str, own: bool) -> tuple[str, ...]:
+    """The tables coverage reads `fail_under` from. A file it is told to use is its own and takes the bare table
+    too; a file it only probes (`pyproject.toml`, `setup.cfg`, `tox.ini`) takes the prefixed one alone."""
+    prefixed = "tool.coverage.report" if name.endswith(".toml") else "coverage:report"
+    return ("report", prefixed) if own else (prefixed,)
+
+
+def _pytest_sections(name: str) -> tuple[str, ...]:
+    """The tables pytest reads `addopts` from: `[pytest]` for pytest.toml and .pytest.toml, the pyproject tables
+    for any other TOML file, `[tool:pytest]` for any `.cfg` file."""
+    if name.endswith(".toml") and name not in PYTEST_TABLE_TOML:
+        return ("tool.pytest", "tool.pytest.ini_options")
+    return ("tool:pytest",) if name.endswith(".cfg") else ("pytest",)
+
+
+def _coverage_files(named: list[str]) -> list[tuple[str, bool, bool]]:
+    """Every coverage file to read as (name, own, required). `COVERAGE_RCFILE` counts only when no file is named:
+    coverage ignores it then, and pytest-cov's own default name `.coveragerc` is no name at all."""
+    named = [name for name in named if name != DEFAULT_COV_CONFIG]
+    if not named and os.environ.get(COVERAGE_RCFILE_ENVIRONMENT):
+        named = [os.environ[COVERAGE_RCFILE_ENVIRONMENT]]
+    return [
+        *((name, True, False) for name in COVERAGE_OWN_FILES),
+        *((name, False, False) for name in COVERAGE_PROBE_FILES),
+        *((name, True, True) for name in named),
+    ]
+
+
+def _coverage_floors(repo: Path, named: list[str]) -> list[float]:
+    """`fail_under` of the coverage config files, and of every file named by `--cov-config`."""
+    floors: list[float] = []
+    for name, own, required in _coverage_files(named):
+        path = repo / name
+        for section in _coverage_sections(path.name, own):
+            value = _config_table(path, section, required).get(FLOOR_KEYS[0])
+            if value is not None:
+                floors.append(_floor_number(value, f"{name} fail_under"))
+    return floors
+
+
+def _environment_tokens() -> list[str]:
+    """The arguments of `PYTEST_ADDOPTS`, which pytest puts before the command line."""
+    raw = os.environ.get(ADDOPTS_ENVIRONMENT)
+    return _addopts_tokens(raw, ADDOPTS_ENVIRONMENT) if raw else []
+
+
+def _file_addopts(repo: Path, named: list[str]) -> list[tuple[object, str]]:
+    """The `addopts` values of the pytest config files: the default names and the `-c` files."""
+    sources: list[tuple[object, str]] = []
+    for name, required in [*((name, False) for name in PYTEST_CONFIG_FILES), *((name, True) for name in named)]:
+        path = repo / name
+        for section in _pytest_sections(path.name):
+            raw = _config_table(path, section, required).get(OPTION_KEYS[0])
+            if raw is not None:
+                sources.append((raw, name))
+    return sources
+
+
+def _addopts_sources(repo: Path, args: list[str]) -> list[tuple[object, str]]:
+    """Every `addopts` value pytest could read, with where it came from: config files, `-c` files, `-o`, and the
+    `PYTEST_ADDOPTS` variable of the environment the command runs in. pytest takes `-c` and `-o` from the
+    environment's arguments as well as the command line, before it opens any file; the `addopts` of a file
+    comes too late to pick a file."""
+    selection = [*_environment_tokens(), *args]
+    sources = _file_addopts(repo, _option_values(selection, "-c", "--config-file"))
+    for item in _option_values(selection, "-o", "--override-ini"):
+        key, _, value = item.partition("=")
+        if key == OPTION_KEYS[0]:
+            sources.append((value, f"-o {item}"))
+    if os.environ.get(ADDOPTS_ENVIRONMENT):
+        sources.append((os.environ[ADDOPTS_ENVIRONMENT], ADDOPTS_ENVIRONMENT))
+    return sources
+
+
+def _addopts_groups(repo: Path, args: list[str]) -> list[tuple[list[str], str]]:
+    """The arguments of every `addopts` source, with where each came from."""
+    return [(_addopts_tokens(raw, where), where) for raw, where in _addopts_sources(repo, args)]
+
+
+def _pytest_floors(groups: list[tuple[list[str], str]]) -> list[float]:
+    return [floor for tokens, where in groups for floor in _token_floors(tokens, where)]
+
+
+def _cov_config_names(args: list[str], groups: list[tuple[list[str], str]]) -> list[str]:
+    """The `--cov-config` values of the command line and of every `addopts` source."""
+    sets = [args, *(tokens for tokens, _ in groups)]
+    return [name for tokens in sets for name in _option_values(tokens, "", "--cov-config")]
+
+
+def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
+    """The repository's own line-coverage floor: the maximum of every `fail_under` and `--cov-fail-under` found.
+
+    It reads the coverage tables, pytest `addopts` and the approved argv, following `-c`, `-o` and `--cov-config`
+    (the last also from every `addopts`), and the `PYTEST_ADDOPTS` and `COVERAGE_RCFILE` variables of the runner's
+    environment, which the command inherits.
+    None means no floor anywhere. Fail closed: ValueError when a file does not parse, a named file is missing or a
+    value is not a number from 0 to 100.
+    """
+    args = argv[_pytest_position(argv) + 1 :]
+    if "--" in args:
+        args = args[: args.index("--")]
+    groups = _addopts_groups(repo, args)
+    floors = [*_coverage_floors(repo, _cov_config_names(args, groups)), *_pytest_floors(groups)]
+    floors += _token_floors(args, "argv")
+    return max(floors, default=None)
+
+
+def _line_totals(report: object) -> "tuple[int, int] | None":
+    """Covered lines and statements of a coverage JSON when both are integers."""
+    totals = report.get("totals") if isinstance(report, dict) else None
+    if not isinstance(totals, dict):
+        return None
+    covered, statements = totals.get(LINE_TOTAL_KEYS[0]), totals.get(LINE_TOTAL_KEYS[1])
+    if isinstance(covered, bool) or isinstance(statements, bool):
+        return None
+    return (covered, statements) if isinstance(covered, int) and isinstance(statements, int) else None
+
+
+def line_floor_failures(report: object, floor: float, label: str) -> list[str]:
+    """Failures when the line percent of a coverage JSON is below `floor`; branches are not counted."""
+    found = _line_totals(report)
+    if found is None:
+        return [f"coverage-format: {label} report totals lack integer {' and '.join(LINE_TOTAL_KEYS)}"]
+    covered, statements = found
+    if covered * 100 >= floor * statements:
+        return []
+    percent = int(1000 * covered / statements) / 10
+    return [
+        f"gate-failed: line coverage {percent:.1f}% ({covered} of {statements} statements) is below the "
+        f"repository floor {floor:g} ({label})"
+    ]
+
+
+def _command_floor_failures(repo: Path, command: dict[str, Any], scratch: Path, first: bool) -> list[str]:
+    label = f"tests {command['id']}"
+    try:
+        floor = repo_fail_under(repo, command["argv"])
+    except ValueError as exc:
+        return [f"gate-failed: cannot read the coverage floor for {label}: {exc}"]
+    if floor is None:
+        return []
+    try:
+        report = json.loads((scratch / command["id"] / "coverage.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [] if first else [f"coverage-format: {label} wrote no readable coverage report"]
+    return line_floor_failures(report, floor, label)
+
+
+def _floor_failures(repo: Path, commands: list[dict[str, Any]], outcomes: list[bool], scratch: Path) -> list[str]:
+    """The line-floor failures of every tests command that passed. The first command's unreadable report is
+    already reported by `_measure_tests`."""
+    tests = [index for index, command in enumerate(commands) if command["kind"] == "tests"]
+    return [
+        failure
+        for position, index in enumerate(tests)
+        if outcomes[index]
+        for failure in _command_floor_failures(repo, commands[index], scratch, position == 0)
+    ]
+
+
 def _measure_tests(
     repo: Path, commands: list[dict[str, Any]], outcomes: list[bool], scratch: Path, changes: list[FileChange]
 ) -> "tuple[dict[str, int], int, int, str | None, list[str]]":
@@ -1861,7 +2191,13 @@ def _measure_tests(
                 f"gate-failed: diff coverage {100.0 * covered / total:.1f}% ({covered} of {total}) is below "
                 f"{DIFF_COVERAGE_FLOOR:g}%"
             )
-    return {"files": files, "cases": cases}, covered, total, note, failures
+    return (
+        {"files": files, "cases": cases},
+        covered,
+        total,
+        note,
+        [*failures, *_floor_failures(repo, commands, outcomes, scratch)],
+    )
 
 
 def _run_locked(
