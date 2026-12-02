@@ -110,6 +110,17 @@ finished before approval and a `no-repository` project are exempt.
   parent or `rootdir` directory other than the repository root. Such a floor is neither enforced
   nor refused.
 
+## Timing fields
+
+A gate record may hold `durations_ms`: an object of command id to whole milliseconds, written by a
+`gate-run` that timed at least one command (the key is absent otherwise, and never `{}`). Every
+`verify` batch also stores `ms`, the milliseconds of one attempt, in its run journal under
+`.operations/`. An older plugin copy rejects both. It reports a record holding `durations_ms` as
+malformed, and it refuses a journal holding `ms` when you retry the same operation ID. Do not edit
+either file by hand: the record is hashed. For a record the old copy rejects, finish the task with
+the new launcher. For a journal it refuses on a same-ID retry, retry the same operation ID and
+input with the new launcher, which returns the stored attempts.
+
 ## Limits
 
 - The gate guards against honest mistakes, not a worker who can write the project folder.

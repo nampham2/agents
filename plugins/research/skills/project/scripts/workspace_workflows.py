@@ -81,6 +81,7 @@ from workspace_gates import gates_change, gates_discover, gates_run
 from workspace_goldfish import (
     OPERATION_FIELDS,
     OPERATION_REQUIRED,
+    OPERATIONS,
     _artifact_exists,
     amendment_details,
     confirm_gate_errors,
@@ -1784,25 +1785,50 @@ def _variant_required(project: Path, action: str, request: Any) -> frozenset[str
     return required_for(request.get("operation"), request, entry)
 
 
-def _workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:
-    project = project.resolve()
-    if action not in FIELDS and action not in READ_INPUTS:
-        raise WorkspaceError(f"unknown workflow action: {action}")
-    if action in FIELDS:
-        required = WRITE_REQUIRED | _variant_required(project, action, request)
-        object_input(
-            request,
-            COMMON | FIELDS[action],
-            required,
-            where=f"workflow {action}",
-            nested=ACTION_NESTED.get(action),
-            nested_required=NESTED_REQUIRED.get(action, frozenset()),
-            hints=KEY_HINTS if action == "worktree" else CONFIRM_HINTS if action == "confirm"
-            else RETARGET_HINTS if action == "retarget" else None,
-        )
-        if action in TASK_NOTED_ACTIONS and isinstance(request.get("task"), str):
-            note(task=request["task"])
-        return run_operation(project, action, request, lambda state: _build(project, action, request, state))
+def _write_workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:
+    """A write action: validate the request's shape, note it, and run the journaled operation."""
+    required = WRITE_REQUIRED | _variant_required(project, action, request)
+    object_input(
+        request,
+        COMMON | FIELDS[action],
+        required,
+        where=f"workflow {action}",
+        nested=ACTION_NESTED.get(action),
+        nested_required=NESTED_REQUIRED.get(action, frozenset()),
+        hints=KEY_HINTS if action == "worktree" else CONFIRM_HINTS if action == "confirm"
+        else RETARGET_HINTS if action == "retarget" else None,
+    )
+    if action in TASK_NOTED_ACTIONS and isinstance(request.get("task"), str):
+        note(task=request["task"])
+    if action == "goldfish" and request.get("operation") in OPERATIONS:
+        note(operation=request["operation"])
+    return run_operation(project, action, request, lambda state: _build(project, action, request, state))
+
+
+def _resume_workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:
+    """`resume` and `packet`: the bundle plus the unresolved workers, held attempts first."""
+    schema_input(request, action)
+    if action == "resume" and any(key in request for key in WORKER_KEYS):
+        note(worker_packet=True)
+    result = resume_bundle(project, request, action=action)
+    worker_warnings: list[str] = []
+    events = worker_events(project, worker_warnings)
+    for event in events:
+        silent = silent_minutes(event.get("recorded"))
+        if silent is not None:
+            event["silent_minutes"] = silent
+    # Held attempts are always listed; the cap applies to the other items only.
+    held = [event for event in events if "reason" in event]
+    others = [event for event in events if "reason" not in event]
+    result["unresolved_workers"] = [*held, *others[:20]]
+    result["omitted_workers"] = max(0, len(others) - 20)
+    if worker_warnings:
+        result["durability_warnings"] = [*result.get("durability_warnings", []), *worker_warnings]
+    return result
+
+
+def _lookup_workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:
+    """The verify, triage, read, impact, preview, fingerprint and recover actions."""
     if action == "verify":
         from workspace_checks import verify
 
@@ -1811,25 +1837,6 @@ def _workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, 
         from workspace_lessons import triage
 
         return triage(project, request)
-    if action in ("resume", "packet"):
-        schema_input(request, action)
-        if action == "resume" and any(key in request for key in WORKER_KEYS):
-            note(worker_packet=True)
-        result = resume_bundle(project, request, action=action)
-        worker_warnings: list[str] = []
-        events = worker_events(project, worker_warnings)
-        for event in events:
-            silent = silent_minutes(event.get("recorded"))
-            if silent is not None:
-                event["silent_minutes"] = silent
-        # Held attempts are always listed; the cap applies to the other items only.
-        held = [event for event in events if "reason" in event]
-        others = [event for event in events if "reason" not in event]
-        result["unresolved_workers"] = [*held, *others[:20]]
-        result["omitted_workers"] = max(0, len(others) - 20)
-        if worker_warnings:
-            result["durability_warnings"] = [*result.get("durability_warnings", []), *worker_warnings]
-        return result
     if action == "read":
         return selected_read(project, request)
     if action == "impact":
@@ -1840,16 +1847,23 @@ def _workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, 
     if action == "fingerprint":
         schema_input(request, "fingerprint")
         return {"fingerprints": fingerprint(project, request["references"])}
-    if action == "recover":
-        schema_input(request, "recover")
-        if "apply" in request and type(request["apply"]) is not bool:
-            raise WorkspaceError("recover apply must be boolean")
-        return recover_operation(project, request["id"], apply=request.get("apply", False))
+    # Only recover is left: the caller sends these seven actions and no other.
+    schema_input(request, "recover")
+    if "apply" in request and type(request["apply"]) is not bool:
+        raise WorkspaceError("recover apply must be boolean")
+    return recover_operation(project, request["id"], apply=request.get("apply", False))
+
+
+def _gate_workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:
+    """The gate-discover, gate-run, freshness and readiness actions, and the memory health read."""
     if action == "gate-discover":
         schema_input(request, action)
         return gates_discover(project)
     if action == "gate-run":
-        return gates_run(project, request)
+        result = gates_run(project, request)
+        if "run" in result:
+            note(run=result["run"])
+        return result
     schema_input(request, action)
     if action == "freshness":
         return checkpoint_freshness(project)
@@ -1857,3 +1871,16 @@ def _workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, 
         return readiness(project, request)
     # Every other action returned above, and the unknown ones were refused at the top.
     return memory_health(project.parent, _load_state(project)["title"])
+
+
+def _workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:
+    project = project.resolve()
+    if action not in FIELDS and action not in READ_INPUTS:
+        raise WorkspaceError(f"unknown workflow action: {action}")
+    if action in FIELDS:
+        return _write_workflow(project, action, request)
+    if action in ("resume", "packet"):
+        return _resume_workflow(project, action, request)
+    if action in ("verify", "triage", "read", "impact", "preview", "fingerprint", "recover"):
+        return _lookup_workflow(project, action, request)
+    return _gate_workflow(project, action, request)

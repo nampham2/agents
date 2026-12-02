@@ -762,6 +762,64 @@ def test_check_journal_conflicts_and_os_launch_error(project: Path) -> None:
             workflow(project, "verify", payload)
 
 
+def _timed_payload() -> dict[str, Any]:
+    return {"id": "timed", "checks": [{"task": "T01", "argv": [sys.executable, "-c", "pass"]}]}
+
+
+@pytest.mark.parametrize("bad", [-1, 1.5, True, "3", None])
+def test_a_journal_with_a_bad_ms_is_damaged(project: Path, bad: Any) -> None:
+    planned(project)
+    payload = _timed_payload()
+    workflow(project, "verify", payload)
+    path = journal.journal_path(project, "timed")
+    original = lib.load_json(path)
+    attempt = {**original["attempts"][0], "ms": bad}
+    lib.atomic_write_json(path, original | {"attempts": [attempt]})
+    with pytest.raises(lib.WorkspaceError, match="damaged command attempt; never replay it"):
+        workflow(project, "verify", payload)
+
+
+def test_a_journal_without_ms_loads(project: Path) -> None:
+    planned(project)
+    payload = _timed_payload()
+    workflow(project, "verify", payload)
+    path = journal.journal_path(project, "timed")
+    original = lib.load_json(path)
+    attempt = {key: value for key, value in original["attempts"][0].items() if key != "ms"}
+    lib.atomic_write_json(path, original | {"attempts": [attempt]})
+    assert "ms" not in workflow(project, "verify", payload)["attempts"][0]
+
+
+def test_a_timed_attempt_resumed_by_the_same_id_returns_the_same_ms(project: Path) -> None:
+    planned(project)
+    payload = _timed_payload()
+    first = workflow(project, "verify", payload)["attempts"][0]
+    assert type(first["ms"]) is int
+    assert lib.load_json(journal.journal_path(project, "timed"))["attempts"][0]["ms"] == first["ms"]
+    with patch.object(lib.subprocess, "run", side_effect=AssertionError("must not rerun")):
+        again = workflow(project, "verify", payload)["attempts"][0]
+    assert again["ms"] == first["ms"]
+
+
+def test_a_timeout_attempt_holds_ms_and_a_launch_error_none(project: Path) -> None:
+    planned(project)
+    timeout = subprocess.TimeoutExpired(["slow"], 1)
+    payload = {"id": "slow", "checks": [{"task": "T01", "argv": ["slow"], "timeout": 1}]}
+    with patch.object(lib.subprocess, "run", side_effect=timeout):
+        returned = workflow(project, "verify", payload)["attempts"][0]
+    stored = lib.load_json(journal.journal_path(project, "slow"))["attempts"][0]
+    assert stored["status"] == "timeout"
+    assert "error" in stored
+    assert type(stored["ms"]) is int
+    assert returned["ms"] == stored["ms"]
+    broken = {"id": "broken", "checks": [{"task": "T01", "argv": ["broken"]}]}
+    with patch.object(lib.subprocess, "run", side_effect=FileNotFoundError("missing")):
+        launch = workflow(project, "verify", broken)["attempts"][0]
+    assert launch["status"] == "launch_error"
+    assert "ms" not in launch
+    assert "ms" not in lib.load_json(journal.journal_path(project, "broken"))["attempts"][0]
+
+
 def test_additional_record_guards_and_citations(project: Path) -> None:
     from workspace_reports import _citation
 

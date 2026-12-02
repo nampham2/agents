@@ -1735,6 +1735,17 @@ class TestTestsArgv:
         assert argv.index("--cov-fail-under=100") < argv.index("--cov-fail-under=0") < argv.index("--")
 
 
+class TestDurationsJournal:
+    def test_the_finish_passes_when_the_run_journal_holds_ms(self, gated: "tuple[Path, Path]") -> None:
+        project, repo = gated
+        work(repo)
+        result = run_gates(project)
+        journal = json.loads((project / ".operations" / "gates-t01-1.json").read_text(encoding="utf-8"))
+        assert all(type(item["ms"]) is int for item in journal["attempts"])
+        finish(project, record=result["evidence"][0])
+        assert raw_state(project)["tasks"][0]["status"] == "DONE"
+
+
 class TestGateRun:
     def test_a_clean_change_passes_and_leaves_a_record_a_finding_and_evidence(self, gated: "tuple[Path, Path]") -> None:
         project, repo = gated

@@ -34,6 +34,10 @@ from workspace_journal import OperationError
 from workspace_lib import WorkspaceConflict, WorkspaceError, allocate_project, document_conflict_message
 
 from tests.conftest import MANAGER
+from tests.plugins.research.project.test_workspace_gates import (
+    USER,
+    gates_request,
+)
 
 
 def _manage(args: list[Any]) -> int:
@@ -254,3 +258,44 @@ class DocumentConflictMessageTests(unittest.TestCase):
 
 def _stdin(text: str) -> io.StringIO:
     return io.StringIO(text)
+
+
+class NotedRunAndOperationTests(_Fixture):
+    """`run` and `operation` ride on the line of the call that produced them (design 3.5)."""
+
+    def _workflow(self, project: Path, action: str, request: dict[str, Any]) -> tuple[int, dict[str, object]]:
+        with patch("sys.stdin", new=_stdin(json.dumps(request))):
+            code = _manage(["workflow", project, action, "-"])
+        return code, _lines(project)[-1]
+
+    def _goldfish(self, operation: object) -> tuple[int, dict[str, object]]:
+        request = {"id": "g1", "expected_revision": 0, "operation": operation}
+        return self._workflow(self.project, "goldfish", request)
+
+    def test_each_goldfish_operation_is_noted_even_when_the_call_is_refused(self) -> None:
+        for operation in ("open", "close", "waive", "amend"):
+            code, line = self._goldfish(operation)
+            self.assertEqual(1, code)
+            self.assertEqual("goldfish", line["action"])
+            self.assertEqual(operation, line["operation"])
+
+    def test_a_refused_open_keeps_its_operation_and_a_non_zero_exit(self) -> None:
+        code, line = self._goldfish("open")
+        self.assertNotEqual(0, code)
+        self.assertEqual({"operation": "open", "exit": code}, {"operation": line["operation"], "exit": line["exit"]})
+        self.assertEqual("operation", line["error"])
+
+    def test_an_unknown_goldfish_operation_is_not_noted(self) -> None:
+        code, line = self._goldfish("bogus")
+        self.assertEqual(1, code)
+        self.assertNotIn("operation", line)
+
+    def test_a_gates_waive_shares_a_goldfish_operation_name_and_is_not_noted(self) -> None:
+        request = gates_request(
+            self.project, "ga", "waive", kinds=["types"], reason="no checker", confirmation=USER
+        )
+        code, line = self._workflow(self.project, "gates", request)
+        self.assertEqual(1, code)
+        self.assertIn("gates change needs", str(line["message"]))
+        self.assertEqual("gates", line["action"])
+        self.assertNotIn("operation", line)

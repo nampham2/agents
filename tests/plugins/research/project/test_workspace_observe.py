@@ -153,3 +153,39 @@ def test_a_missing_over_limit_and_a_negative_covered_count_are_named() -> None:
     errors = observe.validate_record(record)
     assert "complexity: missing fields: over_limit" in errors
     assert "diff_coverage.covered must be a non-negative integer" in errors
+
+
+def test_a_record_without_durations_is_valid() -> None:
+    record = build()
+    assert "durations_ms" not in record
+    assert observe.validate_record(record) == []
+
+
+def test_build_record_adds_durations_only_when_given() -> None:
+    assert "durations_ms" not in build(durations_ms=None)
+    record = build(durations_ms={"lint": 12, "tests": 0})
+    assert record["durations_ms"] == {"lint": 12, "tests": 0}
+    assert observe.validate_record(record) == []
+
+
+@pytest.mark.parametrize("value", [[], "text", 5, None])
+def test_durations_that_are_not_an_object_are_refused(value: Any) -> None:
+    record = {**build(), "durations_ms": value}
+    assert observe.validate_record(record) == ["durations_ms must be an object"]
+
+
+def test_empty_durations_are_refused() -> None:
+    record = {**build(), "durations_ms": {}}
+    assert observe.validate_record(record) == ["durations_ms must not be empty"]
+
+
+@pytest.mark.parametrize("key", ["", "   "])
+def test_a_blank_command_id_is_refused(key: str) -> None:
+    record = {**build(), "durations_ms": {key: 1}}
+    assert observe.validate_record(record) == [f"durations_ms: command id '{key}' must be non-empty text"]
+
+
+@pytest.mark.parametrize("value", [1.5, "3", True, None, -1])
+def test_a_bad_duration_value_is_refused(value: Any) -> None:
+    record = {**build(), "durations_ms": {"lint": value}}
+    assert observe.validate_record(record) == ["durations_ms.lint must be a non-negative integer"]

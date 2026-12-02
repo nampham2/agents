@@ -22,6 +22,7 @@ RECORD_FIELDS = (
     "scan",
     "failures",
 )
+OPTIONAL_FIELDS = ("durations_ms",)
 FILE_KINDS = ("source", "test", "config", "doc", "other")
 _BASE = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -42,6 +43,7 @@ def build_record(
     scan: dict[str, Any],
     failures: list[str],
     note: "str | None" = None,
+    durations_ms: "dict[str, int] | None" = None,
 ) -> dict[str, Any]:
     """Assemble the record. No changed executable lines is 100 percent and reads `none`; a `note` replaces it."""
     percent = 100.0 if total == 0 else round(100.0 * covered / total, 2)
@@ -50,7 +52,7 @@ def build_record(
         coverage["note"] = note
     elif total == 0:
         coverage["note"] = "none"
-    return {
+    record: dict[str, Any] = {
         "task": task,
         "base_commit": base_commit,
         "head_tree": head_tree,
@@ -63,6 +65,9 @@ def build_record(
         "scan": scan,
         "failures": failures,
     }
+    if durations_ms is not None:
+        record["durations_ms"] = durations_ms
+    return record
 
 
 def _count(value: object) -> bool:
@@ -188,12 +193,25 @@ def _validate_scan(record: dict[str, Any], errors: list[str]) -> None:
                 errors.append(f"scan.{key}[{index}] must be an object")
 
 
+def _validate_durations(record: dict[str, Any], errors: list[str]) -> None:
+    durations = _object(record, "durations_ms", errors)
+    if durations is None:
+        return
+    if not durations:
+        errors.append("durations_ms must not be empty")
+    for key, value in durations.items():
+        if not _text(key):
+            errors.append(f"durations_ms: command id '{key}' must be non-empty text")
+        if not _count(value):
+            errors.append(f"durations_ms.{key} must be a non-negative integer")
+
+
 def validate_record(record: object) -> list[str]:
     """Every way `record` departs from the shape; empty when it is sound. Never raises."""
     if not isinstance(record, dict):
         return ["record must be an object"]
     errors: list[str] = []
-    _keys(record, set(RECORD_FIELDS), "record", errors)
+    _keys(record, set(RECORD_FIELDS), "record", errors, optional=set(OPTIONAL_FIELDS))
     for key in ("task", "run"):
         if key in record and not _text(record[key]):
             errors.append(f"{key} must be non-empty text")
@@ -209,6 +227,7 @@ def validate_record(record: object) -> list[str]:
     _validate_coverage(record, errors)
     _validate_complexity(record, errors)
     _validate_scan(record, errors)
+    _validate_durations(record, errors)
     failures = record.get("failures")
     if "failures" in record and not (isinstance(failures, list) and all(isinstance(item, str) for item in failures)):
         errors.append("failures must be a list of text")
