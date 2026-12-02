@@ -5582,40 +5582,21 @@ def _owner_state(project_dir: Path, task_id: "str | None") -> "tuple[dict[str, A
     return state, tasks
 
 
-def record_evidence_result(
-    project_dir: Path,
-    task_id: "str | None",
-    command: Sequence[str],
-    *,
-    step: "str | None" = None,
-    tail_lines: int = EVIDENCE_TAIL_LINES,
-    timeout: float | None = None,
-    lock_timeout: float = 5.0,
-    observe: Callable[[dict[str, Any]], None] | None = None,
-    cwd: "Path | None" = None,
-    dry_run: bool = False,
-    control: bool = False,
-) -> EvidenceResult:
-    """Run and durably record a command, returning its selectable evidence identity.
+def _refuse_unsafe_command(command: Sequence[str]) -> None:
+    """Refuse a malformed argv or one that would leak a secret, before the project is even read.
 
-    `cwd` replaces the project's working directory for this one command and must be an absolute
-    existing directory; it is recorded on the `Working directory:` line like any other. `dry_run`
-    runs every check and returns what would run, recording nothing.
+    An argv holding a bare operator is malformed whatever the project says, and reporting that beats
+    reporting whatever the command made of it. The secret guard runs here too, so a leaked value is
+    refused before the command runs, not after.
     """
-    project_dir = project_dir.resolve()
-    _check_owner(task_id, step, "record-evidence")
-    if not command:
-        raise WorkspaceError("record-evidence requires a command to run after '--'")
-    # Before the project is even read: an argv holding a bare operator is malformed whatever the
-    # project says, and reporting that beats reporting whatever the command made of it. The secret
-    # guard runs here too, so a leaked value is refused before the command runs, not after.
     _refuse_shell_operators(command)
     secret_sites = _secret_read_sites(command)
     if secret_sites:
         raise WorkspaceError(_secret_read_refusal(command, secret_sites))
 
-    state, tasks = _owner_state(project_dir, task_id)
 
+def _evidence_working_directory(state: dict[str, Any], cwd: "Path | None") -> str:
+    """The directory the command runs in: the project's own, or `cwd` when one is given."""
     working_directory = state.get("working_directory")
     if (
         not _non_empty_string(working_directory)
@@ -5626,19 +5607,29 @@ def record_evidence_result(
     if cwd is not None:
         if not cwd.is_absolute() or not cwd.is_dir():
             raise WorkspaceError(f"--cwd must be an absolute path to an existing directory: {str(cwd)!r}")
-        working_directory = str(cwd)
+        return str(cwd)
+    return working_directory
 
+
+def _evidence_owner_warnings(
+    task_id: "str | None", tasks: "list[Any]", command: Sequence[str]
+) -> "tuple[list[str], dict[str, Any] | None]":
+    """The command's warnings, plus the owning task, which warns first when it is not RUNNING."""
     warnings = _command_warnings(command)
-    if task_id is not None:
-        task = next(task for task in tasks if isinstance(task, dict) and task.get("id") == task_id)
-        if task.get("status") != "RUNNING":
-            warnings.insert(
-                0,
-                f"task {task_id} is {task.get('status')}, not RUNNING: start it with 'task start' before the "
-                f"work this evidence covers. Its verification: {task.get('verification')}",
-            )
+    if task_id is None:
+        return warnings, None
+    task = next(task for task in tasks if isinstance(task, dict) and task.get("id") == task_id)
+    if task.get("status") != "RUNNING":
+        warnings.insert(
+            0,
+            f"task {task_id} is {task.get('status')}, not RUNNING: start it with 'task start' before the "
+            f"work this evidence covers. Its verification: {task.get('verification')}",
+        )
+    return warnings, task
 
-    _refuse_unguarded_pipe(command)
+
+def _refuse_misrooted_arguments(command: Sequence[str], project_dir: Path, working_directory: str) -> None:
+    """Refuse a command whose path arguments would not resolve from the working directory."""
     misrooted = _misrooted_command_arguments(command, project_dir, Path(working_directory))
     if misrooted:
         raise WorkspaceError(
@@ -5664,38 +5655,37 @@ def record_evidence_result(
             )
         )
 
-    if dry_run:
-        return EvidenceResult(
-            record_id="",
-            owner_kind="task" if task_id is not None else "step",
-            owner_id=task_id or step or "",
-            exit_code=0,
-            working_directory=working_directory,
-            reference={},
-            warnings=warnings,
-            dry_run=True,
-            command=list(command),
-            control=control,
-        )
 
+def _run_evidence_command(
+    command: Sequence[str],
+    working_directory: str,
+    project_dir: Path,
+    timeout: "float | None",
+    observe: "Callable[[dict[str, Any]], None] | None",
+) -> "tuple[subprocess.CompletedProcess[str], int]":
+    """Run the argv once, journaling its launch, failure or timeout; return the process and its milliseconds."""
     if observe is not None:
         observe({"status": "running", "working_directory": working_directory})
+    started = time.monotonic()
     try:
-        completed = subprocess.run(
-            list(command),
-            cwd=working_directory,
-            env={
-                **os.environ,
-                "RESEARCH_PROJECT_DIR": str(project_dir),
-                "RESEARCH_WORKSPACE_ROOT": str(project_dir.parent),
-            },
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="backslashreplace",
-            timeout=timeout,
-            shell=False,
-        )
+        try:
+            completed = subprocess.run(
+                list(command),
+                cwd=working_directory,
+                env={
+                    **os.environ,
+                    "RESEARCH_PROJECT_DIR": str(project_dir),
+                    "RESEARCH_WORKSPACE_ROOT": str(project_dir.parent),
+                },
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="backslashreplace",
+                timeout=timeout,
+                shell=False,
+            )
+        finally:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
     except FileNotFoundError as error:
         if observe is not None:
             observe({"status": "launch_error", "error": str(error)})
@@ -5706,43 +5696,44 @@ def record_evidence_result(
         raise WorkspaceError(f"cannot run {shlex.join(command)}: {error}") from error
     except subprocess.TimeoutExpired as error:
         if observe is not None:
-            observe({"status": "timeout", "error": str(error),
+            observe({"status": "timeout", "error": str(error), "ms": elapsed_ms,
                      "stdout": str(error.stdout or "")[-8000:], "stderr": str(error.stderr or "")[-8000:]})
         raise WorkspaceError(f"command timed out after {timeout}s: {shlex.join(command)}") from error
+    return completed, elapsed_ms
 
-    if control and completed.returncode == 0:
-        raise WorkspaceError(
-            "record-evidence --control needs the command to be observed failing; "
-            f"{shlex.join(command)} exited 0. Record the passing run without --control, or make the check "
-            "fail on the input the control describes."
-        )
+
+def _evidence_fingerprint_lines(
+    project_dir: Path, state: dict[str, Any], task: "dict[str, Any] | None"
+) -> "list[str]":
+    """The task's input fingerprint lines, or none for a step or a project without task packets."""
+    if task is None or not task_packets_enabled(state):
+        return []
+    from workspace_context import capture_fingerprint  # function-local: that module imports this one
+
+    # `state` and `task` were read before the command ran, so an assignment edited meanwhile reads as old.
+    return capture_fingerprint(project_dir, state, task)
+
+
+def _evidence_entry_lines(
+    *,
+    owner: str,
+    command: Sequence[str],
+    completed: "subprocess.CompletedProcess[str]",
+    record_id: str,
+    anchor: str,
+    working_directory: str,
+    control: bool,
+    rewrite: bool,
+    fingerprint_lines: "list[str]",
+    tail_lines: int,
+) -> "list[str]":
+    """The `evidence.md` entry for one recorded command run."""
     outcome = "passed" if completed.returncode == 0 else "FAILED"
-    # c9: the full output is scanned here, before the tail is cut. A rewrite keeps the exit code and
-    # `passed`, so a finish cannot cite it; the warning is the summary a reader sees first.
-    rewrite = (
-        completed.returncode != 0
-        and command_runs_precommit(command)
-        and PRECOMMIT_REWRITE_PHRASE in completed.stdout + completed.stderr
-    )
-    if rewrite:
-        warnings.append(
-            "pre-commit rewrote files in this run: the recorded outcome is rewrite and the result stays FAILED, "
-            "because a rewrite can hide another hook's failure; run the check again until it passes without "
-            "rewriting."
-        )
-    fingerprint_lines: list[str] = []
-    if task_id is not None and task_packets_enabled(state):
-        from workspace_context import capture_fingerprint  # function-local: that module imports this one
-
-        # `state` and `task` were read before the command ran, so an assignment edited meanwhile reads as old.
-        fingerprint_lines = capture_fingerprint(project_dir, state, task)
     joined = shlex.join(command)
     heading = _evidence_heading_command(joined)
-    record_id = f"ev-{uuid.uuid4().hex}"
-    anchor = f"evidence-{record_id[3:]}"
     lines = [
         "",
-        f"## {task_id or step} — {heading}",
+        f"## {owner} — {heading}",
         "",
         f'<a id="{anchor}"></a>',
         f"- Record ID: {record_id}",
@@ -5764,6 +5755,93 @@ def record_evidence_result(
     lines.extend(_format_output_tail(completed.stderr, "stderr (tail)", tail_lines))
     if not completed.stdout.strip() and not completed.stderr.strip():
         lines.extend(["No output.", ""])
+    return lines
+
+
+def record_evidence_result(
+    project_dir: Path,
+    task_id: "str | None",
+    command: Sequence[str],
+    *,
+    step: "str | None" = None,
+    tail_lines: int = EVIDENCE_TAIL_LINES,
+    timeout: float | None = None,
+    lock_timeout: float = 5.0,
+    observe: Callable[[dict[str, Any]], None] | None = None,
+    cwd: "Path | None" = None,
+    dry_run: bool = False,
+    control: bool = False,
+) -> EvidenceResult:
+    """Run and durably record a command, returning its selectable evidence identity.
+
+    `cwd` replaces the project's working directory for this one command and must be an absolute
+    existing directory; it is recorded on the `Working directory:` line like any other. `dry_run`
+    runs every check and returns what would run, recording nothing.
+    """
+    project_dir = project_dir.resolve()
+    _check_owner(task_id, step, "record-evidence")
+    if not command:
+        raise WorkspaceError("record-evidence requires a command to run after '--'")
+    _refuse_unsafe_command(command)
+
+    state, tasks = _owner_state(project_dir, task_id)
+
+    working_directory = _evidence_working_directory(state, cwd)
+    warnings, task = _evidence_owner_warnings(task_id, tasks, command)
+
+    _refuse_unguarded_pipe(command)
+    _refuse_misrooted_arguments(command, project_dir, working_directory)
+
+    if dry_run:
+        return EvidenceResult(
+            record_id="",
+            owner_kind="task" if task_id is not None else "step",
+            owner_id=task_id or step or "",
+            exit_code=0,
+            working_directory=working_directory,
+            reference={},
+            warnings=warnings,
+            dry_run=True,
+            command=list(command),
+            control=control,
+        )
+
+    completed, elapsed_ms = _run_evidence_command(command, working_directory, project_dir, timeout, observe)
+
+    if control and completed.returncode == 0:
+        raise WorkspaceError(
+            "record-evidence --control needs the command to be observed failing; "
+            f"{shlex.join(command)} exited 0. Record the passing run without --control, or make the check "
+            "fail on the input the control describes."
+        )
+    # c9: the full output is scanned here, before the tail is cut. A rewrite keeps the exit code and
+    # `passed`, so a finish cannot cite it; the warning is the summary a reader sees first.
+    rewrite = (
+        completed.returncode != 0
+        and command_runs_precommit(command)
+        and PRECOMMIT_REWRITE_PHRASE in completed.stdout + completed.stderr
+    )
+    if rewrite:
+        warnings.append(
+            "pre-commit rewrote files in this run: the recorded outcome is rewrite and the result stays FAILED, "
+            "because a rewrite can hide another hook's failure; run the check again until it passes without "
+            "rewriting."
+        )
+    fingerprint_lines = _evidence_fingerprint_lines(project_dir, state, task)
+    record_id = f"ev-{uuid.uuid4().hex}"
+    anchor = f"evidence-{record_id[3:]}"
+    lines = _evidence_entry_lines(
+        owner=str(task_id or step),
+        command=command,
+        completed=completed,
+        record_id=record_id,
+        anchor=anchor,
+        working_directory=working_directory,
+        control=control,
+        rewrite=rewrite,
+        fingerprint_lines=fingerprint_lines,
+        tail_lines=tail_lines,
+    )
 
     result = EvidenceResult(
         record_id=record_id,
@@ -5780,7 +5858,7 @@ def record_evidence_result(
         ),
     )
     if observe is not None:
-        observe({"status": "persistable", "result": asdict(result), "lines": lines})
+        observe({"status": "persistable", "result": asdict(result), "lines": lines, "ms": elapsed_ms})
     _append_evidence_entry(project_dir, lines, lock_timeout=lock_timeout)
     return result
 

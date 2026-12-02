@@ -14,6 +14,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -920,6 +921,52 @@ class LaunchHintTests(_ProjectFixture):
         self.assertEqual(code, 1)
         self.assertIn("HINT:", stderr.getvalue())
         self.assertIn(str(self.target), stderr.getvalue())
+
+
+class _ScriptedClock:
+    """Stand-in for `workspace_lib.time`: `monotonic` returns the scripted values, then the real clock."""
+
+    def __init__(self, *values: float) -> None:
+        self.values = list(values)
+
+    def monotonic(self) -> float:
+        return self.values.pop(0) if self.values else time.monotonic()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
+class ObservedDurationTests(_ProjectFixture):
+    """The `observe` callback gets `ms` for a command that ran, from one clock read after the run."""
+
+    def _observed(self, argv: list[str], clock: _ScriptedClock, run_error: "BaseException | None" = None) -> list[Any]:
+        seen: list[dict[str, Any]] = []
+        with patch.object(workspace_lib, "time", clock):
+            if run_error is None:
+                record_evidence_result(self.project_dir, "T01", argv, observe=seen.append)
+            else:
+                with patch.object(workspace_lib.subprocess, "run", side_effect=run_error):
+                    with self.assertRaises(WorkspaceError):
+                        record_evidence_result(self.project_dir, "T01", argv, observe=seen.append, timeout=1)
+        return seen
+
+    def test_the_persistable_observation_holds_the_truncated_difference_of_two_reads(self) -> None:
+        seen = self._observed([sys.executable, "-c", "pass"], _ScriptedClock(5.0, 5.0019))
+        self.assertEqual([item["status"] for item in seen], ["running", "persistable"])
+        self.assertNotIn("ms", seen[0])
+        self.assertEqual(seen[1]["ms"], 1)
+        seen = self._observed([sys.executable, "-c", "pass"], _ScriptedClock(10.0, 12.5))
+        self.assertEqual(seen[1]["ms"], 2500)
+
+    def test_a_timed_out_command_reports_ms_and_a_launch_error_does_not(self) -> None:
+        timeout = subprocess.TimeoutExpired(["slow"], 1)
+        seen = self._observed(["slow"], _ScriptedClock(1.0, 4.0), run_error=timeout)
+        self.assertEqual(seen[-1]["status"], "timeout")
+        self.assertEqual(seen[-1]["ms"], 3000)
+        for error in (FileNotFoundError("missing"), PermissionError("denied")):
+            seen = self._observed(["broken"], _ScriptedClock(1.0, 4.0), run_error=error)
+            self.assertEqual(seen[-1]["status"], "launch_error")
+            self.assertNotIn("ms", seen[-1])
 
 
 class CwdAndDryRunTests(_ProjectFixture):

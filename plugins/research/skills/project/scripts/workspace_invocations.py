@@ -33,7 +33,7 @@ ERROR_CLASSES = ("conflict", "operation", "refused", "nonzero", "crash")
 _VERSION: "list[str]" = []
 # Optional facts a command may attach to its own line: the task it named, the successor a finish
 # started, and whether a resume was a worker packet. The crash-loop count reads them (P2).
-NOTED_KEYS = ("task", "start_next", "worker_packet")
+NOTED_KEYS = ("task", "start_next", "worker_packet", "run", "operation")
 # The invocation of the running CLI call; None in a process that never parsed a command, such as a
 # test calling `workflow()` directly, where `note` has nothing to attach to.
 current: "Invocation | None" = None

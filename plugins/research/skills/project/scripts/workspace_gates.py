@@ -2266,6 +2266,11 @@ def _run_locked(
             (project / SCRATCH).rmdir()
         except OSError:
             pass
+    timed = {
+        command["id"]: attempts[index]["ms"]
+        for index, command in enumerate(commands)
+        if index < len(attempts) and "ms" in attempts[index]
+    }
     record = observe.build_record(
         task=task_id,
         base_commit=gates["base_commit"],
@@ -2289,6 +2294,7 @@ def _run_locked(
         scan={"findings": findings, "info": info},
         failures=failures,
         note=note,
+        durations_ms=timed or None,
     )
     problems = observe.validate_record(record)
     if problems:
