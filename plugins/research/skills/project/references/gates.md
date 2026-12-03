@@ -102,6 +102,13 @@ finished before approval and a `no-repository` project are exempt.
   `[tool.pytest.ini_options]`; `pytest.toml` and `.pytest.toml` take `[pytest]`; any `.cfg` file
   takes `[tool:pytest]`; other files take `[pytest]`. A named file that is missing or unreadable
   fails the run.
+- Where the *report's* keys are rooted, and where they are not. A command that names its project
+  with `--directory <dir>` or `-C <dir>` writes its coverage keys from that directory, so the gate
+  prefixes them with it before comparing them with the change set, and a key that already carries
+  the prefix still matches. The *floor* readers above stay at the repository root: a project
+  directory with its own `pyproject.toml` floor is measured and not enforced (known gap, recorded
+  as a follow-up of project 2026-12-02-005). The `cd <dir> &&` form is not read at all, because
+  approval refuses a tests argv with no `pytest` element of its own.
 - Not read: a pytest config in a child directory chosen by a positional path argument (pytest
   searches upward from that path, this reader opens only the repository root); a `-c` or `-o`
   inside a config file's own `addopts` (pytest has picked its file by then); a floor in a config

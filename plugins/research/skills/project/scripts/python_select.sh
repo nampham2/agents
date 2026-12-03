@@ -6,13 +6,6 @@
 RESEARCH_PYTHON_FLOOR_MAJOR=3
 RESEARCH_PYTHON_FLOOR_MINOR=11
 
-# True when "$1" starts and reports a Python at or above the floor. A missing, broken or too old
-# interpreter is false.
-research_python_qualifies() {
-  "$1" -c "import sys; raise SystemExit(sys.version_info < ($RESEARCH_PYTHON_FLOOR_MAJOR, $RESEARCH_PYTHON_FLOOR_MINOR))" \
-    >/dev/null 2>&1
-}
-
 # Print "$1"'s version as a comparable integer -- major * 1000 + minor -- or nothing when it cannot
 # run. Nothing is read from the name: `python3.11` on PATH can be any version, and on a host with no
 # versioned name at all `python3` is the only candidate there is.
@@ -35,7 +28,7 @@ research_run_python() {
   local floor="$RESEARCH_PYTHON_FLOOR_MAJOR.$RESEARCH_PYTHON_FLOOR_MINOR"
   local floor_code=$((RESEARCH_PYTHON_FLOOR_MAJOR * 1000 + RESEARCH_PYTHON_FLOOR_MINOR))
   local candidate code best="" best_code=-1
-  for candidate in python3.14 python3.13 python3.12 python3.11 python3; do
+  for candidate in python3.16 python3.15 python3.14 python3.13 python3.12 python3.11 python3; do
     command -v "$candidate" >/dev/null 2>&1 || continue
     code=$(research_python_version_code "$candidate") || continue
     case "$code" in

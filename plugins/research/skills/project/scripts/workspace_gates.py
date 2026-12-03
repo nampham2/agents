@@ -1597,11 +1597,13 @@ def _statement_lines(source: str) -> "set[int] | None":
 def coverage_prefix(argv: "list[str]") -> str:
     """The directory an approved command chdirs into, as a report key's prefix; "" when it does not.
 
-    A command may name its project 3 ways, and each moves the working directory the coverage keys are
-    written from: `--directory <dir>` (the `uv run` form), `-C <dir>` (git's and pytest's), or a `cd
-    <dir> &&` inside a `shell -c '<script>'` token. The last is the only `cd` the gate can execute: every
-    command is run as an argv with no shell, so a bare `cd` element would fail to exec. Anything else
-    falls back to the repository root, which is where the keys are written today.
+    A command may name its project 2 ways, and each moves the working directory the coverage keys are
+    written from: `--directory <dir>` (the `uv run` form) and `-C <dir>` (git's and pytest's). Anything
+    else falls back to the repository root, which is where the keys are written today.
+
+    A `cd <dir> &&` inside a `shell -c '<script>'` token is deliberately not read: approval refuses a
+    tests argv without its own `pytest` element, so such a command never reaches a gate run, and the
+    coverage options this run appends would land after it as shell positionals.
     """
     for index, item in enumerate(argv):
         for flag in ("--directory", "-C"):
@@ -1609,11 +1611,6 @@ def coverage_prefix(argv: "list[str]") -> str:
                 return _clean_prefix(argv[index + 1])
             if item.startswith(flag + "="):
                 return _clean_prefix(item.split("=", 1)[1])
-    script = _inline_shell_scripts(argv)
-    for text in script:
-        match = re.search(r"(?:^|\s)cd\s+(\S+)\s*(?:&&|;)", text)
-        if match:
-            return _clean_prefix(match.group(1).strip("'\""))
     return ""
 
 
@@ -1626,21 +1623,6 @@ def _clean_prefix(raw: str) -> str:
     if value in ("", ".", "..") or value.startswith("/") or value.startswith("../"):
         return ""
     return value
-
-
-def _inline_shell_scripts(argv: list[str]) -> list[str]:
-    """The `<script>` halves of a `shell -c '<script>'` token, which is the only shell the gate runs."""
-    scripts = []
-    for index, item in enumerate(argv):
-        base = item.rsplit("/", 1)[-1]
-        if base not in ("sh", "bash", "dash", "zsh"):
-            continue
-        rest = argv[index + 1 :]
-        if "-c" in rest:
-            position = rest.index("-c")
-            if position + 1 < len(rest):
-                scripts.append(rest[position + 1])
-    return scripts
 
 
 def _coverable(prefix: str, key: str) -> str:
