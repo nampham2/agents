@@ -2139,7 +2139,9 @@ def uv_directory_shim(tmp_path: Path) -> Path:
     return shim
 
 
-def directory_floor_project(tmp_path: Path, argv: "list[str]") -> "tuple[Path, Path]":
+def directory_floor_project(
+    tmp_path: Path, argv: "list[str]", member_floor: "dict[str, str] | None" = None
+) -> "tuple[Path, Path]":
     """A gated project with a `member/` project, a higher floor there, and its own tests; T01 is running."""
     repo = make_repo(
         tmp_path,
@@ -2147,7 +2149,7 @@ def directory_floor_project(tmp_path: Path, argv: "list[str]") -> "tuple[Path, P
             ".gitignore": "__pycache__/\n.coverage\n.pytest_cache/\n",
             "AGENTS.md": "# Agents\n\n```bash\nuv run pytest -q\n```\n",
             ".coveragerc": "[report]\nfail_under = 50\n",
-            "member/.coveragerc": "[report]\nfail_under = 100\n",
+            **(member_floor or {"member/.coveragerc": "[report]\nfail_under = 100\n"}),
             "member/app.py": DIRECTORY_APP,
             "member/tests/test_app.py": DIRECTORY_TEST,
         },
@@ -2267,10 +2269,20 @@ class TestGateRunLineFloor:
         assert result["passed"] is False
         assert any("below the repository floor 100" in item for item in result["failures"]), result["failures"]
 
-    def test_directory_end_to_end_maps_its_report_keys_and_its_member_floor(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        "member_floor",
+        [
+            {"member/.coveragerc": "[report]\nfail_under = 100\n"},
+            {"member/pytest.ini": "[pytest]\naddopts = --cov-fail-under=100\n"},
+        ],
+        ids=["coveragerc", "addopts"],
+    )
+    def test_directory_end_to_end_maps_its_report_keys_and_its_member_floor(
+        self, tmp_path: Path, member_floor: "dict[str, str]"
+    ) -> None:
         shim = uv_directory_shim(tmp_path)
         command = [sys.executable, str(shim), "run", "--directory", "member", "pytest", "-q", "-p", "no:cacheprovider"]
-        project, repo = directory_floor_project(tmp_path, command)
+        project, repo = directory_floor_project(tmp_path, command, member_floor)
         directory_work(repo)
         result = run_gates(project)
         assert result["tests"]["cases"] == 2
@@ -2705,10 +2717,18 @@ class TestRepoFailUnder:
         write_member_floors(tmp_path, root=100, member=80)
         assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 100.0
 
-    @pytest.mark.parametrize("directory", ["/tmp/outside", "../outside"])
-    def test_an_absolute_or_escaping_directory_reads_the_root(self, tmp_path: Path, directory: str) -> None:
+    def test_an_absolute_directory_reads_the_root(self, tmp_path: Path) -> None:
         write_member_floors(tmp_path, root=90, member=99)
-        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", directory]) == 90.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "/tmp/outside"]) == 90.0
+
+    def test_an_escaping_directory_is_not_read(self, tmp_path: Path) -> None:
+        """The path is replaced by the root, so the escaping directory's own 99 floor never reaches the read."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        write_member_floors(repo, root=90, member=99)
+        (tmp_path / "outside").mkdir()
+        write_files(tmp_path, {"outside/.coveragerc": "[report]\nfail_under = 99\n"})
+        assert gates.repo_fail_under(repo, ["pytest", "--directory", "../outside"]) == 90.0
 
     def test_a_named_coverage_config_is_opened_at_the_members_directory_alone(self, tmp_path: Path) -> None:
         """The command names its own file, which the root does not hold: opening it there fails closed."""
@@ -2738,6 +2758,16 @@ class TestRepoFailUnder:
         write_member_floors(tmp_path, root=80, member=90)
         argv = ["pytest", "--directory", "member", "-o", "addopts=--cov-fail-under=91"]
         assert gates.repo_fail_under(tmp_path, argv) == 91.0
+
+    def test_pytest_addopts_names_are_opened_at_the_members_directory_alone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`PYTEST_ADDOPTS` is the command's own selection, so its names are read at the primary base alone."""
+        (tmp_path / "member" / "ci").mkdir(parents=True)
+        write_files(tmp_path, {"member/ci/c.ini": "[report]\nfail_under = 93\n"})
+        monkeypatch.setenv("PYTEST_ADDOPTS", "--cov-config=ci/c.ini")
+        # Opening the name at the root would raise `does not exist`, because the root holds no `ci/c.ini`.
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 93.0
 
     def test_a_cov_config_of_a_members_own_addopts_is_opened_at_the_member(self, tmp_path: Path) -> None:
         (tmp_path / "member" / "ci").mkdir(parents=True)
@@ -2914,10 +2944,18 @@ class TestFloorFailures:
     ) -> None:
         repo, commands, scratch = floor_case(tmp_path, {".coveragerc": "[report]\nfail_under = 100\n"}, ["a", "b"])
         assert gates._floor_failures(repo, commands, [True, True], scratch) == [
-            f"coverage-format: tests b{FLOOR_READ_LABEL} wrote no readable coverage report"
+            "coverage-format: tests b wrote no readable coverage report"
         ]
         (scratch / "a" / "coverage.json").write_text("{not json", encoding="utf-8")
         assert len(gates._floor_failures(repo, commands, [True, True], scratch)) == 1
+
+    def test_a_report_without_integer_totals_names_the_command_alone(self, tmp_path: Path) -> None:
+        """The floor's read locations belong to the failure sentence, not to a report-format refusal."""
+        repo, commands, scratch = floor_case(tmp_path, {".coveragerc": "[report]\nfail_under = 100\n"}, ["a"])
+        (scratch / "a" / "coverage.json").write_text(json.dumps({"totals": {}}), encoding="utf-8")
+        assert gates._floor_failures(repo, commands, [True], scratch) == [
+            "coverage-format: tests a report totals lack integer covered_lines and num_statements"
+        ]
 
 
 class TestFinishGate:

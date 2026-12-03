@@ -2196,8 +2196,11 @@ def _line_totals(report: object) -> "tuple[int, int] | None":
     return (covered, statements) if isinstance(covered, int) and isinstance(statements, int) else None
 
 
-def line_floor_failures(report: object, floor: float, label: str) -> list[str]:
-    """Failures when the line percent of a coverage JSON is below `floor`; branches are not counted."""
+def line_floor_failures(report: object, floor: float, label: str, floor_label: "str | None" = None) -> list[str]:
+    """Failures when the line percent of a coverage JSON is below `floor`; branches are not counted.
+
+    `label` names the command, and `floor_label` adds where the floor was read, for the failure sentence alone.
+    """
     found = _line_totals(report)
     if found is None:
         return [f"coverage-format: {label} report totals lack integer {' and '.join(LINE_TOTAL_KEYS)}"]
@@ -2207,23 +2210,24 @@ def line_floor_failures(report: object, floor: float, label: str) -> list[str]:
     percent = int(1000 * covered / statements) / 10
     return [
         f"gate-failed: line coverage {percent:.1f}% ({covered} of {statements} statements) is below the "
-        f"repository floor {floor:g} ({label})"
+        f"repository floor {floor:g} ({floor_label or label})"
     ]
 
 
 def _command_floor_failures(repo: Path, command: dict[str, Any], scratch: Path, first: bool) -> list[str]:
-    label = f"tests {command['id']}, floor read at the command's directory and the repository root"
+    label = f"tests {command['id']}"
+    floor_label = f"{label}, floor read at the command's directory and the repository root"
     try:
         floor = repo_fail_under(repo, command["argv"])
     except ValueError as exc:
-        return [f"gate-failed: cannot read the coverage floor for {label}: {exc}"]
+        return [f"gate-failed: cannot read the coverage floor for {floor_label}: {exc}"]
     if floor is None:
         return []
     try:
         report = json.loads((scratch / command["id"] / "coverage.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return [] if first else [f"coverage-format: {label} wrote no readable coverage report"]
-    return line_floor_failures(report, floor, label)
+    return line_floor_failures(report, floor, label, floor_label)
 
 
 def _floor_failures(repo: Path, commands: list[dict[str, Any]], outcomes: list[bool], scratch: Path) -> list[str]:

@@ -958,12 +958,15 @@ class DescriptionCapTests(MemoryRootTestCase):
     root holds dozens of retired topics whose long descriptions the index never renders.
     """
 
-    def promote(self, *args: str) -> "tuple[int, str]":
+    def promote(self, *args: str, create: bool = True) -> "tuple[int, str]":
+        command = ["manage_workspace", "promote-memory", *args]
+        if create:
+            command.append("--create")
+        command += ["--workspace-root", str(self.workspace)]
         stderr = io.StringIO()
-        with unittest.mock.patch.object(
-            sys, "argv",
-            ["manage_workspace", "promote-memory", *args, "--create", "--workspace-root", str(self.workspace)],
-        ), unittest.mock.patch("sys.stdout", io.StringIO()), unittest.mock.patch("sys.stderr", stderr):
+        with unittest.mock.patch.object(sys, "argv", command), unittest.mock.patch(
+            "sys.stdout", io.StringIO()
+        ), unittest.mock.patch("sys.stderr", stderr):
             return manage_workspace.main(), stderr.getvalue()
 
     def test_a_121_byte_description_is_refused_by_name_at_promotion(self) -> None:
@@ -982,6 +985,16 @@ class DescriptionCapTests(MemoryRootTestCase):
         )
         self.assertEqual(code, 1)
         self.assertIn("122 bytes, above the 120-byte cap", stderr)
+
+    def test_a_supplied_description_over_the_cap_is_refused_on_an_existing_topic(self) -> None:
+        path = self.write_topic("steady", description="Short")
+        before = path.read_text(encoding="utf-8")
+        code, stderr = self.promote(
+            "steady", "--body", "Another incident.", "--description", "x" * 121, create=False
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR: the description is 121 bytes, above the 120-byte cap", stderr)
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
 
     def test_a_120_byte_description_is_accepted_and_stored_whole(self) -> None:
         description = "d" * 120
