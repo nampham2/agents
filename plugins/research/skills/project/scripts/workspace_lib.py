@@ -4047,6 +4047,10 @@ MEMORY_INDEX_MAX_BYTES = 12 * 1024
 # Reported at every promotion, so the pressure is visible at the moment a person can act on it
 # instead of at the next validation. Same lever Claude Code's own auto memory uses on its index.
 MEMORY_INDEX_WARN_RATIO = 0.85
+# A pointer description is what a session reads before deciding whether to open the topic, so a new
+# one is refused above this. A stored one only warns: the trim still has to reach it, and every
+# other field of that topic must stay amendable.
+MEMORY_DESCRIPTION_MAX_BYTES = 120
 
 # Closed like every other enum here, so a mistyped kind is refused rather than silently opening a
 # fourth group that nothing renders and nobody reads. These three are the sections the flat
@@ -4378,6 +4382,16 @@ def promotion_entry_id(body: str) -> str:
     return f"promote-{document_sha256(body)[:16]}"
 
 
+def _refuse_over_cap_description(description: str) -> None:
+    """Refuse a supplied pointer description over the cap, naming the limit and the actual bytes."""
+    bytes_used = len(description.encode("utf-8"))
+    if bytes_used > MEMORY_DESCRIPTION_MAX_BYTES:
+        raise WorkspaceError(
+            f"the description is {bytes_used} bytes, above the {MEMORY_DESCRIPTION_MAX_BYTES}-byte cap; "
+            "shorten it, because MEMORY.md is read in full every session"
+        )
+
+
 def amend_memory_topic(
     workspace_root: Path,
     slug: str,
@@ -4405,6 +4419,7 @@ def amend_memory_topic(
     """
     if not MEMORY_SLUG_PATTERN.match(slug):
         raise WorkspaceError(f"topic slug must be lowercase-hyphenated: {slug!r}")
+    _refuse_over_cap_description(description)
     if kind and kind not in MEMORY_KINDS:
         raise WorkspaceError(f"kind {kind!r} is not one of: {', '.join(MEMORY_KINDS)}")
     for source in sources:
@@ -4552,8 +4567,19 @@ def _content_sha256(content: str) -> str:
 
 
 def memory_topic_warnings(topic: MemoryTopic, body: str) -> "list[str]":
-    """Advisory size findings for one topic: a rule over budget, or an untiered body that is due for one."""
+    """Advisory size findings for one topic: a pointer, a rule or an untiered body over budget.
+
+    The description warning is limited to an active topic on purpose: a retired one leaves the
+    index, and `memory_findings` warns about every topic it loads, so an ungated warning would
+    never clear for the retired topics the trim does not touch.
+    """
     warnings: list[str] = []
+    description_bytes = len(topic.description.encode("utf-8"))
+    if topic.status == "active" and description_bytes > MEMORY_DESCRIPTION_MAX_BYTES:
+        warnings.append(
+            f"{topic.path} description is {description_bytes} bytes, above the {MEMORY_DESCRIPTION_MAX_BYTES}-byte "
+            "cap; shorten it with promote-memory"
+        )
     tiers = split_topic_body(body)
     rule_bytes = len(tiers.rule.encode("utf-8"))
     if tiers.tiered and rule_bytes > MEMORY_RULE_MAX_BYTES:

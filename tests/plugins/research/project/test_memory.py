@@ -9,13 +9,16 @@ hand-maintained, and two projects promoting at once lose nothing.
 
 from __future__ import annotations
 
+import io
 import json
+import sys
 import tempfile
 import unittest
 import unittest.mock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import manage_workspace
 import workspace_lib
 from workspace_lib import (
     MEMORY_INDEX_MAX_BYTES,
@@ -944,6 +947,96 @@ class RetirementAndHeadroomTests(MemoryRootTestCase):
         self.assertIn("lines", tall["warnings"][0])
         memory_index_path(self.workspace).write_bytes(b"\xff\xfe")
         self.assertEqual(index_headroom(self.workspace)["index_bytes"], 0)
+
+
+class DescriptionCapTests(MemoryRootTestCase):
+    """A 120-byte cap on the pointer description: refused for new text, warned about once stored.
+
+    The refusal makes the cap bind at promotion. The warning never blocks a promotion, so the trim
+    can reach descriptions written before the cap while every other topic stays amendable. It is
+    gated on the topic being active: `memory_findings` warns about every topic it loads, and the
+    root holds dozens of retired topics whose long descriptions the index never renders.
+    """
+
+    def promote(self, *args: str, create: bool = True) -> "tuple[int, str]":
+        command = ["manage_workspace", "promote-memory", *args]
+        if create:
+            command.append("--create")
+        command += ["--workspace-root", str(self.workspace)]
+        stderr = io.StringIO()
+        with unittest.mock.patch.object(sys, "argv", command), unittest.mock.patch(
+            "sys.stdout", io.StringIO()
+        ), unittest.mock.patch("sys.stderr", stderr):
+            return manage_workspace.main(), stderr.getvalue()
+
+    def test_a_121_byte_description_is_refused_by_name_at_promotion(self) -> None:
+        code, stderr = self.promote(
+            "long-winded", "--body", "A lesson.", "--description", "x" * 121, "--kind", "method", "--scope", "any repo"
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR: the description is 121 bytes, above the 120-byte cap", stderr)
+        self.assertIn("shorten it", stderr)
+        # Refused, never truncated, and nothing is written before the refusal.
+        self.assertFalse((self.memory / "long-winded.md").exists())
+
+    def test_the_cap_counts_utf8_bytes_rather_than_characters(self) -> None:
+        code, stderr = self.promote(
+            "accented", "--body", "A lesson.", "--description", "\u00e9" * 61, "--kind", "method", "--scope", "any repo"
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("122 bytes, above the 120-byte cap", stderr)
+
+    def test_a_supplied_description_over_the_cap_is_refused_on_an_existing_topic(self) -> None:
+        path = self.write_topic("steady", description="Short")
+        before = path.read_text(encoding="utf-8")
+        code, stderr = self.promote(
+            "steady", "--body", "Another incident.", "--description", "x" * 121, create=False
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR: the description is 121 bytes, above the 120-byte cap", stderr)
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    def test_a_120_byte_description_is_accepted_and_stored_whole(self) -> None:
+        description = "d" * 120
+        code, stderr = self.promote(
+            "at-the-cap", "--body", "A lesson.", "--description", description, "--kind", "method", "--scope", "any repo"
+        )
+        self.assertEqual(code, 0, stderr)
+        topic = next(item for item in load_memory_topics(self.workspace)[0] if item.name == "at-the-cap")
+        self.assertEqual(topic.description, description)
+
+    def test_an_existing_over_cap_description_warns_but_another_promotion_succeeds(self) -> None:
+        self.write_topic("verbose", description="v" * 150)
+        code, stderr = self.promote(
+            "terse", "--body", "Another lesson.", "--description", "Short", "--kind", "method", "--scope", "any repo"
+        )
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue((self.memory / "terse.md").is_file())
+        warning = next(w for w in memory_findings(self.workspace).warnings if "description is" in w)
+        self.assertIn(str(self.memory / "verbose.md"), warning)
+        self.assertIn("150 bytes, above the 120-byte cap", warning)
+        self.assertIn("shorten it with promote-memory", warning)
+        # The same warning is what `read-memory` and a promotion of that topic report.
+        self.assertEqual(read_memory_topic(self.workspace, "verbose")["warnings"], [warning])
+        # The topic itself stays amendable in every other field; only its description warns.
+        code, stderr = self.promote("verbose", "--body", "A new incident.")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(read_memory_topic(self.workspace, "verbose")["description"], "v" * 150)
+
+    def test_a_retired_topic_over_the_cap_is_exempt_from_the_warning(self) -> None:
+        retired = _topic(name="old-news", description="r" * 150).replace("---\n\n", "status: retired\n---\n\n", 1)
+        self.write_topic("old-news", content=retired)
+        self.assertEqual([w for w in memory_findings(self.workspace).warnings if "description is" in w], [])
+        self.assertEqual(read_memory_topic(self.workspace, "old-news")["warnings"], [])
+
+    def test_index_headroom_keeps_its_budget_and_its_85_percent_warning(self) -> None:
+        self.assertEqual((MEMORY_INDEX_MAX_BYTES, MEMORY_INDEX_MAX_LINES), (12 * 1024, 120))
+        memory_index_path(self.workspace).write_text("x" * 10_444, encoding="utf-8")
+        self.assertEqual(index_headroom(self.workspace)["warnings"], [])
+        memory_index_path(self.workspace).write_text("x" * 10_445, encoding="utf-8")
+        warnings = index_headroom(self.workspace)["warnings"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("bytes", warnings[0])
 
 
 if __name__ == "__main__":  # pragma: no cover

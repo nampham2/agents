@@ -30,6 +30,7 @@ from workspace_lib import (
     CLOSURE_STEPS,
     DELIVERY_TARGETS,
     EVIDENCE_TAIL_LINES,
+    MEMORY_DESCRIPTION_MAX_BYTES,
     MEMORY_KINDS,
     OBSERVATION_RESULTS,
     ROOT_SEARCH_MAX_DEPTH,
@@ -509,7 +510,11 @@ def _build_parser() -> argparse.ArgumentParser:
     body_source = promote.add_mutually_exclusive_group(required=True)
     body_source.add_argument("--body", help="the lesson text")
     body_source.add_argument("--body-file", type=Path, help="read the lesson text from a file, or '-' for stdin")
-    promote.add_argument("--description", default="", help="one line; rendered as the pointer in MEMORY.md")
+    promote.add_argument(
+        "--description",
+        default="",
+        help=f"one line, at most {MEMORY_DESCRIPTION_MAX_BYTES} bytes; rendered as the pointer in MEMORY.md",
+    )
     promote.add_argument("--kind", default="", choices=("", *MEMORY_KINDS), help="which MEMORY.md group it joins")
     promote.add_argument("--scope", default="", help="where the lesson applies, so a reader can rule it out")
     promote.add_argument(
