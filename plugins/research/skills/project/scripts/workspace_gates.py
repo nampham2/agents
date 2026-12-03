@@ -1594,7 +1594,48 @@ def _statement_lines(source: str) -> "set[int] | None":
     return lines
 
 
-def diff_coverage(repo: Path, changes: list[FileChange], report: object) -> dict[str, Any]:
+def coverage_prefix(argv: "list[str]") -> str:
+    """The directory an approved command chdirs into, as a report key's prefix; "" when it does not.
+
+    A command may name its project 2 ways, and each moves the working directory the coverage keys are
+    written from: `--directory <dir>` and its `uv` short form `-C <dir>`. Nothing else moves it, and
+    anything unrecognised falls back to the repository root, which is where the keys are written today.
+    Only the first `tests` command's report is read at all, so only that command's prefix applies.
+
+    A `cd <dir> &&` inside a `shell -c '<script>'` token is deliberately not read: approval refuses a
+    tests argv without its own `pytest` element, so such a command never reaches a gate run, and the
+    coverage options this run appends would land after it as shell positionals.
+    """
+    for index, item in enumerate(argv):
+        for flag in ("--directory", "-C"):
+            if item == flag and index + 1 < len(argv):
+                return _clean_prefix(argv[index + 1])
+            if item.startswith(flag + "="):
+                return _clean_prefix(item.split("=", 1)[1])
+    return ""
+
+
+def _clean_prefix(raw: str) -> str:
+    """`<dir>` as a key prefix: no leading `./`, no trailing slash, and nothing absolute or escaping."""
+    value = raw.strip().strip("'\"")
+    while value.startswith("./"):
+        value = value[2:]
+    value = value.rstrip("/")
+    if value in ("", ".", "..") or value.startswith("/") or value.startswith("../"):
+        return ""
+    return value
+
+
+def _coverable(prefix: str, key: str) -> str:
+    """`key` as the change set spells it: prefixed when the report was written inside `prefix`."""
+    if not prefix:
+        return key
+    return f"{prefix}/{key}"
+
+
+def diff_coverage(
+    repo: Path, changes: list[FileChange], report: object, prefix: str = ""
+) -> dict[str, Any]:
     """Covered and total changed executable lines and branches of the changed source files, with any failures.
 
     Branches count when their source line is a changed line. A changed `.py` source file with a changed
@@ -1606,6 +1647,10 @@ def diff_coverage(repo: Path, changes: list[FileChange], report: object) -> dict
         return {"covered": 0, "total": 0, "failures": [f"coverage-format: {problem}"]}
     assert isinstance(report, dict)
     measured = {_report_key(repo, name): entry for name, entry in report["files"].items()}
+    # A report written inside the directory the approved command chdirs into spells its keys without
+    # that directory (project 2026-12-02-005). Both spellings are kept, so a key that already carries
+    # the prefix -- or a report written at the root -- still matches, and a prefix can only add keys.
+    prefixed = {_coverable(prefix, name): entry for name, entry in measured.items()}
     covered = total = 0
     unmeasured: list[str] = []
     for change in changes:
@@ -1615,6 +1660,8 @@ def diff_coverage(repo: Path, changes: list[FileChange], report: object) -> dict
             continue
         added = set(change.added)
         entry = measured.get(change.path)
+        if entry is None and prefix:
+            entry = prefixed.get(change.path)
         if entry is None:
             try:
                 statements = _statement_lines((repo / change.path).read_text(encoding="utf-8"))
@@ -2183,7 +2230,7 @@ def _measure_tests(
         except (OSError, ValueError):
             failures.append(f"coverage-format: tests {command['id']} wrote no readable coverage report")
             continue
-        measured = diff_coverage(repo, changes, report)
+        measured = diff_coverage(repo, changes, report, coverage_prefix(command["argv"]))
         covered, total = measured["covered"], measured["total"]
         failures.extend(measured["failures"])
         if not measured["failures"] and total and 100.0 * covered / total < DIFF_COVERAGE_FLOOR:
