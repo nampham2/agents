@@ -2143,9 +2143,9 @@ def _cov_config_names(args: list[str], groups: list[tuple[list[str], str]], argv
 def _floor_bases(repo: Path, argv: list[str]) -> list[Path]:
     """The directories the floor is read at: the command's own directory when it names one, and then the root.
 
-    `coverage_prefix` cleans the name, so an absolute or escaping directory reads the root alone, as it does today.
-    A name it keeps can still leave the repository once resolved, through an interior `..`: that directory is not
-    this repository's, so it reads the root alone too.
+    `coverage_prefix` cleans the name, so an absolute or escaping directory names no base of its own and reads the
+    root alone. A name it keeps can still leave the repository once resolved, through an interior `..`: that
+    directory is not this repository's, so it reads the root alone too.
     """
     prefix = coverage_prefix(argv)
     if not prefix:
@@ -2157,7 +2157,7 @@ def _floor_bases(repo: Path, argv: list[str]) -> list[Path]:
 
 def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
     """The repository's own line-coverage floor: the maximum of every `fail_under` and `--cov-fail-under` found
-    at the directory the approved command runs in and at the repository root.
+    at the directory the approved command runs in and at the repository root, so far as `_floor_bases` reads them.
 
     It reads the coverage tables and pytest `addopts` of every base, and the approved argv, following `-c`, `-o`
     and `--cov-config` (the last also from every `addopts`), and the `PYTEST_ADDOPTS` and `COVERAGE_RCFILE`
@@ -2220,9 +2220,16 @@ def line_floor_failures(report: object, floor: float, label: str, floor_label: "
     ]
 
 
+def _floor_read_label(bases: list[Path]) -> str:
+    """Where the floor was read, for the failure sentence: both bases, or the root alone when no member base applies."""
+    if len(bases) > 1:
+        return "floor read at the command's directory and the repository root"
+    return "floor read at the repository root"
+
+
 def _command_floor_failures(repo: Path, command: dict[str, Any], scratch: Path, first: bool) -> list[str]:
     label = f"tests {command['id']}"
-    floor_label = f"{label}, floor read at the command's directory and the repository root"
+    floor_label = f"{label}, {_floor_read_label(_floor_bases(repo, command['argv']))}"
     try:
         floor = repo_fail_under(repo, command["argv"])
     except ValueError as exc:

@@ -2101,6 +2101,7 @@ BRANCHY_TEST = "from app import f\n\n\ndef test_f():\n    assert f(1) == 1\n"
 LINE_GAP = "def f(x):\n    if x:\n        return 1\n    return 2\n"
 FLOOR_100 = "[tool.coverage.report]\nfail_under = 100\n"
 FLOOR_READ_LABEL = ", floor read at the command's directory and the repository root"
+FLOOR_READ_ROOT_LABEL = ", floor read at the repository root"
 DIRECTORY_APP = "def f(x):\n    if x:\n        return 1\n    return 2\n"
 DIRECTORY_TEST = (
     "import sys\n"
@@ -2242,7 +2243,7 @@ class TestGateRunLineFloor:
         assert any(
             item.startswith("gate-failed: line coverage")
             and "below the repository floor 100" in item
-            and FLOOR_READ_LABEL in item
+            and FLOOR_READ_ROOT_LABEL in item
             for item in result["failures"]
         ), result["failures"]
 
@@ -2848,7 +2849,12 @@ class TestRepoFailUnder:
     def test_a_cov_config_of_a_root_config_file_keeps_coverage_rcfile_out_of_the_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """`named_anywhere` is the union over every base, so the root's `--cov-config` suppresses the variable."""
+        """The root base's own `--cov-config` suppresses `COVERAGE_RCFILE` at the root, where the variable is read.
+
+        The cross-base union that `named_anywhere` exists for is pinned by
+        `test_a_cov_config_named_at_the_member_keeps_coverage_rcfile_out_of_the_read`: here a per-base precondition
+        answers 93 too, because the only base that can promote the variable is the one holding the name.
+        """
         (tmp_path / "member").mkdir()
         (tmp_path / "ci").mkdir()
         write_files(
@@ -2939,9 +2945,28 @@ class TestFloorFailures:
             (scratch / item / "coverage.json").write_text(json.dumps(totals(1, 2)), encoding="utf-8")
         both = gates._floor_failures(repo, commands, [True, True], scratch)
         texts = [text.rsplit("(", 1)[1] for text in both]
-        assert texts == [f"tests a{FLOOR_READ_LABEL})", f"tests b{FLOOR_READ_LABEL})"]
+        assert texts == [f"tests a{FLOOR_READ_ROOT_LABEL})", f"tests b{FLOOR_READ_ROOT_LABEL})"]
         assert len(gates._floor_failures(repo, commands, [True, False], scratch)) == 1
         assert gates._floor_failures(repo, commands, [False, False], scratch) == []
+
+    @pytest.mark.parametrize(
+        ("argv", "label"),
+        [
+            (["pytest"], FLOOR_READ_ROOT_LABEL),
+            (["pytest", "--directory", "member"], FLOOR_READ_LABEL),
+            (["pytest", "--directory", "/tmp/outside"], FLOOR_READ_ROOT_LABEL),
+            (["pytest", "--directory", "../outside"], FLOOR_READ_ROOT_LABEL),
+            (["pytest", "--directory", "member/../../outside"], FLOOR_READ_ROOT_LABEL),
+        ],
+    )
+    def test_the_failure_names_only_the_bases_that_were_read(
+        self, tmp_path: Path, argv: "list[str]", label: str
+    ) -> None:
+        """A guard that drops the member base must not leave the message claiming a member read."""
+        repo, _, scratch = floor_case(tmp_path, {".coveragerc": "[report]\nfail_under = 100\n"}, ["a"])
+        (scratch / "a" / "coverage.json").write_text(json.dumps(totals(1, 2)), encoding="utf-8")
+        [message] = gates._floor_failures(repo, [{"id": "a", "kind": "tests", "argv": argv}], [True], scratch)
+        assert message.endswith(f"(tests a{label})"), message
 
     def test_a_non_tests_command_is_not_judged(self, tmp_path: Path) -> None:
         repo, commands, scratch = floor_case(tmp_path, {".coveragerc": "[report]\nfail_under = 100\n"}, [])
@@ -2957,7 +2982,7 @@ class TestFloorFailures:
             tmp_path, {"pyproject.toml": "[tool.coverage.report]\nfail_under = true\n"}, ["a"]
         )
         [message] = gates._floor_failures(repo, commands, [True], scratch)
-        assert message.startswith(f"gate-failed: cannot read the coverage floor for tests a{FLOOR_READ_LABEL}: ")
+        assert message.startswith(f"gate-failed: cannot read the coverage floor for tests a{FLOOR_READ_ROOT_LABEL}: ")
 
     def test_the_first_commands_unreadable_report_is_left_to_the_measurement_and_a_later_one_is_reported(
         self, tmp_path: Path
