@@ -1598,8 +1598,9 @@ def coverage_prefix(argv: "list[str]") -> str:
     """The directory an approved command chdirs into, as a report key's prefix; "" when it does not.
 
     A command may name its project 2 ways, and each moves the working directory the coverage keys are
-    written from: `--directory <dir>` (the `uv run` form) and `-C <dir>` (git's and pytest's). Anything
-    else falls back to the repository root, which is where the keys are written today.
+    written from: `--directory <dir>` and its `uv` short form `-C <dir>`. Nothing else moves it, and
+    anything unrecognised falls back to the repository root, which is where the keys are written today.
+    Only the first `tests` command's report is read at all, so only that command's prefix applies.
 
     A `cd <dir> &&` inside a `shell -c '<script>'` token is deliberately not read: approval refuses a
     tests argv without its own `pytest` element, so such a command never reaches a gate run, and the

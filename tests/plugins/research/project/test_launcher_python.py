@@ -382,6 +382,13 @@ def test_a_newer_python3_outweighs_an_older_versioned_name(sandbox: Sandbox) -> 
     assert _ran(sandbox.run(SKILL_SCRIPTS / "research-project")) == "python3"
 
 
+def test_a_python315_name_is_probed(sandbox: Sandbox) -> None:
+    """The name a host with a below-floor `python3` and a modern install supplies (project 2026-12-02-005)."""
+    sandbox.python("python3", minor=9)
+    sandbox.python("python3.15", minor=15)
+    assert _ran(sandbox.run(SKILL_SCRIPTS / "research-project")) == "python3.15"
+
+
 def test_a_versioned_name_still_wins_when_it_is_the_newest(sandbox: Sandbox) -> None:
     sandbox.python("python3.11", minor=11)
     sandbox.python("python3", minor=12)

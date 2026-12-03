@@ -82,7 +82,7 @@ directory placement. Keep these surfaces aligned:
 - The dev toolchain and the shipped plugin scripts both require Python 3.11+. The three launchers
   (`research-project`, `research-validate`, `research-dashboard`) source
   `skills/project/scripts/python_select.sh`, which holds the floor and ranks every candidate it
-  probes -- `python3.14`, `python3.13`, `python3.12`, `python3.11` and `python3` -- by version,
+  probes -- each `python3.NN` name it knows, and `python3` -- by version,
   running the newest that qualifies; then `uv run --python '>=3.11'`; else exits with both fixes. It
   ranks rather than taking the first qualifying name because a host can hold an older `python3.11`
   and a newer `python3` at once (project 2026-12-02-005). Stock macOS `python3` (3.9.6) is below

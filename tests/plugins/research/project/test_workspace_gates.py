@@ -4762,7 +4762,7 @@ class TestCoveragePrefix:
         [
             (["uv", "run", "--directory", "calendar_mcp", "pytest"], "calendar_mcp"),
             (["uv", "run", "--directory=calendar_mcp", "pytest"], "calendar_mcp"),
-            (["pytest", "-C", "src/app"], "src/app"),
+            (["uv", "run", "-C", "src/app", "pytest"], "src/app"),
             (["pytest"], ""),
             (["uv", "run", "--directory", ".", "pytest"], ""),
             (["uv", "run", "--directory", "/tmp/elsewhere", "pytest"], ""),
