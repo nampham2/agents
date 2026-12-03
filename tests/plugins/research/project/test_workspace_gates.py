@@ -2299,14 +2299,16 @@ class TestGateRunLineFloor:
         ), result["failures"]
 
     def test_root_relative_end_to_end_reads_the_root_floor_alone(self, tmp_path: Path) -> None:
-        project, repo = directory_floor_project(
-            tmp_path, [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
-        )
+        argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+        project, repo = directory_floor_project(tmp_path, argv)
         directory_work(repo)
         result = run_gates(project)
         assert result["passed"] is True, result["failures"]
         assert result["diff_coverage"]["total"] > 0
         assert not any("below the repository floor 100" in item for item in result["failures"])
+        # A passing run alone cannot tell an applied floor from none: the root's own 50 is what this
+        # command is judged against, and it is the read that must answer.
+        assert gates.repo_fail_under(repo, argv) == 50.0
 
 
 @pytest.fixture(autouse=True)
@@ -2777,6 +2779,15 @@ class TestRepoFailUnder:
         monkeypatch.setenv("PYTEST_ADDOPTS", "--cov-config=ci/c.ini")
         # Opening the name at the root would raise `does not exist`, because the root holds no `ci/c.ini`.
         assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 93.0
+
+    def test_a_pytest_config_in_pytest_addopts_is_opened_at_the_members_directory_alone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`-c` in `PYTEST_ADDOPTS` is the command's own name, so the root base never opens it."""
+        (tmp_path / "member" / "ci").mkdir(parents=True)
+        write_files(tmp_path, {"member/ci/p.ini": "[pytest]\naddopts = --cov-fail-under=92\n"})
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-c ci/p.ini")
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 92.0
 
     def test_a_cov_config_of_a_members_own_addopts_is_opened_at_the_member(self, tmp_path: Path) -> None:
         (tmp_path / "member" / "ci").mkdir(parents=True)
