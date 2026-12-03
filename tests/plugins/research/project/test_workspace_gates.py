@@ -4747,3 +4747,49 @@ class TestGatesFollowTheWorktree:
         write_state(project, state)
         with pytest.raises(WorkspaceError, match="gates-not-code-task"):
             run_gates(project)
+
+
+class TestCoveragePrefix:
+    """The prefix an approved command's own argv names (project 2026-12-02-005).
+
+    `uv run --directory calendar_mcp pytest` writes its report from inside `calendar_mcp`, so every key
+    it holds is missing that directory and the change set spells it with it. The 2 spellings must both
+    match, and a command with no directory argument must behave exactly as it did before.
+    """
+
+    @pytest.mark.parametrize(
+        ("argv", "expected"),
+        [
+            (["uv", "run", "--directory", "calendar_mcp", "pytest"], "calendar_mcp"),
+            (["uv", "run", "--directory=calendar_mcp", "pytest"], "calendar_mcp"),
+            (["pytest", "-C", "src/app"], "src/app"),
+            (["bash", "-c", "cd calendar_mcp && pytest"], "calendar_mcp"),
+            (["pytest"], ""),
+            (["uv", "run", "--directory", ".", "pytest"], ""),
+            (["uv", "run", "--directory", "/tmp/elsewhere", "pytest"], ""),
+            (["uv", "run", "--directory", "../up", "pytest"], ""),
+        ],
+    )
+    def test_the_prefix_comes_from_the_argv(self, argv: "list[str]", expected: str) -> None:
+        assert gates.coverage_prefix(argv) == expected
+
+    def test_a_report_written_inside_the_directory_is_matched(self, tmp_path: Path) -> None:
+        repo = make_repo(tmp_path, {"calendar_mcp/src/app.py": "import os\n\n\ndef f(x):\n    return 1\n"})
+        report = coverage_json({"src/app.py": measured([1, 4], [])})
+        change = changed("calendar_mcp/src/app.py", [4])
+        without = gates.diff_coverage(repo, [change], report)
+        assert without["failures"] and without["failures"][0].startswith("coverage-missing")
+        with_prefix = gates.diff_coverage(repo, [change], report, "calendar_mcp")
+        assert (with_prefix["covered"], with_prefix["total"], with_prefix["failures"]) == (1, 1, [])
+
+    def test_a_report_that_already_carries_the_prefix_still_matches(self, tmp_path: Path) -> None:
+        repo = make_repo(tmp_path, {"calendar_mcp/src/app.py": "import os\n\n\ndef f(x):\n    return 1\n"})
+        report = coverage_json({"calendar_mcp/src/app.py": measured([1, 4], [])})
+        result = gates.diff_coverage(repo, [changed("calendar_mcp/src/app.py", [4])], report, "calendar_mcp")
+        assert (result["covered"], result["total"], result["failures"]) == (1, 1, [])
+
+    def test_no_prefix_changes_nothing(self, source_repo: Path) -> None:
+        report = coverage_json({"src/app.py": measured([1, 4, 5, 7], [6])})
+        plain = gates.diff_coverage(source_repo, [changed("src/app.py", [5, 6])], report)
+        explicit = gates.diff_coverage(source_repo, [changed("src/app.py", [5, 6])], report, "")
+        assert plain == explicit
