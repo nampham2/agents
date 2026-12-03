@@ -373,3 +373,17 @@ def test_a_failing_gate_blocks_task_finish_through_the_launcher_until_it_is_fixe
     done = finish()
     assert done.returncode == 0, done.stderr
     assert raw_state(project)["tasks"][0]["status"] == "DONE"
+
+
+def test_a_newer_python3_outweighs_an_older_versioned_name(sandbox: Sandbox) -> None:
+    """The shape that chose 3.11 on a host with a 3.15 `python3` (project 2026-12-02-005)."""
+    sandbox.python("python3.11", minor=11)
+    sandbox.python("python3", minor=15)
+    assert _ran(sandbox.run(SKILL_SCRIPTS / "research-project")) == "python3"
+
+
+def test_a_versioned_name_still_wins_when_it_is_the_newest(sandbox: Sandbox) -> None:
+    sandbox.python("python3.11", minor=11)
+    sandbox.python("python3", minor=12)
+    sandbox.python("python3.13", minor=13)
+    assert _ran(sandbox.run(SKILL_SCRIPTS / "research-project")) == "python3.13"

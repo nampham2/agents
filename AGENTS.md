@@ -81,9 +81,11 @@ directory placement. Keep these surfaces aligned:
 
 - The dev toolchain and the shipped plugin scripts both require Python 3.11+. The three launchers
   (`research-project`, `research-validate`, `research-dashboard`) source
-  `skills/project/scripts/python_select.sh`, which holds the floor and picks the newest qualifying
-  `python3.14` down to `python3.11`, then `python3`, then `uv run --python '>=3.11'`, else exits with
-  both fixes. Stock macOS `python3` (3.9.6) is below the floor. Keep the scripts stdlib-only: they
+  `skills/project/scripts/python_select.sh`, which holds the floor and ranks every candidate it
+  probes -- `python3.14`, `python3.13`, `python3.12`, `python3.11` and `python3` -- by version,
+  running the newest that qualifies; then `uv run --python '>=3.11'`; else exits with both fixes. It
+  ranks rather than taking the first qualifying name because a host can hold an older `python3.11`
+  and a newer `python3` at once (project 2026-12-02-005). Stock macOS `python3` (3.9.6) is below the floor. Keep the scripts stdlib-only: they
   need an interpreter, not a venv. Code written before the floor moved keeps its 3.9 workarounds
   (`from __future__` imports, `TYPE_CHECKING` guards); new code may use 3.11 syntax.
   `test_launcher_python.py` checks the launchers and that the floor matches `requires-python`; the
