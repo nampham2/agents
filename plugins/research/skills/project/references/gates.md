@@ -94,9 +94,10 @@ finished before approval and a `no-repository` project are exempt.
   `-o addopts=...` in `PYTEST_ADDOPTS`, as pytest takes them; and `PYTEST_ADDOPTS` and
   `COVERAGE_RCFILE` in the environment the runner passes to the command. `COVERAGE_RCFILE` counts
   only when no `--cov-config` names another file at either base, and only at the repository root.
-  `-c`, `--config-file`, `--cov-config`, `-o addopts=...` and `PYTEST_ADDOPTS` count at the
-  command's directory alone, and `COVERAGE_RCFILE` at the root alone, so a file that variable names
-  and the root does not hold fails the run.
+  The command line's `-c`, `--config-file`, `--cov-config` and `-o addopts=...`, and the
+  `PYTEST_ADDOPTS` variable, count at the command's directory alone; a `--cov-config` in a config
+  file's own `addopts` stays at that file's base; `COVERAGE_RCFILE` counts at the root alone, so a
+  file `COVERAGE_RCFILE` names that the root does not hold fails the run.
 - Section spelling follows the role of the coverage file. A file coverage is told to use is its
   own and takes both spellings: `.coveragerc`, `.coveragerc.toml`, a `--cov-config` file and the
   `COVERAGE_RCFILE` file, even one named `pyproject.toml`, `setup.cfg` or `tox.ini`. They take

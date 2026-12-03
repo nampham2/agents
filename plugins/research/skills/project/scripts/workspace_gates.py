@@ -2144,9 +2144,15 @@ def _floor_bases(repo: Path, argv: list[str]) -> list[Path]:
     """The directories the floor is read at: the command's own directory when it names one, and then the root.
 
     `coverage_prefix` cleans the name, so an absolute or escaping directory reads the root alone, as it does today.
+    A name it keeps can still leave the repository once resolved, through an interior `..`: that directory is not
+    this repository's, so it reads the root alone too.
     """
     prefix = coverage_prefix(argv)
-    return [repo / prefix, repo] if prefix else [repo]
+    if not prefix:
+        return [repo]
+    root = repo.resolve()
+    member = (repo / prefix).resolve()
+    return [member, repo] if member.is_relative_to(root) else [repo]
 
 
 def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":

@@ -2730,6 +2730,15 @@ class TestRepoFailUnder:
         write_files(tmp_path, {"outside/.coveragerc": "[report]\nfail_under = 99\n"})
         assert gates.repo_fail_under(repo, ["pytest", "--directory", "../outside"]) == 90.0
 
+    def test_a_directory_that_leaves_the_repository_through_an_inner_parent_is_not_read(self, tmp_path: Path) -> None:
+        """`member/../../outside` passes the prefix cleaning, so the resolved path must be checked against the root."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        write_member_floors(repo, root=90, member=99)
+        (tmp_path / "outside").mkdir()
+        write_files(tmp_path, {"outside/.coveragerc": "[report]\nfail_under = 99\n"})
+        assert gates.repo_fail_under(repo, ["pytest", "--directory", "member/../../outside"]) == 90.0
+
     def test_a_named_coverage_config_is_opened_at_the_members_directory_alone(self, tmp_path: Path) -> None:
         """The command names its own file, which the root does not hold: opening it there fails closed."""
         (tmp_path / "member" / "ci").mkdir(parents=True)
