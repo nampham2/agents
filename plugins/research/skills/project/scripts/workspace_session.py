@@ -28,6 +28,7 @@ from workspace_lib import (
     modes_enabled,
     option_keys,
     planning_path,
+    project_mode,
     read_text,
     stamp_transitions,
     tags_of,
@@ -540,10 +541,20 @@ def exhausted_detail(state: dict[str, Any], pairs: list[tuple[str, str]]) -> str
     return EXHAUSTED_DETAIL.format(rounds=MAX_EVIDENCE_ROUNDS, items=items)
 
 
+def _gate_prefix(state: dict[str, Any]) -> str:
+    """The refusal prefix of a decision gate: the mode that reads it."""
+    return ("lightweight" if project_mode(state) == "lightweight" else "automated") + " mode needs a valid decision: "
+
+
+def _gate_pair(state: dict[str, Any], kind: str, subject: str) -> list[dict[str, Any]]:
+    """The records a gate reads: the window since the last turn-off at policy 7, the whole pair at policy 6."""
+    return _window(state, kind, subject) if project_mode(state) == "lightweight" else _pair(state, kind, subject)
+
+
 def decision_gate(state: dict[str, Any], kind: str, subject: str, choice: str) -> "str | None":
     """None when the standing user answer, or else the pair's last agent record after the latest answer, is a valid
     decision for this choice; else the refusal text."""
-    prefix = "automated mode needs a valid decision: "
+    prefix = _gate_prefix(state)
     name, standing, _ = decision_state(state, kind, subject)
     if name == "answered":
         assert standing is not None
@@ -561,7 +572,7 @@ def decision_gate(state: dict[str, Any], kind: str, subject: str, choice: str) -
             prefix + f"'{kind}' for {subject} is at evidence round {standing.get('round')} of {MAX_EVIDENCE_ROUNDS}; "
             "collect evidence and record it again"
         )
-    pair = _pair(state, kind, subject)
+    pair = _gate_pair(state, kind, subject)
     users = [index for index, record in enumerate(pair) if _is_user(record)]
     after = pair[users[-1] + 1:] if users else pair
     last = after[-1] if after else None

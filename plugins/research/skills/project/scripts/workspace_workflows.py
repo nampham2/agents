@@ -116,6 +116,7 @@ from workspace_lib import (
     automated_enabled,
     check_state_candidate,
     confirmation_marker,
+    decision_mode_enabled,
     delivery_rules,
     document_conflict_message,
     document_sha256,
@@ -156,6 +157,7 @@ from workspace_optin import (
     next_opt_in_id,
     normalize_standing_forms,
     opt_in_record,
+    standing_confirmation,
     text_sha256,
 )
 from workspace_session import (
@@ -642,6 +644,19 @@ REMOVE_REFUSED = (
 )
 
 
+REMOVE_REFUSED_LIGHTWEIGHT = (
+    "worktree close: recording remove is refused in lightweight mode. Removing a worktree is the user's own step: "
+    "the tool does not run `git worktree remove`, it only refuses this record. Record keep with "
+    '{"standing": "<opt-in id>"}, or stop for the user: turn lightweight off with \'workflow settings\' and the '
+    "user's words, then record remove with their confirmation"
+)
+
+
+def _remove_refusal(state: dict[str, Any]) -> str:
+    """The refusal text of a `remove` record: the lightweight one at policy 7, else the policy-6 text."""
+    return REMOVE_REFUSED_LIGHTWEIGHT if project_mode(state) == "lightweight" else REMOVE_REFUSED
+
+
 def _below(base: str, directory: str) -> "Path | None":
     """`directory` relative to `base` when it is `base` or lies below it (by path parts, not by prefix)."""
     try:
@@ -831,8 +846,8 @@ def _close_worktree(
     decision = request.get("decision")
     if decision not in ("keep", "accept_dirty", "remove"):
         raise WorkspaceError("worktree decision must be keep, accept_dirty or remove")
-    if decision == "remove" and automated_enabled(state):
-        raise WorkspaceError(REMOVE_REFUSED)
+    if decision == "remove" and decision_mode_enabled(state):
+        raise WorkspaceError(_remove_refusal(state))
     entry = _closing_entry(state, worktrees, path, decision, gate)
     superseded = copy.deepcopy(entry["closure"]) if entry["status"] == "kept" else None
     seen = worktree_observation(Path(path))
@@ -1318,6 +1333,140 @@ def _decide(
     return documents, patch, result
 
 
+LIGHTWEIGHT_KINDS = ("task-change", "replan", "task-accept", "project-close")
+DECIDE_NORMAL_MODE = (
+    "decide at policy 7 records the agent's judgment in lightweight mode only; this project is in normal mode, "
+    "where the choice is the user's: ask them, or turn lightweight on with an opt-in"
+)
+DECIDE_BY_AGENT = (
+    "lightweight decide records the agent's own judgment: by must be agent; the user's words go through the "
+    "confirmation sites, never through decide"
+)
+DECIDE_KINDS = (
+    "lightweight decide takes kind " + ", ".join(LIGHTWEIGHT_KINDS[:-1]) + " or " + LIGHTWEIGHT_KINDS[-1]
+)
+DECIDE_NO_ASSESSOR = "lightweight decide takes no assessor; the agent rates its own confidence"
+DECIDE_NO_CONFIRMATION = "an agent record carries no confirmation; the user's words go in a by user answer"
+
+
+def _decision_subject(state: dict[str, Any], request: dict[str, Any]) -> "tuple[Any, dict[str, Any]]":
+    """The subject of a decision and the tasks by id; refused when it is unknown or already finished."""
+    subject = request.get("subject")
+    tasks = {task["id"]: task for task in state["tasks"]}
+    if subject != "project" and (not isinstance(subject, str) or subject not in tasks):
+        raise WorkspaceError("subject must be a task ID of this project or 'project'")
+    if subject != "project" and tasks[subject]["status"] in ("DONE", "SKIPPED"):
+        raise WorkspaceError(
+            f"subject {subject} is {tasks[subject]['status']}; a decision about a finished or skipped task has "
+            "nothing left to decide"
+        )
+    return subject, tasks
+
+
+def _decision_options(kind: str, subject: Any, request: dict[str, Any]) -> list[str]:
+    """The options of a decision: the closed pair of a gate kind, else 2 to 8 distinct one-line strings."""
+    pair = DECISION_CHOICES.get(kind)
+    if pair is None:
+        given = request.get("options")
+        if not (
+            isinstance(given, list) and 2 <= len(given) <= 8 and all(_one_line(item, 80) for item in given)
+            and len(set(given)) == len(given)
+        ):
+            raise WorkspaceError("options must be a list of 2 to 8 distinct one-line strings of at most 80 characters")
+        return list(given)
+    if (kind == "project-close") != (subject == "project"):
+        expected = "'project'" if kind == "project-close" else "a task ID"
+        raise WorkspaceError(f"kind {kind} takes {expected} as subject")
+    given = request.get("options", list(pair))
+    if not isinstance(given, list) or len(given) != 2 or set(given) != set(pair):
+        raise WorkspaceError(f"kind {kind} takes the options {pair[0]} and {pair[1]}; a gate reads no other choice")
+    return list(pair)
+
+
+def _decision_choice(
+    state: dict[str, Any], request: dict[str, Any]
+) -> "tuple[str, Any, list[str], Any, dict[str, Any]]":
+    """The kind, subject, options and choice of an agent decision, and the tasks by id, with `_decide`'s refusals.
+
+    A copy of the checks in `_decide` (which is too complex to split), in the same order and with the same texts; a
+    parity test runs both on the same malformed requests.
+    """
+    kind = request.get("kind")
+    if not isinstance(kind, str) or DECIDE_KIND.fullmatch(kind) is None:
+        raise WorkspaceError("kind must be lowercase letters, digits and hyphens, at most 40 characters")
+    subject, tasks = _decision_subject(state, request)
+    options = _decision_options(kind, subject, request)
+    choice = request.get("choice")
+    if choice not in options:
+        raise WorkspaceError("choice must be one of options")
+    unfinished = [task for task in state["tasks"] if task["status"] not in ("DONE", "SKIPPED")]
+    if kind == "project-close" and unfinished:
+        raise WorkspaceError(
+            "project-close is refused while a task is not terminal: "
+            + ", ".join(f"{task['id']} {task['status']}" for task in unfinished)
+        )
+    return kind, subject, options, choice, tasks
+
+
+def _lightweight_request(request: dict[str, Any]) -> None:
+    """R-DEC2 to R-DEC4: the shape of a lightweight decide request, before any state is read."""
+    if request.get("by") != "agent":
+        raise WorkspaceError(DECIDE_BY_AGENT)
+    if request.get("kind") not in LIGHTWEIGHT_KINDS:
+        raise WorkspaceError(DECIDE_KINDS)
+    if "assessor" in request:
+        raise WorkspaceError(DECIDE_NO_ASSESSOR)
+    if "confirmation" in request:
+        raise WorkspaceError(DECIDE_NO_CONFIRMATION)
+
+
+def _agent_judgment(project: Path, request: dict[str, Any]) -> "tuple[list[str], Any, str]":
+    """The evidence pointers, the self-rated confidence and the proposer of an agent record."""
+    evidence = _evidence_pointers(project, request.get("evidence"))
+    rated = request.get("confidence")
+    if isinstance(rated, bool) or not isinstance(rated, int | float) or not 0 <= rated <= 1:
+        raise WorkspaceError("confidence must be a number from 0 to 1")
+    return evidence, rated, _agent_label(request, "proposer")
+
+
+def _standing_id(state: dict[str, Any]) -> str:
+    """The opt-in id a lightweight record cites, after the standing check (a malformed opt-in refuses here)."""
+    record = state.get("opt_in")
+    identity = record.get("id") if isinstance(record, dict) else None
+    standing_confirmation(state, identity)
+    return str(identity)
+
+
+def _lightweight_judged(state: dict[str, Any], subject: Any, tasks: dict[str, Any]) -> dict[str, Any]:
+    """What a lightweight record judged: the project's size and reopens, or the task's assignment, and the opt-in."""
+    standing = _standing_id(state)
+    if subject == "project":
+        return {"task_count": len(state["tasks"]), "reopens": mode_counter_values(state)[1], "standing": standing}
+    return {"assignment_counter": tasks[subject].get("assignment_counter"), "standing": standing}
+
+
+def _decide_by_mode(project: Path, action: str, request: dict[str, Any], state: dict[str, Any]) -> "Built | None":
+    """`decide` at policy 7 (design 4.5): refused in normal mode, the agent's own record in lightweight mode.
+
+    Below policy 7 it returns None and the shared build keeps the automated path.
+    """
+    if delivery_rules(state).policy < 7:
+        return None
+    if project_mode(state) != "lightweight":
+        raise WorkspaceError(DECIDE_NORMAL_MODE)
+    _lightweight_request(request)
+    kind, subject, options, choice, tasks = _decision_choice(state, request)
+    evidence, confidence, proposer = _agent_judgment(project, request)
+    record = {
+        "id": request["id"], "kind": kind, "subject": subject, "options": options, "choice": choice,
+        "evidence": evidence, "confidence": confidence, "proposer": proposer, "assessor": None, "round": None,
+        "outcome": "decision", "recorded": now_iso(), "confirmation": None, "revision": state["revision"],
+        "judged": _lightweight_judged(state, subject, tasks), "automated_off": mode_counter_values(state)[0],
+    }
+    patch = {"automated_decisions": [*state.get("automated_decisions", []), record]}
+    return {}, patch, {"decision": record, "outcome": "decision", "round": None}
+
+
 def _round_texts(project: Path) -> dict[str, str]:
     """The spec and planning text on disk now."""
     return {name: snapshot(document_path(project, name))[0] for name in ("spec", "planning")}
@@ -1778,12 +1927,40 @@ def _compose(*tables: "dict[str, tuple[Any, ...]]") -> "dict[str, tuple[Any, ...
     return composed
 
 
+LIGHTWEIGHT_WORDS = (
+    "workflow cancel and maintenance need the user's consent in lightweight mode: send confirmation with "
+    '{"standing": "<opt-in id>"} (the standing consent) or the user\'s words'
+)
+
+
+def _lightweight_confirmation(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-LW1: `cancel` and `maintenance` in lightweight mode carry a confirmation (the standing form is normalized)."""
+    if project_mode(state) == "lightweight" and "confirmation" not in request:
+        raise WorkspaceError(LIGHTWEIGHT_WORDS)
+    return request
+
+
+def _turn_off_counter(project: Path, state: dict[str, Any], request: dict[str, Any], built: Built) -> Built:
+    """Turning lightweight off ends the decision window: `mode_counters.automated_off` + 1 (design 4.5, DEC-2)."""
+    documents, patch, result = built
+    if patch is None or "options" not in patch or project_mode(state) != "lightweight":
+        return built
+    if project_mode(prepare_update(state, {"options": patch["options"]}, internal=True)) == "lightweight":
+        return built
+    off, reopens = mode_counter_values(state)
+    return documents, {**patch, "mode_counters": {"automated_off": off + 1, "reopens": reopens}}, result
+
+
 # The per-action rules around the shared build (design 4.4). Each module owns its own table and later tasks fill
 # their entries: this module's, `GOLDFISH_PRE_RULES` and `GATE_PRE_RULES`.
-WORKFLOW_PRE_RULES: dict[str, tuple[PreRule, ...]] = {"settings": (_standing_settings, _opt_in_settings)}
-WORKFLOW_POST_RULES: dict[str, tuple[PostRule, ...]] = {"settings": (_opt_in_record,)}
+WORKFLOW_PRE_RULES: dict[str, tuple[PreRule, ...]] = {
+    "settings": (_standing_settings, _opt_in_settings),
+    "cancel": (_lightweight_confirmation,),
+    "maintenance": (_lightweight_confirmation,),
+}
+WORKFLOW_POST_RULES: dict[str, tuple[PostRule, ...]] = {"settings": (_opt_in_record, _turn_off_counter)}
 ACTION_PRE_RULES: dict[str, tuple[PreRule, ...]] = _compose(WORKFLOW_PRE_RULES, GOLDFISH_PRE_RULES, GATE_PRE_RULES)
-ACTION_BUILDERS: dict[str, Builder] = {}
+ACTION_BUILDERS: dict[str, Builder] = {"decide": _decide_by_mode}
 ACTION_POST_RULES: dict[str, tuple[PostRule, ...]] = _compose(WORKFLOW_POST_RULES)
 
 
