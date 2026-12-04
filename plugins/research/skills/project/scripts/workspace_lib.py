@@ -3237,6 +3237,29 @@ GATE_BASE_COMMIT = re.compile(r"[0-9a-f]{40}")
 GATE_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
+GATE_COMMAND_FIELDS = {"id", "kind", "argv", "scope", "accepts_paths", "tests_dir"}
+
+
+def _relative_directory(value: object) -> bool:
+    """Whether `value` is a non-empty relative directory name with no `..` part."""
+    return (
+        isinstance(value, str)
+        and bool(value.strip("/"))
+        and not value.startswith("/")
+        and ".." not in value.split("/")
+    )
+
+
+def _validate_gate_scope_keys(command: dict[str, Any], label: str, report: ValidationReport) -> None:
+    """The optional `scope`, `accepts_paths` and `tests_dir` keys of an approved gate command (design 4.8)."""
+    if "scope" in command and command["scope"] not in ("changed", "full"):
+        report.errors.append(f"project: {label}: scope must be changed or full")
+    if "accepts_paths" in command and type(command["accepts_paths"]) is not bool:
+        report.errors.append(f"project: {label}: accepts_paths must be true or false")
+    if "tests_dir" in command and not _relative_directory(command["tests_dir"]):
+        report.errors.append(f"project: {label}: tests_dir must be a relative directory with no '..' part")
+
+
 def _validate_gate_commands(value: object, report: ValidationReport) -> None:
     if not isinstance(value, list):
         report.errors.append("project: gates.commands must be a list")
@@ -3248,7 +3271,8 @@ def _validate_gate_commands(value: object, report: ValidationReport) -> None:
             report.errors.append(f"project: {label} must be an object")
             continue
         _missing_fields(command, {"id", "kind", "argv"}, f"project: {label}", report)
-        _unexpected_fields(command, {"id", "kind", "argv"}, f"project: {label}", report)
+        _unexpected_fields(command, GATE_COMMAND_FIELDS, f"project: {label}", report)
+        _validate_gate_scope_keys(command, label, report)
         identity = command.get("id")
         if not isinstance(identity, str) or not GATE_COMMAND_ID.fullmatch(identity):
             report.errors.append(f"project: {label}: id must be lowercase letters, digits and hyphens, at most 40")

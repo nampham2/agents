@@ -265,7 +265,7 @@ class TestRegistration:
         assert "gates" in workflows.FIELDS
         assert workflows.FIELDS["gates"] == {"operation", "commands", "remove", "confirmation", "reason", "kinds"}
         assert READ_INPUTS["gate-discover"] == (frozenset(), frozenset())
-        assert READ_INPUTS["gate-run"] == (frozenset({"task"}), frozenset({"task"}))
+        assert READ_INPUTS["gate-run"] == (frozenset({"task", "scope"}), frozenset({"task"}))
         assert {"gate-discover", "gate-run"} <= workflows.READ_ACTIONS
 
     def test_the_schema_prints_the_keys_each_operation_needs(self) -> None:

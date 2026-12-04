@@ -36,23 +36,41 @@ from workspace_documents import append_record
 from workspace_fields import GATE_NO_REPOSITORY, GATE_REQUIRED_KINDS, GATE_WAIVER_KINDS
 from workspace_journal import list_input, object_input, schema_input, string_input
 from workspace_lib import (
+    GATE_COMMAND_FIELDS,
     DirectoryLock,
     ValidationReport,
     WorkspaceError,
     _validate_gate_commands,
     atomic_write_json,
+    delivery_rules,
     is_code_task,
     load_json,
     now_iso,
 )
 from workspace_optin import PreRule
+from workspace_selection import Change, select
 from workspace_session import _load_state
 
 GIT_TIMEOUT = 120
+
+
+def _merge_needs_full_run(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-GATE3: a merge record needs a passing `full` gate run on the current tree (policy 7)."""
+    if request.get("operation") == "merge" and request.get("merge_state") == "merged":
+        errors = full_run_errors(project, state)
+        if errors:
+            raise WorkspaceError(" | ".join(errors))
+    return request
+
+
 # The gate rules of other actions (the `worktree` merge record's full-run rule), run before the operation on the
-# locked state (design 4.4 and 4.8). `workspace_workflows` composes this table into its own; it is empty until
-# those rules are registered here.
-GATE_PRE_RULES: dict[str, tuple[PreRule, ...]] = {}
+# locked state (design 4.4 and 4.8). `workspace_workflows` composes this table into its own.
+GATE_PRE_RULES: dict[str, tuple[PreRule, ...]] = {"worktree": (_merge_needs_full_run,)}
+# The policy from which a passing `full` run is demanded before a merge record and before the project closes.
+FULL_RUN_POLICY = 7
+SCOPES = observe.SCOPES
+# The diff-coverage note of a run that selected tests: coverage is measured only after a `full` run.
+CHANGED_NOT_MEASURED = "not measured: changed scope"
 # Config of every Git call: the same text whatever the user's config and attributes say. `diff.noprefix` and
 # `diff.mnemonicPrefix` change the header paths; an attributes file can mark a path `-diff`.
 GIT_CONFIG = (
@@ -677,7 +695,7 @@ def _approved_commands(value: object) -> "list[dict[str, Any]]":
         )
     checked: list[dict[str, Any]] = []
     for index, command in enumerate(commands):
-        object_input(command, {"id", "kind", "argv"}, {"id", "kind", "argv"}, where=f"commands[{index}]")
+        object_input(command, GATE_COMMAND_FIELDS, {"id", "kind", "argv"}, where=f"commands[{index}]")
         report = ValidationReport()
         _validate_gate_commands([command], report)
         if report.errors:
@@ -1838,6 +1856,11 @@ def _pytest_position(argv: list[str]) -> int:
     return 0
 
 
+def _separator(argv: list[str]) -> int:
+    """The index of the first `--` after the pytest token, else `len(argv)`: where options stop and paths begin."""
+    return next((index for index in range(_pytest_position(argv) + 1, len(argv)) if argv[index] == "--"), len(argv))
+
+
 def tests_argv(argv: list[str], scratch: Path) -> list[str]:
     """The approved pytest argv plus the options the run needs: branch coverage to a JSON report and a junit file.
 
@@ -1846,7 +1869,6 @@ def tests_argv(argv: list[str], scratch: Path) -> list[str]:
     `--cov-fail-under=0` comes after the approved args, so pytest-cov never fails on its branch-inclusive total;
     the repository floor is judged afterwards on lines (`repo_fail_under`, `line_floor_failures`).
     """
-    position = _pytest_position(argv)
     extra = [] if any(item == "--cov" or item.startswith("--cov=") for item in argv) else ["--cov=."]
     extra += [
         "--cov-branch",
@@ -1854,7 +1876,7 @@ def tests_argv(argv: list[str], scratch: Path) -> list[str]:
         f"--cov-report=json:{scratch}/coverage.json",
         f"--junitxml={scratch}/junit.xml",
     ]
-    separator = next((index for index in range(position + 1, len(argv)) if argv[index] == "--"), len(argv))
+    separator = _separator(argv)
     return [*argv[:separator], *extra, *argv[separator:]]
 
 
@@ -2248,25 +2270,72 @@ def _command_floor_failures(repo: Path, command: dict[str, Any], scratch: Path, 
     return line_floor_failures(report, floor, label, floor_label)
 
 
-def _floor_failures(repo: Path, commands: list[dict[str, Any]], outcomes: list[bool], scratch: Path) -> list[str]:
-    """The line-floor failures of every tests command that passed. The first command's unreadable report is
-    already reported by `_measure_tests`."""
+def _floor_failures(
+    repo: Path,
+    commands: list[dict[str, Any]],
+    outcomes: list[bool],
+    scratch: Path,
+    scopes: "dict[str, str] | None" = None,
+) -> list[str]:
+    """The line-floor failures of every tests command that passed and ran `full` (a command with no entry in
+    `scopes` did). The first command's unreadable report is already reported by `_measure_tests`."""
+    ran = scopes or {}
     tests = [index for index, command in enumerate(commands) if command["kind"] == "tests"]
     return [
         failure
-        for position, index in enumerate(tests)
-        if outcomes[index]
-        for failure in _command_floor_failures(repo, commands[index], scratch, position == 0)
+        for index in tests
+        if outcomes[index] and ran.get(commands[index]["id"], "full") == "full"
+        for failure in _command_floor_failures(repo, commands[index], scratch, index == tests[0])
     ]
 
 
+def _junit_outcome(command: dict[str, Any], scratch: Path) -> "tuple[int, int, list[str]]":
+    """The test cases and files one tests command's junit report counts, and the failures it implies."""
+    counts = _junit(scratch / command["id"] / "junit.xml")
+    if counts is None:
+        return 0, 0, [f"gate-failed: tests {command['id']} wrote no junit report, so no test case was counted"]
+    failures = []
+    if counts[0] == 0:
+        skipped = f" ({counts[2]} skipped)" if counts[2] else ""
+        failures.append(f"gate-failed: tests {command['id']} ran 0 test cases{skipped}")
+    return counts[0], counts[1], failures
+
+
+def _coverage_block(
+    repo: Path, command: dict[str, Any], scratch: Path, changes: list[FileChange]
+) -> "tuple[int, int, list[str]]":
+    """Diff coverage from the report one `full` tests command wrote: covered lines, total lines, failures."""
+    try:
+        report = json.loads((scratch / command["id"] / "coverage.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0, 0, [f"coverage-format: tests {command['id']} wrote no readable coverage report"]
+    measured = diff_coverage(repo, changes, report, coverage_prefix(command["argv"]))
+    covered, total = measured["covered"], measured["total"]
+    failures = list(measured["failures"])
+    if not failures and total and 100.0 * covered / total < DIFF_COVERAGE_FLOOR:
+        failures.append(
+            f"gate-failed: diff coverage {100.0 * covered / total:.1f}% ({covered} of {total}) is below "
+            f"{DIFF_COVERAGE_FLOOR:g}%"
+        )
+    return covered, total, failures
+
+
 def _measure_tests(
-    repo: Path, commands: list[dict[str, Any]], outcomes: list[bool], scratch: Path, changes: list[FileChange]
+    repo: Path,
+    commands: list[dict[str, Any]],
+    outcomes: list[bool],
+    scratch: Path,
+    changes: list[FileChange],
+    scopes: "dict[str, str] | None" = None,
 ) -> "tuple[dict[str, int], int, int, str | None, list[str]]":
-    """Test counts and diff coverage from the reports the tests commands wrote; the failures they imply."""
+    """Test counts and diff coverage from the reports the tests commands wrote; the failures they imply.
+
+    `scopes` maps a command id to the scope it ran at (no entry means `full`). Coverage and the line floor are
+    measured only for a command that ran `full`; when the first tests command ran `changed` the note says so.
+    """
     failures: list[str] = []
     cases = files = covered = total = 0
-    note: "str | None" = None
+    ran = scopes or {}
     indexes = [index for index, command in enumerate(commands) if command["kind"] == "tests"]
     if not indexes:
         return {"files": 0, "cases": 0}, 0, 0, "waived", failures
@@ -2274,41 +2343,163 @@ def _measure_tests(
         command = commands[index]
         if not outcomes[index]:
             continue
-        counts = _junit(scratch / command["id"] / "junit.xml")
-        if counts is None:
-            failures.append(f"gate-failed: tests {command['id']} wrote no junit report, so no test case was counted")
-        else:
-            cases += counts[0]
-            files += counts[1]
-            if counts[0] == 0:
-                skipped = f" ({counts[2]} skipped)" if counts[2] else ""
-                failures.append(f"gate-failed: tests {command['id']} ran 0 test cases{skipped}")
-        if position:
-            continue
-        try:
-            report = json.loads((scratch / command["id"] / "coverage.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            failures.append(f"coverage-format: tests {command['id']} wrote no readable coverage report")
-            continue
-        measured = diff_coverage(repo, changes, report, coverage_prefix(command["argv"]))
-        covered, total = measured["covered"], measured["total"]
-        failures.extend(measured["failures"])
-        if not measured["failures"] and total and 100.0 * covered / total < DIFF_COVERAGE_FLOOR:
-            failures.append(
-                f"gate-failed: diff coverage {100.0 * covered / total:.1f}% ({covered} of {total}) is below "
-                f"{DIFF_COVERAGE_FLOOR:g}%"
-            )
+        counted, counted_files, problems = _junit_outcome(command, scratch)
+        cases += counted
+        files += counted_files
+        failures += problems
+        if position == 0 and ran.get(command["id"], "full") == "full":
+            covered, total, problems = _coverage_block(repo, command, scratch, changes)
+            failures += problems
+    note = CHANGED_NOT_MEASURED if ran.get(commands[indexes[0]]["id"], "full") == "changed" else None
     return (
         {"files": files, "cases": cases},
         covered,
         total,
         note,
-        [*failures, *_floor_failures(repo, commands, outcomes, scratch)],
+        [*failures, *_floor_failures(repo, commands, outcomes, scratch, scopes)],
     )
 
 
+class _ScopePlan(NamedTuple):
+    """Where each approved command runs: its scope by id, the tests chosen for each marked tests command, and
+    the changed Python files a marked lint, types or format command receives."""
+
+    scopes: dict[str, str]
+    selected: dict[str, list[str]]
+    changed_py: list[str]
+
+
+def _path_argument(path: str) -> str:
+    """A path as an argument: one that starts with `-` would read as an option, so it goes as `./<path>`."""
+    return f"./{path}" if path.startswith("-") else path
+
+
+def _command_scope(command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str]) -> str:
+    """The scope `command` runs at, given the requested `scope`: `full` unless it accepts paths, the request is
+    not `full`, and it has something to receive (the selected tests, or the changed Python files)."""
+    if scope == "full" or command.get("accepts_paths") is not True:
+        return "full"
+    return "changed" if (selected if command["kind"] == "tests" else changed_py) else "full"
+
+
+def _command_argv(
+    command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str], where: Path
+) -> list[str]:
+    """The argv of one run (design 4.8). `full` is the approved argv, a tests command with the coverage options.
+    `changed` adds the tool's `--no-cov` and the junit file before any `--` after the pytest token, then the
+    selected tests; a marked lint, types or format command gets the changed Python files."""
+    argv = command["argv"]
+    if _command_scope(command, scope, selected, changed_py) == "full":
+        return tests_argv(argv, where) if command["kind"] == "tests" else argv
+    if command["kind"] == "tests":
+        cut = _separator(argv)
+        options = ["--no-cov", f"--junitxml={where}/junit.xml"]
+        return [*argv[:cut], *options, *argv[cut:], *map(_path_argument, selected)]
+    return [*argv, *map(_path_argument, changed_py)]
+
+
+def _start_commit(repo: Path, started: object) -> str:
+    """The newest commit on HEAD at or before `started` (a task's `started_at`); empty when it cannot be found."""
+    if not isinstance(started, str):
+        return ""
+    try:
+        moment = datetime.fromisoformat(started.replace("Z", "+00:00"))
+        return _git(repo, "rev-list", "-1", f"--before={moment.isoformat()}", "HEAD")
+    except (ValueError, WorkspaceError):
+        return ""
+
+
+def _existing_python(repo: Path, changes: list[FileChange]) -> list[str]:
+    return sorted(item.path for item in changes if item.path.endswith(".py") and (repo / item.path).is_file())
+
+
+def _selections(
+    repo: Path, commands: list[dict[str, Any]], wanted: dict[str, str], changes: list[FileChange]
+) -> dict[str, list[str]]:
+    """The tests chosen for each marked tests command that is to run `changed`, by command id."""
+    classified = [Change(item.path, classify_file(item.path), item.status == "deleted") for item in changes]
+    return {
+        command["id"]: select(repo, classified, command.get("tests_dir", "tests/"))
+        for command in commands
+        if command["kind"] == "tests" and command.get("accepts_paths") is True and wanted[command["id"]] == "changed"
+    }
+
+
+def _plan_scopes(
+    state: dict[str, Any],
+    gates: dict[str, Any],
+    task_id: str,
+    repo: Path,
+    commands: list[dict[str, Any]],
+    requested: "str | None",
+) -> _ScopePlan:
+    """The scope of every command: the request's, else the command's, else `changed`, then the rules of
+    `_command_scope`. The changes are read, from the task's start commit, only when a command could run `changed`."""
+    wanted = {command["id"]: requested or command.get("scope", "changed") for command in commands}
+    selected: dict[str, list[str]] = {}
+    changed_py: list[str] = []
+    if any(command.get("accepts_paths") is True and wanted[command["id"]] == "changed" for command in commands):
+        task = next(item for item in state["tasks"] if item.get("id") == task_id)
+        changes = changed_files(repo, _start_commit(repo, task.get("started_at")) or gates["base_commit"])
+        changed_py = _existing_python(repo, [item for item in changes if item.status != "deleted"])
+        selected = _selections(repo, commands, wanted, changes)
+    scopes = {
+        command["id"]: _command_scope(command, wanted[command["id"]], selected.get(command["id"], []), changed_py)
+        for command in commands
+    }
+    return _ScopePlan(scopes, selected, changed_py)
+
+
+def _gate_checks(
+    commands: list[dict[str, Any]], plan: _ScopePlan, scratch: Path, task_id: str, repo: Path
+) -> list[dict[str, Any]]:
+    """The `verify` checks of a run, one per command, each with its own scratch directory."""
+    checks = []
+    for command in commands:
+        where = scratch / command["id"]
+        where.mkdir()
+        checks.append(
+            {
+                "task": task_id,
+                "cwd": str(repo),
+                "timeout": TESTS_TIMEOUT if command["kind"] == "tests" else GATE_TIMEOUT,
+                "argv": _command_argv(
+                    command,
+                    plan.scopes[command["id"]],
+                    plan.selected.get(command["id"], []),
+                    plan.changed_py,
+                    where,
+                ),
+            }
+        )
+    return checks
+
+
+def _record_scope(commands: list[dict[str, Any]], plan: _ScopePlan) -> "tuple[str, list[str]]":
+    """The scope of the whole run (`changed` when any command ran `changed`) and the tests it selected."""
+    chosen = {
+        path
+        for command in commands
+        if plan.scopes[command["id"]] == "changed"
+        for path in plan.selected.get(command["id"], [])
+    }
+    return ("changed" if "changed" in plan.scopes.values() else "full"), sorted(chosen)
+
+
+def record_scope(record: dict[str, Any]) -> str:
+    """The scope a gate record was made at; a record from before this field reads `full`."""
+    return str(record.get("scope", "full"))
+
+
+def _with_selection(result: dict[str, Any], selected: list[str]) -> dict[str, Any]:
+    """`result` with the selected tests when the run chose some."""
+    if selected:
+        result["selected"] = selected
+    return result
+
+
 def _run_locked(
-    project: Path, state: dict[str, Any], gates: dict[str, Any], task_id: str, repo: Path
+    project: Path, state: dict[str, Any], gates: dict[str, Any], task_id: str, repo: Path, scope: "str | None" = None
 ) -> dict[str, Any]:
     number = _next_run_number(project, task_id)
     run = f"gates-{task_id.lower()}-{number}"
@@ -2317,20 +2508,9 @@ def _run_locked(
     commands: list[dict[str, Any]] = gates["commands"]
     try:
         attempts: list[dict[str, Any]] = []
+        plan = _plan_scopes(state, gates, task_id, repo, commands, scope)
         if commands:
-            checks = []
-            for command in commands:
-                where = scratch / command["id"]
-                where.mkdir()
-                tests = command["kind"] == "tests"
-                checks.append(
-                    {
-                        "task": task_id,
-                        "cwd": str(repo),
-                        "timeout": TESTS_TIMEOUT if tests else GATE_TIMEOUT,
-                        "argv": tests_argv(command["argv"], where) if tests else command["argv"],
-                    }
-                )
+            checks = _gate_checks(commands, plan, scratch, task_id, repo)
             attempts = verify(project, {"id": run, "checks": checks, "continue_on_failure": True})["attempts"]
         else:
             atomic_write_json(
@@ -2344,7 +2524,9 @@ def _run_locked(
             if message:
                 failures.append(message)
         changes = changed_files(repo, gates["base_commit"])
-        tests, covered, total, note, test_failures = _measure_tests(repo, commands, outcomes, scratch, changes)
+        tests, covered, total, note, test_failures = _measure_tests(
+            repo, commands, outcomes, scratch, changes, plan.scopes
+        )
         findings, info = scan_changes(repo, changes)
         findings += scan_config(repo, gates["base_commit"], changes)
         measured = not test_failures and all(
@@ -2367,6 +2549,7 @@ def _run_locked(
             for item in complexity["over_limit"]
         ]
         tree = head_tree(repo, gates["base_commit"])
+        ran_scope, selected = _record_scope(commands, plan)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
         try:
@@ -2402,6 +2585,8 @@ def _run_locked(
         failures=failures,
         note=note,
         durations_ms=timed or None,
+        scope=ran_scope,
+        selected=selected or None,
     )
     problems = observe.validate_record(record)
     if problems:
@@ -2417,24 +2602,37 @@ def _run_locked(
         task_id=task_id,
         entry_id=run,
     )
-    return {
-        "task": task_id,
-        "run": run,
-        "passed": not failures,
-        "failures": failures,
-        "gates": [
-            {"id": command["id"], "kind": command["kind"], "passed": outcomes[index]}
-            for index, command in enumerate(commands)
-        ],
-        "evidence": [item["result"]["record_id"] for item in attempts if item.get("status") == "recorded"],
-        "tests": tests,
-        "diff_coverage": record["diff_coverage"],
-        "complexity": complexity,
-        "scan": record["scan"],
-        "head_tree": tree,
-        "record": f"{OBSERVABILITY}/{task_id}.json",
-        "record_sha256": digest,
-    }
+    return _with_selection(
+        {
+            "task": task_id,
+            "run": run,
+            "scope": ran_scope,
+            "passed": not failures,
+            "failures": failures,
+            "gates": [
+                {"id": command["id"], "kind": command["kind"], "passed": outcomes[index]}
+                for index, command in enumerate(commands)
+            ],
+            "evidence": [item["result"]["record_id"] for item in attempts if item.get("status") == "recorded"],
+            "tests": tests,
+            "diff_coverage": record["diff_coverage"],
+            "complexity": complexity,
+            "scan": record["scan"],
+            "head_tree": tree,
+            "record": f"{OBSERVABILITY}/{task_id}.json",
+            "record_sha256": digest,
+        },
+        selected,
+    )
+
+
+def _scope_input(request: dict[str, Any]) -> "str | None":
+    """The `scope` of a `gate-run` request: `changed` or `full`, or None when the request names none."""
+    if "scope" not in request:
+        return None
+    if request["scope"] not in SCOPES:
+        raise WorkspaceError("gate-run scope must be changed or full: `full` runs every test with coverage")
+    return str(request["scope"])
 
 
 def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float = 5.0) -> dict[str, Any]:
@@ -2445,6 +2643,7 @@ def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float
     """
     project = project_dir.resolve()
     schema_input(request, "gate-run")
+    scope = _scope_input(request)
     task_id = string_input(request["task"], "task")
     state = _load_state(project)
     task = next((item for item in state["tasks"] if item.get("id") == task_id), None)
@@ -2477,7 +2676,7 @@ def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float
     assert repo is not None  # no problem means a worktree was chosen
     (project / ".operations").mkdir(exist_ok=True)
     with DirectoryLock(project / ".operations" / f"gates-{task_id.lower()}.lock", timeout=lock_timeout):
-        return _run_locked(project, state, gates, task_id, repo)
+        return _run_locked(project, state, gates, task_id, repo, scope)
 
 
 # --- the finish check -------------------------------------------------------------------------------------------
@@ -2568,6 +2767,23 @@ def _no_repository_waived(gates: dict[str, Any]) -> bool:
     return GATE_NO_REPOSITORY in _waiver_of(gates).get("kinds", [])
 
 
+def _scope_problems(project: Path, state: dict[str, Any], task: dict[str, Any]) -> list[str]:
+    """R-GATE1: the last open code task of the candidate cannot finish on a `changed` run."""
+    record, _ = _record_of(project, task["id"])
+    if record is None or record_scope(record) != "changed":
+        return []
+    tasks = state.get("tasks", [])
+    if any(
+        item.get("id") != task["id"] and is_code_task(item) and item.get("status") not in ("DONE", "SKIPPED")
+        for item in tasks
+    ):
+        return []
+    return [
+        f"gate-scope: the newest gate run of {task['id']} is scope changed and no other code task is open, so "
+        'this is the last code task; run gate-run with {"task": "' + task["id"] + '", "scope": "full"}, then finish'
+    ]
+
+
 def gate_findings(project_dir: Path, state: dict[str, Any], task: dict[str, Any]) -> list[str]:
     """Why a gated project refuses `task` becoming DONE; empty when it may.
 
@@ -2585,7 +2801,8 @@ def gate_findings(project_dir: Path, state: dict[str, Any], task: dict[str, Any]
         return problems
     assert repo is not None  # no problem means a worktree was chosen
     try:
-        return _run_problems(project_dir.resolve(), task["id"], gates, repo)
+        project = project_dir.resolve()
+        return _run_problems(project, task["id"], gates, repo) or _scope_problems(project, state, task)
     except WorkspaceError as error:
         return [f"gates-stale: the tree cannot be read ({error}); {REMEDY}"]
 
@@ -2681,9 +2898,37 @@ def record_warnings(project_dir: Path, state: dict[str, Any]) -> list[str]:
     return warnings
 
 
-def full_run_errors(project: Path, state: dict[str, Any]) -> list[str]:
-    """The full-run rule of a policy-7 project that becomes DONE: a passing `full` gate run on the current tree.
+FULL_RUN_NEEDED = (
+    "gate-scope: a policy 7 project needs a passing gate run with scope full on the current tree before a merge "
+    'record and before it closes; run gate-run with {"task": "<code task>", "scope": "full"}; a change after the '
+    "last code task needs a new code task whose run is full"
+)
 
-    `transition_gate_errors` reads it for a project that becomes DONE; it refuses nothing until the rule is written.
+
+def _has_full_run(project: Path, state: dict[str, Any], gates: dict[str, Any], task: dict[str, Any]) -> bool:
+    """Whether the newest run of `task` passes on the current tree, matches the approval and ran `full`."""
+    problems, repo = _setup_problems(state, gates, task)
+    if problems or repo is None or _run_problems(project, task["id"], gates, repo):
+        return False
+    record, _ = _record_of(project, task["id"])
+    return record is not None and record_scope(record) == "full"
+
+
+def full_run_errors(project: Path, state: dict[str, Any]) -> list[str]:
+    """The full-run rule of a policy-7 project (R-GATE3 before a merge record, R-GATE4 as it becomes DONE).
+
+    With gates enabled and a code task present, some code task's newest record must be `scope: full`, passing, and
+    describe the target's tree as it is now. `transition_gate_errors` and the `worktree` pre-rule read it.
     """
-    return []
+    gates = state.get("gates")
+    tasks = [task for task in state.get("tasks", []) if is_code_task(task)]
+    if delivery_rules(state).policy < FULL_RUN_POLICY or not tasks:
+        return []
+    if not isinstance(gates, dict) or gates.get("enabled") is not True or _no_repository_waived(gates):
+        return []
+    try:
+        if any(_has_full_run(project.resolve(), state, gates, task) for task in tasks):
+            return []
+    except WorkspaceError as error:
+        return [f"gates-stale: the tree cannot be read ({error}); {REMEDY}"]
+    return [FULL_RUN_NEEDED]
