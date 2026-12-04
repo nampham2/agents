@@ -54,7 +54,7 @@ def _errors(project: Path, **changes: Any) -> list[str]:
 
 
 def test_policy_three_is_a_valid_value() -> None:
-    assert POLICY_VERSIONS == (0, 1, 2, 3, 4, 5, 6)
+    assert POLICY_VERSIONS == (0, 1, 2, 3, 4, 5, 6, 7)
 
 
 @pytest.mark.parametrize(("policy", "expected"), [(0, False), (1, False), (2, True), (3, True), (4, True), (5, True)])
@@ -86,7 +86,7 @@ def test_policy_three_without_a_valid_target_takes_policy_one_values(target: obj
 
 
 def test_an_unknown_policy_is_still_refused(project: Path) -> None:
-    for bad in (7, -1, "3", 3.0, True):
+    for bad in (8, -1, "3", 3.0, True):
         assert any("policy_version must be one of" in text for text in _errors(project, policy_version=bad))
     assert not any("policy_version must be one of" in text for text in _errors(project, policy_version=3))
 

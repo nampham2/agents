@@ -45,9 +45,14 @@ from workspace_lib import (
     load_json,
     now_iso,
 )
+from workspace_optin import PreRule
 from workspace_session import _load_state
 
 GIT_TIMEOUT = 120
+# The gate rules of other actions (the `worktree` merge record's full-run rule), run before the operation on the
+# locked state (design 4.4 and 4.8). `workspace_workflows` composes this table into its own; it is empty until
+# those rules are registered here.
+GATE_PRE_RULES: dict[str, tuple[PreRule, ...]] = {}
 # Config of every Git call: the same text whatever the user's config and attributes say. `diff.noprefix` and
 # `diff.mnemonicPrefix` change the header paths; an attributes file can mark a path `-diff`.
 GIT_CONFIG = (
@@ -2674,3 +2679,11 @@ def record_warnings(project_dir: Path, state: dict[str, Any]) -> list[str]:
             "the gates and the record cover Python only, so coverage and complexity say nothing here"
         )
     return warnings
+
+
+def full_run_errors(project: Path, state: dict[str, Any]) -> list[str]:
+    """The full-run rule of a policy-7 project that becomes DONE: a passing `full` gate run on the current tree.
+
+    `transition_gate_errors` reads it for a project that becomes DONE; it refuses nothing until the rule is written.
+    """
+    return []

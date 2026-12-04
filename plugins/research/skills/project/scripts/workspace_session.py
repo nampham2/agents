@@ -15,6 +15,7 @@ from workspace_fields import MAX_EVIDENCE_ROUNDS
 from workspace_lib import (
     CLOSURE_STEPS,
     DESIGN_DOCUMENT,
+    LIGHTWEIGHT_PROJECT_FIELDS,
     MODE_PROJECT_FIELDS,
     SETTINGS_FIELDS,
     TASK_DURABLE_FIELDS,
@@ -25,6 +26,7 @@ from workspace_lib import (
     document_sha256,
     load_json,
     modes_enabled,
+    option_keys,
     planning_path,
     read_text,
     stamp_transitions,
@@ -411,11 +413,13 @@ TERMINAL = ("DONE", "SKIPPED")
 
 def automated_offer(state: dict[str, Any]) -> bool:
     """Whether the automated-mode offer is pending: coordinator on, no stored `automated` answer, an agreed plan
-    (status PLANNING, EXECUTING or REVIEW) and a task that is ready or RUNNING."""
+    (status PLANNING, EXECUTING or REVIEW) and a task that is ready or RUNNING. Policy 6 only: policy 7 has no
+    `automated` option, so nothing is offered."""
     stored = state.get("options")
     tasks = state["tasks"]
     return (
         coordinator_enabled(state)
+        and "automated" in option_keys(state)
         and not (isinstance(stored, dict) and "automated" in stored)
         and state["status"] in ("PLANNING", "EXECUTING", "REVIEW")
         and (bool(ready_task_ids(tasks)) or any(task["status"] == "RUNNING" for task in tasks))
@@ -707,10 +711,26 @@ def list_projects(
             "next_offset": offset + limit if offset + limit < len(rows) else None}
 
 
+class _Delete:
+    """The marker an internal patch uses to remove a key: `_merge` pops it. It is never serialized, because the
+    journal stores the candidate, not the patch; a copy of it is itself, so a deep-copied patch keeps it."""
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "_Delete":
+        return self
+
+    def __copy__(self) -> "_Delete":
+        return self
+
+
+DELETE = _Delete()
+
+
 def _merge(destination: dict[str, Any], changes: dict[str, Any]) -> None:
-    """Merge objects, replace lists/scalars, preserve explicit nulls for validator checks."""
+    """Merge objects, replace lists/scalars, preserve explicit nulls for validator checks; `DELETE` pops a key."""
     for key, value in changes.items():
-        if isinstance(value, dict) and isinstance(destination.get(key), dict):
+        if value is DELETE:
+            destination.pop(key, None)
+        elif isinstance(value, dict) and isinstance(destination.get(key), dict):
             _merge(destination[key], value)
         else:
             destination[key] = copy.deepcopy(value)
@@ -791,7 +811,7 @@ UPDATE_FIELDS = {"title", "status", "review", "cancellation_reason", "predecesso
 # move the target root without the Git observations the `worktree` action insists on.
 INTERNAL_UPDATE_FIELDS = UPDATE_FIELDS | {
     "worktrees", "working_directory", "policy_version", "delivery_target", "gates", *SETTINGS_FIELDS,
-    *MODE_PROJECT_FIELDS,
+    *MODE_PROJECT_FIELDS, *LIGHTWEIGHT_PROJECT_FIELDS,
 }
 
 

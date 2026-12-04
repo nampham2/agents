@@ -34,6 +34,7 @@ from workspace_lib import (
     writes_target_code,
 )
 from workspace_occupancy import _query
+from workspace_optin import PreRule
 
 TARGETS = ("spec", "planning", "design", "diff")
 STAGES = ("comprehension", "design-critic", "zoom-out", "readiness", "combined")
@@ -53,6 +54,9 @@ MARKER_KEYS = frozenset(
     {"target", "worktree", "pinned", "reviewed", "resolved", "outcome", "stages", "reaudit_of", "delta_of"}
 )
 UNIVERSAL = frozenset({"id", "expected_revision", "tokens"})
+# The `goldfish` rules of lightweight mode, run before the operation on the locked state (design 4.4 and 4.7).
+# `workspace_workflows` composes this table into its own; it is empty until those rules are registered here.
+GOLDFISH_PRE_RULES: dict[str, tuple[PreRule, ...]] = {}
 # What an operation hands back: the documents to write, and the result to return.
 Written: TypeAlias = "tuple[dict[str, str], dict[str, Any]]"
 

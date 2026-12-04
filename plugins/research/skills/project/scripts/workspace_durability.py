@@ -583,6 +583,17 @@ def _authorization_status(value: Any) -> Any:
     return value.get("status") if isinstance(value, dict) else value
 
 
+def decision_mode_gate_errors(
+    project: Path, previous: dict[str, Any], candidate: dict[str, Any], action: "str | None" = None,
+) -> list[str]:
+    """The decision gates of a lightweight commit at policy 7: a task newly SKIPPED and the project newly DONE.
+
+    The sibling of `mode_gate_errors`, which stays the policy-6 path. `transition_gate_errors` and the
+    `close_project` preflight call it; it refuses nothing until the lightweight rules are registered here.
+    """
+    return []
+
+
 def mode_gate_errors(
     project: Path, previous: dict[str, Any], candidate: dict[str, Any], action: "str | None" = None,
 ) -> list[str]:

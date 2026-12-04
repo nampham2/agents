@@ -277,8 +277,9 @@ class TestRegistration:
         assert schema["required_by"]["operation=waive"] == sorted(
             {"id", "expected_revision", "confirmation", "operation", "kinds", "reason"}
         )
+        # The input shape since lightweight mode (project 2026-12-04-001): the user's words, or the standing form.
         assert schema["nested"] == {
-            "confirmation": {"allowed": ["response", "source"], "required": ["response", "source"]}
+            "confirmation": {"allowed": ["response", "source", "standing"], "required": []}
         }
 
     def test_a_missing_confirmation_or_command_list_is_refused_by_name(self, tmp_path: Path) -> None:
