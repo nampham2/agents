@@ -14,7 +14,10 @@ from typing import Any
 
 # Checkpoint continuation. A request may also carry `import_legacy`; checkpoint metadata may not.
 CONTINUATION_FIELDS = frozenset(
-    {"next", "questions", "pointers", "partial", "ownership", "effects", "lessons", "do_not", "session", "stop_reason"}
+    {
+        "next", "questions", "pointers", "partial", "ownership", "effects", "lessons", "do_not", "session",
+        "stop_reason", "dangerous_actions",
+    }
 )
 
 FINDING_FIELDS = frozenset(

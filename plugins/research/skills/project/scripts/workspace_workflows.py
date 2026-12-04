@@ -69,6 +69,7 @@ from workspace_evidence import evidence_rows_by_id, selectable_evidence_row
 from workspace_fields import (
     ACTION_NESTED,
     CONSEQUENTIAL_KINDS,
+    DANGEROUS_CATEGORIES,
     DECIDE_AGENT_REQUIRED,
     DECIDE_FIELDS,
     DECIDE_REQUIRED,
@@ -148,6 +149,8 @@ from workspace_lib import (
 from workspace_occupancy import _query
 from workspace_operations import _task, migration_plan, research_task_conflicts, rules_diff, target_conflicts
 from workspace_optin import (
+    DANGEROUS_ACTION_LIMIT,
+    DANGEROUS_UNDO_LIMIT,
     STANDING_PREFIX,
     Builder,
     Built,
@@ -197,8 +200,9 @@ FIELDS = {
     "finalize": {"reflection", "continuation"},
     "report": {"sections", "graph"},
     "maintenance": {"tasks", "reason", "continuation", "confirmation"},
-    "cancel": {"tasks", "reason", "continuation", "confirmation"},
+    "cancel": {"tasks", "reason", "continuation", "confirmation", "dangerous_id"},
     "decide": set(DECIDE_FIELDS),
+    "dangerous": {"category", "action", "evidence", "undo"},
     "assess": {"topic", "disposition", "reason", "application"},
     "worktree": {
         "operation", "kind", "role", "repository", "path", "branch", "confirmation", "decision", "continuation",
@@ -276,13 +280,15 @@ DECIDE_REQUIRED_BY = {
     "by=user": frozenset({"confirmation", "options"}),
     **{f"by=user,kind={kind}": frozenset({"confirmation"}) for kind in DECISION_CHOICES},
 }
+# The ledger of dangerous actions (policy 7): every key of a `workflow dangerous` request is needed.
+DANGEROUS_REQUIRED = frozenset({"category", "action", "evidence", "undo"})
 # P5: what a BLOCKED task waits for; no operation, no variants and no clear (leaving BLOCKED ends it).
 WAIT_REQUIRED = frozenset({"task", "on"})
 ALWAYS_REQUIRED = {
     "confirm": CONFIRM_REQUIRED, "worktree": WORKTREE_REQUIRED, "goldfish": GOLDFISH_REQUIRED,
     "retarget": RETARGET_REQUIRED, "settings": SETTINGS_REQUIRED, "gates": GATES_REQUIRED,
     "worker-event": WORKER_EVENT_REQUIRED, "effect": EFFECT_REQUIRED, "wait": WAIT_REQUIRED,
-    "decide": DECIDE_REQUIRED,
+    "decide": DECIDE_REQUIRED, "dangerous": DANGEROUS_REQUIRED,
 }
 REQUIRED_BY = {
     "confirm": CONFIRM_REQUIRED_BY, "worktree": WORKTREE_REQUIRED_BY, "goldfish": GOLDFISH_REQUIRED_BY,
@@ -1467,6 +1473,48 @@ def _decide_by_mode(project: Path, action: str, request: dict[str, Any], state: 
     return {}, patch, {"decision": record, "outcome": "decision", "round": None}
 
 
+DANGEROUS_POLICY = (
+    "workflow dangerous needs policy_version 7; this project is at policy {policy}. Run migrate-policy --to 7"
+)
+DANGEROUS_CATEGORY = "category must be one of: " + ", ".join(DANGEROUS_CATEGORIES)
+DANGEROUS_UNDO = "undo must say how to reverse the action; send the steps that undo it, not blank text"
+
+
+def _dangerous_text(value: object, key: str, limit: int) -> str:
+    """R-DNG3 and R-DNG4: the `action` or `undo` text of a ledger entry: not blank, no marker, no heading, in limit."""
+    if key == "undo" and not (isinstance(value, str) and value.strip()):
+        raise WorkspaceError(DANGEROUS_UNDO)
+    errors = marker_safe_errors(value, key)
+    if errors:
+        raise WorkspaceError(errors[0])
+    text = str(value)
+    if len(text) > limit:
+        raise WorkspaceError(f"{key} must be at most {limit} characters")
+    return text
+
+
+def _dangerous(project: Path, action: str, request: dict[str, Any], state: dict[str, Any]) -> "Built | None":
+    """`workflow dangerous` (design 4.6): one entry of the `dangerous_actions` ledger, in both modes at policy 7.
+
+    Refused below policy 7 (R-DNG1), for an unknown category (R-DNG2), a blank undo (R-DNG3), text that could forge
+    a marker or a heading (R-DNG4) and an evidence pointer that does not resolve.
+    """
+    policy = delivery_rules(state).policy
+    if policy < 7:
+        raise WorkspaceError(DANGEROUS_POLICY.format(policy=policy))
+    if request["category"] not in DANGEROUS_CATEGORIES:
+        raise WorkspaceError(DANGEROUS_CATEGORY)
+    entry = {
+        "id": request["id"], "category": request["category"],
+        "action": _dangerous_text(request["action"], "action", DANGEROUS_ACTION_LIMIT),
+        "evidence": "", "undo": _dangerous_text(request["undo"], "undo", DANGEROUS_UNDO_LIMIT),
+        "recorded_at": now_iso(), "revision": state["revision"],
+        "standing": _standing_id(state) if project_mode(state) == "lightweight" else None,
+    }
+    entry["evidence"] = _evidence_pointers(project, [request["evidence"]])[0]
+    return {}, {"dangerous_actions": [*state.get("dangerous_actions", []), entry]}, {"dangerous": entry}
+
+
 def _round_texts(project: Path) -> dict[str, str]:
     """The spec and planning text on disk now."""
     return {name: snapshot(document_path(project, name))[0] for name in ("spec", "planning")}
@@ -1951,16 +1999,72 @@ def _turn_off_counter(project: Path, state: dict[str, Any], request: dict[str, A
     return documents, {**patch, "mode_counters": {"automated_off": off + 1, "reopens": reopens}}, result
 
 
+DANGEROUS_CANCEL = (
+    "workflow cancel needs dangerous_id naming a 'scope' entry of the dangerous-action ledger: record the "
+    "cancellation with workflow dangerous (category scope) first, then send its id as dangerous_id"
+)
+DANGEROUS_CALLER = (
+    "the ledger is written by the tool: remove continuation.dangerous_actions; record each dangerous action with "
+    "workflow dangerous and finalize renders them"
+)
+
+
+def _cancel_dangerous(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-DNG5: lightweight `cancel` needs `dangerous_id` naming a `scope` ledger entry; one given elsewhere must too."""
+    if "dangerous_id" not in request and project_mode(state) != "lightweight":
+        return request
+    named = request.get("dangerous_id")
+    if not any(entry["id"] == named and entry["category"] == "scope" for entry in state.get("dangerous_actions", [])):
+        raise WorkspaceError(DANGEROUS_CANCEL)
+    return request
+
+
+def _ledger_bullet(entry: dict[str, Any]) -> str:
+    """One handover line of a ledger entry: what was done, its evidence, how to undo it, and what it stood on."""
+    standing = f", standing {entry['standing']}" if entry["standing"] else ""
+    words = {key: " ".join(str(entry[key]).split()) for key in ("action", "undo")}
+    return (
+        f"- {entry['id']} [{entry['category']}] {words['action']} Evidence: {entry['evidence']}. "
+        f"Undo: {words['undo']} (recorded {entry['recorded_at']}, revision {entry['revision']}{standing})"
+    )
+
+
+def _finalize_ledger(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """`finalize` writes the ledger into the handover itself: a caller-written one is refused, and each entry is a
+    bullet (lightweight with none says so; normal mode without entries writes no section)."""
+    continuation = request.get("continuation", {})
+    if "dangerous_actions" in continuation:
+        raise WorkspaceError(DANGEROUS_CALLER)
+    entries = state.get("dangerous_actions", [])
+    if entries:
+        text = "\n".join(_ledger_bullet(entry) for entry in entries)
+    elif project_mode(state) == "lightweight":
+        text = "None recorded."
+    else:
+        return request
+    return {**request, "continuation": {**continuation, "dangerous_actions": text}}
+
+
+def _finalize_result(project: Path, state: dict[str, Any], request: dict[str, Any], built: Built) -> Built:
+    """The closure report: the ledger, as a list, in the `finalize` result (DEC-9)."""
+    documents, patch, result = built
+    return documents, patch, {**result, "dangerous_actions": copy.deepcopy(state.get("dangerous_actions", []))}
+
+
 # The per-action rules around the shared build (design 4.4). Each module owns its own table and later tasks fill
 # their entries: this module's, `GOLDFISH_PRE_RULES` and `GATE_PRE_RULES`.
 WORKFLOW_PRE_RULES: dict[str, tuple[PreRule, ...]] = {
     "settings": (_standing_settings, _opt_in_settings),
-    "cancel": (_lightweight_confirmation,),
+    "cancel": (_lightweight_confirmation, _cancel_dangerous),
     "maintenance": (_lightweight_confirmation,),
+    "finalize": (_finalize_ledger,),
 }
-WORKFLOW_POST_RULES: dict[str, tuple[PostRule, ...]] = {"settings": (_opt_in_record, _turn_off_counter)}
+WORKFLOW_POST_RULES: dict[str, tuple[PostRule, ...]] = {
+    "settings": (_opt_in_record, _turn_off_counter),
+    "finalize": (_finalize_result,),
+}
 ACTION_PRE_RULES: dict[str, tuple[PreRule, ...]] = _compose(WORKFLOW_PRE_RULES, GOLDFISH_PRE_RULES, GATE_PRE_RULES)
-ACTION_BUILDERS: dict[str, Builder] = {"decide": _decide_by_mode}
+ACTION_BUILDERS: dict[str, Builder] = {"decide": _decide_by_mode, "dangerous": _dangerous}
 ACTION_POST_RULES: dict[str, tuple[PostRule, ...]] = _compose(WORKFLOW_POST_RULES)
 
 
@@ -2204,11 +2308,13 @@ def _variant_required(project: Path, action: str, request: Any) -> frozenset[str
 
 def _adjusted_required(project: Path, action: str, request: Any, required: frozenset[str]) -> frozenset[str]:
     """`required` without the keys a policy-7 form replaces: a `confirm` with `standing` sends no source or response,
-    and `decide` at policy 7 has no assessor."""
+    and `decide` at policy 7 has no assessor; `dangerous` needs all four of its keys."""
     if action == "confirm" and isinstance(request, dict) and "standing" in request:
         return required - NESTED_INPUTS["confirmation"][1]
     if action == "decide" and _stored_policy(project) >= 7:
         return required - {"assessor"}
+    if action == "dangerous":
+        return required | DANGEROUS_REQUIRED
     return required
 
 

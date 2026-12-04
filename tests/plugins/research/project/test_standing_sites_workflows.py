@@ -207,7 +207,11 @@ def _flow(project_dir: Path, action: str, **fields: Any) -> dict[str, Any]:
 
 def test_cancel_needs_a_confirmation_in_lightweight_and_takes_the_standing_form(light: Path) -> None:
     _refused(lambda: _flow(light, "cancel"), light, "need the user's consent in lightweight mode")
-    _flow(light, "cancel", confirmation=dict(STANDING))
+    _refused(lambda: _flow(light, "cancel", confirmation=dict(STANDING)), light, "needs dangerous_id")
+    workflow(light, "dangerous", request(
+        light, "dg-cancel", category="scope", action="Cancel the project", evidence="spec.md", undo="Reopen it",
+    ))
+    _flow(light, "cancel", confirmation=dict(STANDING), dangerous_id="dg-cancel")
     assert _state(light)["status"] == "CANCELLED"
     assert f"source: {SOURCE}" in (light / "spec.md").read_text(encoding="utf-8")
 

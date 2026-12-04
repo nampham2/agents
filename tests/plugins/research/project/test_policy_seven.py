@@ -316,10 +316,10 @@ def test_policy_six_keeps_automated(six: Path) -> None:
 def test_the_rule_tables_hold_the_entries_of_the_tasks_that_filled_them() -> None:
     assert set(workspace_goldfish.GOLDFISH_PRE_RULES) == {"goldfish"}  # R-GF1, R-GF2 (T06)
     assert set(workspace_gates.GATE_PRE_RULES) == {"worktree"}  # the merge record's full-run rule (T07)
-    assert set(wf.WORKFLOW_PRE_RULES) == {"cancel", "maintenance", "settings"}  # T04
-    assert set(wf.ACTION_PRE_RULES) == {"cancel", "goldfish", "maintenance", "settings", "worktree"}
-    assert set(wf.ACTION_POST_RULES) == {"settings"}  # the turn-off counter (T04)
-    assert set(wf.ACTION_BUILDERS) == {"decide"}  # lightweight decide (T04)
+    assert set(wf.WORKFLOW_PRE_RULES) == {"cancel", "finalize", "maintenance", "settings"}  # T04, T08
+    assert set(wf.ACTION_PRE_RULES) == {"cancel", "finalize", "goldfish", "maintenance", "settings", "worktree"}
+    assert set(wf.ACTION_POST_RULES) == {"finalize", "settings"}  # turn-off counter (T04), ledger (T08)
+    assert set(wf.ACTION_BUILDERS) == {"dangerous", "decide"}  # decide (T04), ledger (T08)
     assert wf._compose({"a": (1,)}, {"a": (2,), "b": (3,)}) == {"a": (1, 2), "b": (3,)}
 
 
