@@ -34,7 +34,7 @@ from workspace_lib import (
     writes_target_code,
 )
 from workspace_occupancy import _query
-from workspace_optin import PreRule
+from workspace_optin import STANDING_PREFIX, PreRule
 
 TARGETS = ("spec", "planning", "design", "diff")
 STAGES = ("comprehension", "design-critic", "zoom-out", "readiness", "combined")
@@ -54,9 +54,6 @@ MARKER_KEYS = frozenset(
     {"target", "worktree", "pinned", "reviewed", "resolved", "outcome", "stages", "reaudit_of", "delta_of"}
 )
 UNIVERSAL = frozenset({"id", "expected_revision", "tokens"})
-# The `goldfish` rules of lightweight mode, run before the operation on the locked state (design 4.4 and 4.7).
-# `workspace_workflows` composes this table into its own; it is empty until those rules are registered here.
-GOLDFISH_PRE_RULES: dict[str, tuple[PreRule, ...]] = {}
 # What an operation hands back: the documents to write, and the result to return.
 Written: TypeAlias = "tuple[dict[str, str], dict[str, Any]]"
 
@@ -357,13 +354,21 @@ def head_advisory(entry: "dict[str, Any]", commit: str) -> "list[str]":
 ROUND_ADVICE_LIMITS = {"spec": 5, "planning": 5, "design": 5, "diff": 8}
 
 
-def round_count_advisory(rounds: "list[Round]", target: str, worktree: "str | None") -> "list[str]":
-    """Advise from the fifth round on a document target and the eighth on a diff; never refuses."""
+def round_count_advisory(
+    rounds: "list[Round]", target: str, worktree: "str | None", lightweight: bool = False
+) -> "list[str]":
+    """Advise from the fifth round on a document target and the eighth on a diff; never refuses.
+
+    In lightweight mode the standing consent answers the question the advice would put to the user.
+    """
     number = 1 + len([item for item in rounds if item.key == (target, worktree)])
     limit = ROUND_ADVICE_LIMITS[target]
     if number < limit:
         return []
     where = f", worktree {worktree}" if worktree else ""
+    if lightweight:
+        answer = "the standing consent answers it: stop at accepted-residual and record why; no question to the user"
+        return [f"round {number} on {target}{where}: from round {limit} {answer} is needed"]
     return [f"round {number} on {target}{where}: from round {limit} ask the user whether to stop at accepted-residual"]
 
 
@@ -382,7 +387,7 @@ def open_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]"
     stages = _stages(request.get("stages"))
     reviewed = version_for(project, state, target, worktree, commit)
     rounds = round_documents(project)
-    advice = round_count_advisory(rounds, target, worktree)
+    advice = round_count_advisory(rounds, target, worktree, workspace_lib.project_mode(state) == "lightweight")
     closed = [item for item in rounds if item.key == (target, worktree) and item.outcome != "open"]
     reaudit_of = delta_of = None
     if closed and closed[-1].outcome == "reaudit-required":
@@ -495,7 +500,9 @@ def close_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]
         resolved = current.reviewed
     else:
         resolved = version_for(project, state, current.target, current.worktree)
-    outcome = _close_outcome(current, findings, confirmation, resolved != current.reviewed, _risk_of(state))
+    changed = resolved != current.reviewed
+    outcome = _close_outcome(current, findings, confirmation, changed, _risk_of(state))
+    outcome = _capped_outcome(project, state, current, findings, changed, outcome)
     lines = [f"# Goldfish round {number:02d}: {current.target}", "", f"Outcome: {outcome}", "", "## Reports", ""]
     lines += [f"- **{report['stage']}**: {_flat(report['summary'])}" for report in reports]
     lines += ["", "## Findings", ""]
@@ -555,6 +562,46 @@ def _close_outcome(
     return outcome
 
 
+def reaudit_depth(project: Path, current: Round) -> int:
+    """How many re-audits stand behind `current`, following `reaudit_of`; a broken chain counts as 2."""
+    by_number = {item.number: item for item in round_documents(project)}
+    depth, seen, link = 0, set(), current.reaudit_of
+    while link is not None:
+        depth += 1
+        if depth > 2 or link in seen or link not in by_number:
+            return 2
+        seen.add(link)
+        link = by_number[link].reaudit_of
+    return depth
+
+
+def _decisive_move(findings: "list[dict[str, Any]]", changed: bool, risk: "str | None") -> bool:
+    """Whether a re-audit still moves the diff: the target changed, or a Blocker or Major was fixed."""
+    severities = ("Blocker",) if risk == "low" else ("Blocker", "Major")
+    fixed = [item for item in findings if item["severity"] in severities and item["triage"] == "FIX"]
+    return changed or bool(fixed)
+
+
+def _capped_outcome(
+    project: Path,
+    state: "dict[str, Any]",
+    current: Round,
+    findings: "list[dict[str, Any]]",
+    changed: bool,
+    outcome: str,
+) -> str:
+    """The lightweight diff cap, applied after `_close_outcome` has validated the close (design 4.7).
+
+    A diff gets three rounds: a second round that still moves the diff, with an accepted residual, asks for a
+    third, and the third closes as the residual it is. Normal mode, other targets and other depths pass through.
+    """
+    if outcome != "accepted-residual" or current.target != "diff":
+        return outcome
+    if workspace_lib.project_mode(state) != "lightweight" or reaudit_depth(project, current) != 1:
+        return outcome
+    return "reaudit-required" if _decisive_move(findings, changed, _risk_of(state)) else outcome
+
+
 def waive_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> Written:
     target, worktree, commit = _target_fields(state, request)
     standing = _standing_applies(state, request)
@@ -595,6 +642,53 @@ def _standing_applies(state: "dict[str, Any]", request: "dict[str, Any]") -> boo
         and workspace_lib.review_fallback(state)["mode"] == "waive-recorded"
         and workspace_lib.review_risk(state) != "high"
     )
+
+
+def _standing_close(request: "dict[str, Any]") -> bool:
+    """Whether the close carries standing consent: the normalizer's `standing:` source, never a caller's."""
+    confirmation = request.get("confirmation")
+    source = confirmation.get("source") if isinstance(confirmation, dict) else None
+    return isinstance(source, str) and source.startswith(STANDING_PREFIX)
+
+
+def _not_fixed(request: "dict[str, Any]") -> "list[str]":
+    """The ids of the Blockers and Majors the request contests or escalates; malformed findings are left alone."""
+    findings = request.get("findings")
+    items = [item for item in findings if isinstance(item, dict)] if isinstance(findings, list) else []
+    return [
+        f"{item.get('id')} ({item['triage']})" for item in items
+        if item.get("severity") in ("Blocker", "Major") and item.get("triage") in ("CONTEST", "ESCALATE")
+    ]
+
+
+def _fix_only_rule(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> "dict[str, Any]":
+    """R-GF2: under standing consent every Blocker and Major is FIX; one the agent cannot fix waits for the cap."""
+    if request.get("operation") != "close" or workspace_lib.project_mode(state) != "lightweight":
+        return request
+    refused = _not_fixed(request) if _standing_close(request) else []
+    if refused:
+        raise WorkspaceError(
+            "standing consent allows only FIX on a Blocker or Major; finding " + ", ".join(refused)
+            + " must be fixed, or closed with the user's own words"
+        )
+    return request
+
+
+def _no_waiver_rule(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> "dict[str, Any]":
+    """R-GF1: lightweight mode never waives a spec, planning or diff review, with words or without."""
+    target = request.get("target")
+    if request.get("operation") == "waive" and workspace_lib.project_mode(state) == "lightweight":
+        if target in ("spec", "planning", "diff"):
+            raise WorkspaceError(
+                f"lightweight mode refuses a waiver of the {target}; run the review, and let the cap close a "
+                "Blocker that stays as accepted-residual"
+            )
+    return request
+
+
+# The `goldfish` rules of lightweight mode, run before the operation on the locked state (design 4.4 and 4.7).
+# `workspace_workflows` composes this table into its own.
+GOLDFISH_PRE_RULES: dict[str, tuple[PreRule, ...]] = {"goldfish": (_no_waiver_rule, _fix_only_rule)}
 
 
 def amend_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> Written:

@@ -74,7 +74,7 @@ from workspace_operations import (
     require_new_tags,
     task_operation,
 )
-from workspace_optin import marker_safe_errors
+from workspace_optin import STANDING_PREFIX, marker_safe_errors, standing_confirmation
 from workspace_retro import record_run, record_schema, retro_batch
 from workspace_session import (
     _load_state,
@@ -1369,8 +1369,25 @@ def _migrate_policy_command(args: argparse.Namespace) -> "int | None":
     return 0
 
 
+def _follow_up_command(args: argparse.Namespace) -> "int | None":
+    """`follow-up --agreement standing:<id>`: check the standing consent on the source, then run as usual (R-FU1).
+
+    The agreement the follow-up records becomes the citation of the opt-in, in place of the user's words.
+    Any other agreement, and a source without a project file, fall through unchanged.
+    """
+    agreement = args.agreement
+    source = args.project_directory / "project.json"
+    if not (isinstance(agreement, str) and agreement.startswith(STANDING_PREFIX) and source.is_file()):
+        return None
+    confirmation = standing_confirmation(load_json(source), agreement[len(STANDING_PREFIX):].strip())
+    args.agreement = f"{confirmation['source']}: {confirmation['response']}"
+    return None
+
+
 # Commands with a handler of their own, tried before `_run`; a handler returns None to fall through to it.
-REGISTERED = {"start": _start_with_mode, "migrate-policy": _migrate_policy_command}
+REGISTERED = {
+    "start": _start_with_mode, "migrate-policy": _migrate_policy_command, "follow-up": _follow_up_command,
+}
 
 
 def _run_registered(args: argparse.Namespace) -> "int | None":
