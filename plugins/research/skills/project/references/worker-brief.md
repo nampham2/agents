@@ -5,6 +5,7 @@ assignment ([task-workers.md](task-workers.md)). Fill every field; write `none` 
 
 ```text
 Task: <id>, <name>. Outcome: <one sentence>.
+Role: <persona of worker-personas.md, for example Coding worker or Verifier>.
 Roots: worktree <path>; workspace <path>; read git only through origin/main and the worktree.
 Write scope: <files the worker may edit>. Everything else is read-only.
 Read first: <design sections and planning decisions by number, with file:line pointers>.
@@ -12,7 +13,7 @@ Failing-first tests: <test paths and names; run them against the unchanged code 
 Rules: the complexity rule, the scope rule and the line width rule of worker-brief.md.
 Do not: commit, push, stash, check out in another checkout, run research-project commands, edit the
 design file, delegate.
-Checks: <the exact commands of design section 10, focused first, the full list last>.
+Checks: <changed-scope tests and the lint and type commands; full suite only on the last code task>.
 Report: changed paths, actual exit codes, the complexity of every touched function, unresolved
 issues.
 ```
@@ -32,10 +33,12 @@ that is at or below 10. At `origin/main`, `task_operation` is 30, `_build` 76,
 `verification_order_warnings` 12 and `_measure_tests` 9. The worker reports the measured
 complexity of each function it touched or added.
 
-Scope. Run every delivery, worktree, schema and document test that touches what changed, not only
-the worker's own. `git grep` each changed name and string under `tests/`, then run each file with
-`uv run pytest -q --no-cov <file>`. The document tests include `test_markdown_width.py`,
-`test_skill_docs.py` and the word budget in `test_lifecycle_payloads.py`. Before reporting, run the
-full `uv run pytest -q`.
+Scope. Run the tests for what changed, not only the worker's own: the tests that mirror or name a
+changed module, the tests that import a changed module that is not a hub, and every delivery,
+worktree, schema and document test that touches what changed. `git grep` each changed name and
+string under `tests/`, then run each file with `uv run pytest -q --no-cov <file>`. The document
+tests include `test_markdown_width.py`, `test_skill_docs.py` and the word budget in
+`test_lifecycle_payloads.py`. Run lint and types as the repository demands. Run the full suite
+only on the last code task; it also runs in CI.
 
 Width. Markdown under `plugins/` wraps prose at 100 columns.
