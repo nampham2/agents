@@ -2386,14 +2386,14 @@ def _command_argv(
     command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str], where: Path
 ) -> list[str]:
     """The argv of one run (design 4.8). `full` is the approved argv, a tests command with the coverage options.
-    `changed` adds the tool's `--no-cov` and the junit file before any `--` after the pytest token, then the
+    `changed` adds the tool's coverage-off option and the junit file before any `--` after the pytest token, then the
     selected tests; a marked lint, types or format command gets the changed Python files."""
     argv = command["argv"]
     if _command_scope(command, scope, selected, changed_py) == "full":
         return tests_argv(argv, where) if command["kind"] == "tests" else argv
     if command["kind"] == "tests":
         cut = _separator(argv)
-        options = ["--no-cov", f"--junitxml={where}/junit.xml"]
+        options = [WEAKENING_FLAGS[0], f"--junitxml={where}/junit.xml"]
         return [*argv[:cut], *options, *argv[cut:], *map(_path_argument, selected)]
     return [*argv, *map(_path_argument, changed_py)]
 

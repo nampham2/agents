@@ -57,6 +57,8 @@ MARKED = {"id": "tests", "kind": "tests", "argv": PYTEST, "accepts_paths": True}
 UNMARKED = {"id": "tests", "kind": "tests", "argv": PYTEST}
 STAMPS = "2020-01-01T00:00:00+00:00"
 
+COVERAGE_OFF = gates.WEAKENING_FLAGS[0]  # the tool's own option, read from the constant that names it
+
 
 def code_outputs(path: str) -> "list[dict[str, Any]]":
     return [{"root": "target", "path": path, "required": True}]
@@ -129,7 +131,7 @@ class TestDefaultScope:
         assert record["scope"] == "changed" and record["selected"] == ["tests/test_alpha.py"]
         assert observe.validate_record(record) == []
         text = evidence_text(project)
-        assert "--no-cov" in text and "tests/test_alpha.py" in text and "--cov=." not in text
+        assert COVERAGE_OFF in text and "tests/test_alpha.py" in text and "--cov=." not in text
         assert "--cov-branch" not in text
         assert record["diff_coverage"]["note"] == gates.CHANGED_NOT_MEASURED
 
@@ -160,7 +162,7 @@ class TestDefaultScope:
         result = workflow(project, "gate-run", {"task": "T01", "scope": "changed"})
         assert result["passed"] is True, result["failures"]
         assert result["scope"] == "full" and "selected" not in result and result["tests"]["cases"] == 3
-        assert "--cov=." in evidence_text(project) and "--no-cov" not in evidence_text(project)
+        assert "--cov=." in evidence_text(project) and COVERAGE_OFF not in evidence_text(project)
 
     def test_an_empty_selection_runs_full(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         project, repo = scoped(tmp_path, monkeypatch)
@@ -341,26 +343,26 @@ class TestCommandArgv:
             self.pytest_command(["uv", "run", "pytest", "-q"]), "changed", ["tests/a.py"], [], self.where
         )
         assert argv == [
-            "uv", "run", "pytest", "-q", "--no-cov", f"--junitxml={self.where}/junit.xml", "tests/a.py"
+            "uv", "run", "pytest", "-q", COVERAGE_OFF, f"--junitxml={self.where}/junit.xml", "tests/a.py"
         ]  # fmt: skip
 
     def test_the_options_go_before_a_separator_that_follows_pytest_and_the_paths_after_it(self) -> None:
         argv = gates._command_argv(
             self.pytest_command(["pytest", "--", "-k"]), "changed", ["tests/a.py"], [], self.where
         )
-        assert argv == ["pytest", "--no-cov", f"--junitxml={self.where}/junit.xml", "--", "-k", "tests/a.py"]
+        assert argv == ["pytest", COVERAGE_OFF, f"--junitxml={self.where}/junit.xml", "--", "-k", "tests/a.py"]
 
     def test_a_separator_before_the_pytest_token_is_not_the_separator(self) -> None:
         argv = gates._command_argv(
             self.pytest_command(["uv", "run", "--", "pytest"]), "changed", ["tests/a.py"], [], self.where
         )
-        assert argv == ["uv", "run", "--", "pytest", "--no-cov", f"--junitxml={self.where}/junit.xml", "tests/a.py"]
+        assert argv == ["uv", "run", "--", "pytest", COVERAGE_OFF, f"--junitxml={self.where}/junit.xml", "tests/a.py"]
 
     def test_python_dash_m_pytest_is_found(self) -> None:
         argv = gates._command_argv(
             self.pytest_command(["python", "-m", "pytest"]), "changed", ["tests/a.py"], [], self.where
         )
-        assert argv[:3] == ["python", "-m", "pytest"] and argv[3] == "--no-cov"
+        assert argv[:3] == ["python", "-m", "pytest"] and argv[3] == COVERAGE_OFF
 
     def test_a_path_that_starts_with_a_dash_is_passed_as_a_relative_path(self) -> None:
         argv = gates._command_argv(self.pytest_command(["pytest"]), "changed", ["-odd/test_a.py"], [], self.where)

@@ -24,11 +24,11 @@ from workspace_lib import WorkspaceError, atomic_write_json, load_json
 from workspace_session import update_project_data
 from workspace_workflows import workflow
 
-from tests.plugins.research.project.test_follow_up import (  # noqa: F401  (`ready` is the fixture `done_project` uses)
+# `ready` is the fixture `done_project` uses; the alias marks the import as a deliberate re-export.
+from tests.plugins.research.project.test_follow_up import (
     FOLLOW_UP,
     finalize,
     names,
-    ready,
     reflection,
     tree,
     write_round,
@@ -36,6 +36,7 @@ from tests.plugins.research.project.test_follow_up import (  # noqa: F401  (`rea
 from tests.plugins.research.project.test_follow_up import (
     finding as residual,
 )
+from tests.plugins.research.project.test_follow_up import ready as ready
 from tests.plugins.research.project.test_goldfish import (
     CODE_TASK,
     DESIGN_BODY,
@@ -67,7 +68,8 @@ USER = {"source": "user reply in the test", "response": "Go on"}
 
 
 def _stored(project: Path) -> dict[str, Any]:
-    return json.loads((project / "project.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+    data: dict[str, Any] = json.loads((project / "project.json").read_text(encoding="utf-8"))
+    return data
 
 
 def opt_in(project: Path) -> None:

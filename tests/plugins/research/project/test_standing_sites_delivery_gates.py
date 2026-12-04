@@ -51,7 +51,8 @@ def local_only_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _state(project: Path) -> dict[str, Any]:
-    return json.loads((project / "project.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+    data: dict[str, Any] = json.loads((project / "project.json").read_text(encoding="utf-8"))
+    return data
 
 
 def _bytes(project: Path) -> dict[str, bytes]:

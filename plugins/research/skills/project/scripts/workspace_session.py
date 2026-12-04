@@ -543,7 +543,9 @@ def exhausted_detail(state: dict[str, Any], pairs: list[tuple[str, str]]) -> str
 
 def _gate_prefix(state: dict[str, Any]) -> str:
     """The refusal prefix of a decision gate: the mode that reads it."""
-    return ("lightweight" if project_mode(state) == "lightweight" else "automated") + " mode needs a valid decision: "
+    if project_mode(state) == "lightweight":
+        return "lightweight mode needs a valid decision: "
+    return "automated mode needs a valid decision: "
 
 
 def _gate_pair(state: dict[str, Any], kind: str, subject: str) -> list[dict[str, Any]]:
