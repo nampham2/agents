@@ -207,18 +207,21 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # 7590 to 7660, alignment-plain 6880 to 6950, resume 5270 to 5340, resume-with-verifier 5460 to 5530,
 # alignment-and-handoff 8170 to 8240, material-change-after-resume 8820 to 8890, closure 6100 to 6180.
 # lightweight.md is in no scenario.
+# T11 normal-mode batching (grill.md, worktrees.md, pull-requests.md, about 100 required words) raised
+# alignment-repository 7660 to 7750, alignment-plain 6950 to 7020, alignment-and-handoff 8240 to 8330,
+# material-change-after-resume 8890 to 8950, closure 6180 to 6250.
 # At 0.44.0 planning-review.md regained its pointer to execution-changes.md (7 words), which put
 # material-change-after-resume over 8810: 8810 to 8820. The other scenarios stayed within their ceilings.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7660),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 6950),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7750),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 7020),
     "resume": ((*CORE, *RESUME), 5340),
     "resume-with-verifier": ((*CORE, *RESUME, "handoff-verifiers"), 5530),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8240),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8330),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8890),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8950),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
-                 "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6180),
+                 "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6250),
 }
 BASELINE = {
     "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843, "resume-with-verifier": 6033,

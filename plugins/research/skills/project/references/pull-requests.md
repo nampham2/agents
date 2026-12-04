@@ -24,8 +24,10 @@ record the merge, then close/remove. Other targets follow the table in worktrees
    with `version` ([versioning.md](versioning.md)). If main
    released past the base, ask the user, then add `"base_moved":true` and a `reason`.
 3. Run `readiness` with `required_checks` (host-required); fix each `checks.missing` name;
-   merge_requirements lists what the merge checks. Ask
-   the user to merge each MR by `squash`, `merge` or `rebase`.
+   merge_requirements lists what the merge checks. The merge record may quote the batched alignment
+   reply for the merge and its method. The quote is stale when the delivery target changed
+   (`retarget`) or the reply did not name the method. Then ask again after `readiness`. Ask for
+   `squash`, `merge` or `rebase`. This is a prose rule: no tool gate checks it.
 4. After a yes, merge on the host; a legacy `local_only` worktree merges in the main checkout, with
    the commit main then points to as `evidence`. Record `"operation":"merge"` with
    `"merge_state":"merged"`, `method`, `evidence` (merge commit or URL), `merged_head` (the
