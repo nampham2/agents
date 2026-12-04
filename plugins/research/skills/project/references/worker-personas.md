@@ -1,9 +1,10 @@
 # Worker personas
 
-The subagent personas of both modes, `normal` and `lightweight`. Each persona reads only its own
-section; the brief names it. For a code task the packet names this file by absolute path, and the
-worker reads the Coding worker section. Each section gives the purpose, the inputs, what the
-persona may and may not do, and its report.
+The subagent personas of both modes, `normal` and `lightweight`. The lightweight procedure is in
+[lightweight.md](lightweight.md). Each persona reads only its own section; the brief names it. For a
+code task the packet names this file by absolute path, and the worker reads the Coding worker
+section. Each section gives the purpose, the inputs, what the persona may and may not do, and its
+report.
 
 ## Coordinator
 

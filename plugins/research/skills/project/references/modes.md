@@ -1,8 +1,10 @@
 # Coordinator and automated modes
 
-Read this at policy 6 before the first task. Two boolean options: `coordinator` (on by default)
-and `automated` (off by default). Only `workflow settings` with the user's words changes them
-([review-risk.md](review-risk.md)). `automated` needs `coordinator`; one call may turn both off.
+Read this from policy 6 before the first task. Two boolean options: `coordinator` (on by default)
+and `automated` (off by default, policy 6 only). Only `workflow settings` with the user's words
+changes them ([review-risk.md](review-risk.md)). `automated` needs `coordinator`; one call may turn
+both off. At policy 7 `automated` ends and `options.mode` replaces it:
+[lightweight.md](lightweight.md).
 
 ## Coordinator mode
 
@@ -43,7 +45,7 @@ correction task for the finished task itself is added after the finish. Adding a
 decision. A change of scope, outcome, interface or success criteria is not a replan: follow
 [execution-changes.md](execution-changes.md) and ask the user.
 
-## Automated mode: the offer
+## Automated mode: the offer (policy 6 only)
 
 Offer the mode once, when the plan is agreed, a task is ready, `coordinator` is on and no
 `automated` key is stored. `resume` and `task` results report the pending offer in `move_detail`.
@@ -68,8 +70,9 @@ confirmation. Never write your own words into a confirmation.
 
 ## Decisions
 
-With `automated` on, record each choice that would be the user's with `workflow decide`. Four
-kinds have a meaning; any other kind is free, self-rated, ungated and names its `options`.
+At policy 6 only, with `automated` on, record each choice that would be the user's with
+`workflow decide`. Four kinds have a meaning; any other kind is free, self-rated, ungated and names
+its `options`.
 
 | Kind | Subject | Choices | Assessor | Gate |
 | --- | --- | --- | --- | --- |
@@ -107,9 +110,8 @@ spec --outline` the spec token); the answer supersedes an earlier one and binds:
 nothing for that pair while it stands. Both end when the task is terminal, a new answer comes,
 `automated` goes off or the project is reopened.
 
-For a consequential kind, start a fresh agent as assessor (the worker start, the decision brief as
-its task); take back a confidence figure and a reason. Name its handle in `assessor`, which
-differs from `proposer`. It records no worker event.
+For a consequential kind at policy 6, start a fresh agent as assessor (the worker start, the
+decision brief as its task); take back a confidence figure and a reason. Name its handle in
+`assessor`, which differs from `proposer`. It records no worker event.
 
-Each refusal names its next step; the fixed texts and what to do are in
-[refusals.md](refusals.md).
+Fixed refusal texts and next steps: [refusals.md](refusals.md).

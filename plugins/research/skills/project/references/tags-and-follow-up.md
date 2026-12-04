@@ -13,7 +13,8 @@ refuse a tag that is still not in that form, a duplicate and a sixth tag. They n
 ## Ask for tags when you create a project
 
 1. Run `start` without `--create`. If it lists candidates, resume one or ask the user which; ask for
-   no tags, because a resumed project keeps its own.
+   no tags, because a resumed project keeps its own. In lightweight mode the agent picks the tags
+   from `suggest-tags` ([lightweight.md](lightweight.md)).
 2. If it finds nothing, get suggestions:
 
    ```sh
@@ -123,6 +124,9 @@ If the list is empty, tell the user that no follow-up is needed and ask nothing.
      [--tag <tag>]... [--working-directory <dir>] [--json]
    ```
 
+   In lightweight mode send `--agreement standing:<opt-in id>` and ask nobody. The tool checks the
+   standing consent and stores a citation, not words ([lightweight.md](lightweight.md)).
+
 5. Report the new project's path and `Use the project skill to resume <path>.` Then stop. Do not
    resume it, plan it or write in it.
 
@@ -138,6 +142,9 @@ The command only reads the source. It refuses, writes nothing and prints a messa
 - the working directory is gone or missing (pass `--working-directory`);
 - the source has no tags and no `--tag` is given, or the tags are bad;
 - a follow-up of this source already exists (one per source; the message names it).
+
+A `standing:` agreement is checked first: an off mode or a changed opt-in is refused with the texts
+of [refusals.md](refusals.md).
 
 ### What it creates
 

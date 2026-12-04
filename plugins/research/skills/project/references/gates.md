@@ -12,10 +12,31 @@ Send each with `research-project workflow <project-dir> <action> -`. Add `--sche
 | Action | Input | Result |
 | --- | --- | --- |
 | `gate-discover` | `{}` | Candidate commands and source files from the target repository. Writes nothing. |
-| `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format`, and `remove`, a list of command ids to drop; one of the two is needed. `waive` adds `kinds` and `reason`. |
-| `gate-run` | `task` | Runs the approved commands, the diff scan, diff coverage and complexity. Writes `observability/<task>.json` and a finding. |
+| `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format` and the optional keys of [Scope](#scope), and `remove`, a list of command ids to drop; one of the two is needed. `waive` adds `kinds` and `reason`. |
+| `gate-run` | `task`, optional `scope` | Runs the approved commands, the diff scan, diff coverage and complexity. Writes `observability/<task>.json` and a finding. |
 
-`gate-run` needs no `expected_revision`; `gates` does.
+`gate-run` needs no `expected_revision`; `gates` does. `gate-run` takes `task` and an optional
+`scope` that overrides the command's scope for one run.
+
+## Scope
+
+Each approved command may carry three optional keys. `scope` (`changed` or `full`) defaults to
+`changed`. `accepts_paths` (boolean) defaults to `false`: it marks a command that takes file paths.
+`tests_dir` (a relative directory, no `..`) defaults to `tests/`. An approval from before these
+keys has none, so each command runs `full`.
+
+At `changed` the tool appends the changed files to a marked lint, types or format command, and the
+selected test files to a marked tests command. It adds the no-coverage flag to that tests command.
+Selected tests mirror a changed source by name or import it directly. A command without
+`accepts_paths`, an empty selection, a changed config file or `conftest.py`, and a module that more
+than half of the tests import all run `full`. Diff coverage and the `coverage-missing` refusal apply
+only to a `full` run. Where the repository demands more, leave the command unmarked.
+
+Policy 7 adds two rules, with the cause `gate-scope`. The last open code task cannot finish on a
+`changed` run. A merge record, and the move to `DONE`, need a passing `full` run on the current
+tree. A fix after the last code task needs a new code task whose run is `full`. An approved command
+with a bad key is refused with `scope must be changed or full`, `accepts_paths must be true or
+false` or `tests_dir must be a relative directory`.
 
 ## Workflow
 
@@ -37,7 +58,7 @@ worktree may be recorded from a repository subdirectory.
 `task finish` is refused on every path that could mark the task DONE (`update`, `reconcile`,
 `correct`, backfill). The message names the cause: `gates-not-approved`,
 `gate-not-run`, `gate-failed`, `gates-stale`, `gates-source-changed`, `bypass-added`,
-`floor-lowered`, `coverage-missing`, `gates-subdirectory`, `gates-no-repository`,
+`floor-lowered`, `gate-scope`, `coverage-missing`, `gates-subdirectory`, `gates-no-repository`,
 `gates-snapshot`, `gates-not-code-task`, `gates-missing-worktree` or `gates-no-base`. A change to
 the tree after a run makes it stale. Floors: diff coverage 90%, complexity 10 per touched function.
 

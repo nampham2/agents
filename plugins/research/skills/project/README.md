@@ -94,6 +94,11 @@ its recorded attempt and a replan statement. `automated` (off by default, needs 
 agent decides inside execution, records each decision with its evidence and stops only for the
 user's own words. See [modes.md](references/modes.md).
 
+A project at policy 7 has no `automated` option. It has `options.mode`: `normal` (the default) or
+`lightweight`. Lightweight runs a project from `start` to `DONE` with no user stop. One prompt,
+stored as the opt-in, stands for the user's words at each gate; every worktree is kept. See
+[lightweight.md](references/lightweight.md).
+
 ## Commands
 
 Claude uses launchers on `PATH`; Pi resolves them beside the loaded skill.

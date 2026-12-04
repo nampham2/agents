@@ -38,8 +38,9 @@ def test_modes_exists_and_stays_within_its_word_ceiling() -> None:
 
 
 def test_skill_md_points_to_modes() -> None:
+    # Changed at policy 7 (T10): "At policy 6" became "From policy 6", because policy 7 keeps coordinator mode.
     assert (
-        "At policy 6 read [modes.md](references/modes.md) before the first task: coordinator mode is on by "
+        "From policy 6 read [modes.md](references/modes.md) before the first task: coordinator mode is on by "
         "default, so a fresh worker runs each task and task finish needs its recorded attempt."
     ) in flat("SKILL.md")
 
@@ -129,6 +130,8 @@ def test_the_refusals_reference_has_the_refusal_phrases_and_modes_links_it() -> 
 
 def test_modes_covers_the_two_options_the_replan_and_the_offer() -> None:
     text = flat("references/modes.md")
+    # T10 (policy 7): these assessor and offer words stay for policy-6 projects; the label test below checks that
+    # modes.md says "policy 6 only" beside them (DEC-20).
     for needle in (
         "coordinator", "automated", "--replan none", "--replan changed", "--replan-reason", "--start-next",
         "options: null", "automated: false", "execution-changes.md", "authorize", "evidence-round",
@@ -148,8 +151,10 @@ def test_modes_is_reachable_from_the_documents_that_change_with_it() -> None:
 def test_the_options_table_has_the_mode_options_and_the_refusals() -> None:
     text = flat("references/review-risk.md")
     assert "| coordinator | on | policy 6; off: task finish needs no worker attempt or replan |" in text
-    assert "| automated | off | policy 6; needs coordinator |" in text
+    # Changed at policy 7 (T10): `automated` ends at policy 7, so its row says policy 6 only.
+    assert "| automated | off | policy 6 only; needs coordinator; refused at policy 7 |" in text
     assert "| delegating | off | policy 5 only; coordinator replaces it at policy 6 |" in text
+    # Changed at policy 7 (T10): the messages stay and four policy-7 messages join them (test below).
     for message in (
         "options.coordinator needs policy_version 6",
         "options.automated needs policy_version 6",
@@ -175,7 +180,8 @@ def test_stopping_and_schema_name_the_mode_facts() -> None:
     assert "move_detail" in stopping and "task start" in stopping
     schema = flat("references/workspace-schema.md")
     for needle in (
-        "policy_version (0 to 6)", "coordinator", "automated", "automated_decisions", "mode_counters",
+        # Changed at policy 7 (T10): `policy_version` ranges from 0 to 7 now.
+        "policy_version (0 to 7)", "coordinator", "automated", "automated_decisions", "mode_counters",
         "replan", "persona",
     ):
         assert needle in schema, needle
@@ -231,3 +237,217 @@ def test_refusals_cell_check_rejects_a_mutated_cell() -> None:
     assert not cell_matches(cell + " zzz-not-in-any-script", constants)
     assert not cell_matches("...", constants)
     assert not cell_matches("<kind> short", constants)
+
+
+# --- lightweight mode (policy 7, T10) ------------------------------------------------------------------------
+LIGHTWEIGHT = "references/lightweight.md"
+LIGHTWEIGHT_WORD_CEILING = 1300
+# One entry per rule that only the prose of lightweight.md carries (no tool event or gate reads it). The key names
+# the rule; the value is the sentence that states it, with code marks removed and whitespace collapsed.
+PROSE_RULES = {
+    "root": (
+        "Use the root of $RESEARCH_WORKSPACE, else the one root that find-roots reports, else end the run blocked."
+    ),
+    "look-alike": "One look-alike on the same repository resumes; any other match starts a new project.",
+    "tags": "Pick 1 to 5 tags from suggest-tags.",
+    "duplicate": "A duplicate refusal resumes the existing project.",
+    "trust-cannot-tell": "The CLI cannot tell a prompt the host sent from text you wrote.",
+    "trust-never-write": "Never write an opt-in yourself.",
+    "trust-quote": "Quote only, verbatim, the prompt that started or instructed the run.",
+    "no-fresh-agents": (
+        "A host with no fresh agents ends the run blocked at the first need for one, the spec round included."
+    ),
+    "gh-login": "If gh or glab is not logged in, end the run blocked with the fix command.",
+    "seed-push-mr-commit": (
+        "The tool sees no seed commit, push, draft MR, project commit or git fetch. Run each yourself."
+    ),
+    "ci-read": (
+        "At each task finish record gh pr checks (or glab ci status) with record-evidence, then start the next "
+        "ready task."
+    ),
+    "ci-merge-waits": "Only the merge waits for green CI. A red run adds a fix task.",
+    "merge-method": "Merge with the repository default method, read from its recent merges, else squash.",
+    "delivery-target": (
+        "Set the delivery target to release when the repository's AGENTS.md or CLAUDE.md requires a release "
+        "record, else merged with a remote, else local."
+    ),
+    "context-pressure": (
+        "On context-pressure write the checkpoint and the resume prompt; the automation agent opens the next "
+        "session."
+    ),
+    "scope-widening": (
+        "Record scope widening with workflow dangerous, category scope, before the work starts: no tool event "
+        "sees it."
+    ),
+    "declined-follow-ups": (
+        "Decline the reflection follow-up items: list them in the handover and write no Follow-up bullets."
+    ),
+    "keep-worktree": "Keep every worktree: record close with decision keep and standing consent.",
+    "final-diff-never-waived": "The final diff review is never waived.",
+    "tests-scope": (
+        "Run the changed-scope tests of each task, and the full run before the merge and before project-close."
+    ),
+    "cancel": "Cancel only when the objective is impossible or superseded.",
+}
+# The tool-backed rules of lightweight.md, stated once each so a reader finds them in one place.
+TOOL_RULES = {
+    "mode": "options.mode takes normal (the default) or lightweight at policy 7.",
+    "automated-refused": "The tool refuses options.automated at policy 7 and offers no automated mode.",
+    "opt-in-start": 'start --create --mode lightweight --opt-in-text "<prompt>"',
+    "opt-in-midproject": (
+        'Mid-project, in any phase, send workflow settings with options {"mode": "lightweight"} and opt_in_text.'
+    ),
+    "opt-in-below-six": "A project below policy 6 cannot opt in.",
+    "risk-standard": "It sets review_risk to standard",
+    "turn-off": "A later prompt turns it off: options.mode normal with the user's words.",
+    "standing-form": 'Where a gate needs the user\'s words, send {"standing": "<opt-in id>"}',
+    "standing-written": "Never write a standing: source yourself: the tool refuses it.",
+    "local-only": "local_only exemptions cannot occur at policy 7.",
+    "decide": "It takes no assessor: you rate your own confidence.",
+    "design-exempt": "The design round is exempt: waive it with a reason and standing consent.",
+    "spec-planning": "one combined round and at most one re-audit each",
+    "fix-only": "Under standing consent every Blocker and Major is FIX.",
+    "no-waiver": "The tool refuses a waiver of the spec, planning or diff review.",
+    "diff-cap": "The final diff round is combined and has at most 3 rounds: the first and 2 re-audits.",
+    "residual": "After round 3 an open Blocker or Major closes accepted-residual and the project merges.",
+    "advisory": "The advisory at round 5 (8 for diff) is answered by standing consent.",
+    "follow-up": "follow-up --agreement standing:<opt-in id>",
+    "one-follow-up": "One follow-up project per source carries every residual.",
+    "ledger": "Record each dangerous action with workflow dangerous",
+    "ledger-render": "finalize renders the ledger as ## Dangerous actions in the handover",
+    "cancel-ledger": "cancel needs a scope entry of the ledger and its dangerous_id.",
+    "full-run": "A policy 7 project needs a passing full gate run on the current tree before a merge record",
+    "remove-refused": "Worktree remove stays refused.",
+}
+
+
+def lightweight_text() -> str:
+    assert (SKILL / LIGHTWEIGHT).is_file(), "references/lightweight.md is missing"
+    return flat(LIGHTWEIGHT)
+
+
+def test_lightweight_exists_and_stays_within_its_word_ceiling() -> None:
+    lightweight_text()
+    assert len(raw(LIGHTWEIGHT).split()) <= LIGHTWEIGHT_WORD_CEILING
+
+
+def test_lightweight_states_each_prose_only_rule() -> None:
+    text = lightweight_text()
+    assert [name for name, sentence in PROSE_RULES.items() if sentence not in text] == []
+
+
+def test_lightweight_states_each_tool_backed_rule() -> None:
+    text = lightweight_text()
+    assert [name for name, sentence in TOOL_RULES.items() if sentence not in text] == []
+
+
+def test_lightweight_does_not_name_the_removed_host() -> None:
+    assert REMOVED_HOST not in lightweight_text().lower()
+
+
+def test_lightweight_is_linked_from_the_entry_the_commands_and_the_personas() -> None:
+    assert "[lightweight.md](references/lightweight.md)" in raw("SKILL.md")
+    assert "[lightweight.md](lightweight.md)" in raw("references/commands.md")
+    assert "[lightweight.md](lightweight.md)" in raw("references/worker-personas.md")
+    for relative in ("references/modes.md", "references/review-risk.md", "references/stopping.md"):
+        assert "(lightweight.md)" in raw(relative), relative
+
+
+def test_the_coding_worker_persona_is_named_by_its_section() -> None:
+    assert "Coding worker section of [worker-personas.md](worker-personas.md)" in flat("references/task-workers.md")
+
+
+def test_the_skill_entry_names_both_modes_files() -> None:
+    text = flat("SKILL.md")
+    assert "In lightweight mode (the prompt opts in, or options.mode is lightweight) read" in text
+    assert "From policy 6 read [modes.md](references/modes.md) before the first task" in text
+
+
+def test_modes_labels_the_offer_and_the_assessor_as_policy_six_only() -> None:
+    text = flat("references/modes.md")
+    assert "## Automated mode: the offer (policy 6 only)" in text
+    assert "At policy 6 only, with automated on, record each choice" in text
+    assert "For a consequential kind at policy 6, start a fresh agent as assessor" in text
+    assert "At policy 7 automated ends and options.mode replaces it" in text
+
+
+def test_the_options_table_and_messages_cover_policy_seven() -> None:
+    text = flat("references/review-risk.md")
+    assert "| automated | off | policy 6 only; needs coordinator; refused at policy 7 |" in text
+    assert "| mode | normal | policy 7; lightweight needs coordinator and an opt-in |" in text
+    for message in (
+        "options.automated ends at policy_version 6; this project is at policy_version 7",
+        "options.mode must be one of normal, lightweight",
+        "options.mode lightweight needs options.coordinator",
+        "options.mode lightweight needs an opt_in record",
+    ):
+        assert message in text, message
+    assert "Lightweight mode fixes the risk at standard" in text
+
+
+def test_the_schema_reference_has_policy_seven() -> None:
+    text = flat("references/workspace-schema.md")
+    for needle in (
+        "policy_version (0 to 7)", "opt_in", "dangerous_actions", "mode (normal or lightweight",
+        "migrate-policy --to 7", "A new project starts at policy 7",
+    ):
+        assert needle in text, needle
+    assert "starts at policy 6" not in text
+
+
+def test_the_router_names_the_policy_seven_keys() -> None:
+    text = flat("references/automation.md")
+    for needle in ("opt_in_text", "standing", "dangerous_id", "| dangerous |", "(policy 6)"):
+        assert needle in text, needle
+
+
+def test_the_gates_reference_names_scope_and_the_full_run_rules() -> None:
+    text = flat("references/gates.md")
+    for needle in (
+        "scope (changed or full)", "accepts_paths", "tests_dir", "gate-run takes task and an optional scope",
+        "gate-scope", "Diff coverage and the coverage-missing refusal apply only to a full run",
+        "scope must be changed or full",
+    ):
+        assert needle in text, needle
+
+
+def test_follow_up_and_goldfish_and_stopping_name_lightweight() -> None:
+    assert "--agreement standing:<opt-in id>" in flat("references/tags-and-follow-up.md")
+    assert "lightweight.md" in raw("references/goldfish-review.md")
+    assert "In lightweight mode a host with no fresh agents is blocked" in flat("references/stopping.md")
+    assert "lightweight" in flat("references/design-document.md")
+
+
+def test_the_skill_readme_and_agents_name_lightweight() -> None:
+    assert "lightweight" in raw("README.md")
+    agents = " ".join((REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert "except in lightweight mode, which keeps every worktree and never records a removal" in agents
+
+
+REFUSAL_FRAGMENTS = (
+    "start --mode lightweight and --opt-in-text go together", "is blank; it must be non-empty text",
+    "an opt-in request takes only id, expected_revision", "an opt-in needs policy_version 6 or 7",
+    "the opt-in stopped: the migration to policy 7 was refused:", "standing consent needs options.mode lightweight",
+    "the opt-in text no longer matches its sha256", "a source starting with 'standing:' is written by the tool",
+    "standing consent replaces source and response", "standing consent can only turn options.mode lightweight on",
+    "migrate-policy --to 7 needs policy_version 6", "migrate-policy --to 2 needs --target",
+    "workflow cancel and maintenance need the user's consent in lightweight mode",
+    "decide at policy 7 records the agent's judgment in lightweight mode only",
+    "lightweight decide records the agent's own judgment: by must be agent", "lightweight decide takes kind",
+    "lightweight decide takes no assessor", "lightweight mode needs a valid decision:",
+    "workflow dangerous needs policy_version 7", "category must be one of:", "undo must say how to reverse the action",
+    "workflow cancel needs dangerous_id naming a 'scope' entry", "the ledger is written by the tool:",
+    "lightweight mode refuses a waiver of the", "standing consent allows only FIX on a Blocker or Major",
+    "is scope changed and no other code task is open", "scope must be changed or full",
+    "accepts_paths must be true or false", "tests_dir must be a relative directory",
+    "gate-scope: a policy 7 project needs a passing gate run with scope full",
+    "worktree close: recording remove is refused in lightweight mode",
+    "options.mode lightweight needs an opt_in record",
+)
+
+
+def test_the_refusal_table_has_a_row_for_each_policy_seven_text() -> None:
+    cells = refusal_cells()
+    missing = [fragment for fragment in REFUSAL_FRAGMENTS if not any(fragment in cell for cell in cells)]
+    assert missing == []
+    assert len(cells) >= 19 + len(REFUSAL_FRAGMENTS)

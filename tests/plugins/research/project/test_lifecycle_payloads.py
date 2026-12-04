@@ -152,19 +152,24 @@ def test_default_instruction_payload_budget() -> None:
     pointer to modes.md (a trimmed sentence pays for part of it), commands.md the two `task finish`
     flags, automation.md a `decide` row and `confirmation` in the `cancel` and `maintenance` rows,
     and automation-execution.md the assessor sentence. The ceilings rose to the new measurement:
-    890 to 910, 1440 to 1480, 2290 to 2370, 2630 to 2710 and 2850 to 2950.
+    890 to 910, 1440 to 1480, 2290 to 2370, 2630 to 2710 and 2850 to 2950. With lightweight mode
+    (policy 7) the entry gained a pointer to lightweight.md and a trimmed sentence, commands.md a
+    one-line pointer, and automation.md the opt-in, standing, `dangerous` and `dangerous_id` keys
+    (49 words). The ceilings rose to the new measurement: 910 to 930, 1480 to 1490, 2370 to 2440
+    (still below 2442), 2710 to 2780 and 2950 to 3010; the procedure lives in lightweight.md, which
+    no scenario loads.
     """
-    check_budget("SKILL.md", counted(["SKILL"]), 910)
-    check_budget("SKILL.md + commands.md", counted(CORE), 1480)
+    check_budget("SKILL.md", counted(["SKILL"]), 930)
+    check_budget("SKILL.md + commands.md", counted(CORE), 1490)
     chain = (*CORE, "automation")
     check_budget("chain", counted(chain), CHAIN_CEILING)
     assert CHAIN_CEILING < 2442
-    ceilings = {"automation-context": 2710, "automation-execution": 2950}
+    ceilings = {"automation-context": 2780, "automation-execution": 3010}
     for reference, ceiling in ceilings.items():
         check_budget(f"chain + {reference}.md", counted((*chain, reference)), ceiling)
 
 SKILL_DIR = REPO_ROOT / "plugins/research/skills/project"
-CHAIN_CEILING = 2370
+CHAIN_CEILING = 2440
 CORE = ("SKILL", "commands")
 ALIGNMENT = ("durable-context", "writing-rules", "grill", "planning-review", "memory-operations", "automation",
              "handoff-writing", "goldfish-review")
@@ -197,18 +202,23 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # automation.md; goldfish-review.md in closure) every ceiling rose to its new measurement: alignment-repository 7510
 # to 7590, alignment-plain 6800 to 6880, resume 5190 to 5270, resume-with-verifier 5380 to 5460, alignment-and-handoff
 # 8090 to 8170, material-change-after-resume 8730 to 8810, closure 6020 to 6100. modes.md is in no scenario.
+# With lightweight mode (policy 7; the 65 words of SKILL.md, commands.md and automation.md, and 7 more in
+# goldfish-review.md for the closure scenario) every ceiling rose to its new measurement: alignment-repository
+# 7590 to 7660, alignment-plain 6880 to 6950, resume 5270 to 5340, resume-with-verifier 5460 to 5530,
+# alignment-and-handoff 8170 to 8240, material-change-after-resume 8820 to 8890, closure 6100 to 6180.
+# lightweight.md is in no scenario.
 # At 0.44.0 planning-review.md regained its pointer to execution-changes.md (7 words), which put
 # material-change-after-resume over 8810: 8810 to 8820. The other scenarios stayed within their ceilings.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7590),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 6880),
-    "resume": ((*CORE, *RESUME), 5270),
-    "resume-with-verifier": ((*CORE, *RESUME, "handoff-verifiers"), 5460),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8170),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7660),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 6950),
+    "resume": ((*CORE, *RESUME), 5340),
+    "resume-with-verifier": ((*CORE, *RESUME, "handoff-verifiers"), 5530),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8240),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8820),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8890),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
-                 "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6100),
+                 "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6180),
 }
 BASELINE = {
     "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843, "resume-with-verifier": 6033,
@@ -235,10 +245,11 @@ CONDITIONAL = {
     "grill": "only when a change reopens requirements",
     "handoff-verifiers": "only when a handoff gives the successor a verifier",
     "legacy-executor": "only for old executor ownership or storage",
+    "lightweight": "only when options.mode is lightweight or the prompt that starts the run opts in",
     "maintenance": "only when reopening a closed project",
     "memory-architecture": "only for memory format, migration or validation repairs",
     "memory-promotion": "only when closing with a promotion, compaction or retirement",
-    "modes": "only at policy 6: coordinator mode, the replan statement, the automated-mode offer and decisions",
+    "modes": "only from policy 6: coordinator mode, the replan statement, the automated-mode offer and decisions",
     "planning-review": "only when a change reopens alignment",
     "pull-requests": "only before a review ask or test deploy in a repository, and at repository closure",
     "records-layout": "only for the workspace records layout, doctor and migrate --layout",
