@@ -42,6 +42,7 @@ from tests.plugins.research.project.test_worktrees import make_project as worktr
 STANDING = {"standing": "optin-1"}
 SOURCE = "standing:optin-1"
 FORMAT = {"id": "fmt", "kind": "format", "argv": [sys.executable, "-m", "ruff", "format", "."]}
+FORMAT_TWO = {**FORMAT, "id": "fmt2"}
 USER = {"source": "user reply", "response": "approve"}
 
 
@@ -193,8 +194,14 @@ def site_21_gates_approve(tmp_path: Path, light: bool) -> Env:
 
 def site_22_gates_approve_remove(tmp_path: Path, light: bool) -> Env:
     project = _gates(tmp_path, light)
-    _gate(project, "approve", commands=[LINT, TYPES, TESTS, FORMAT])(USER)
-    return Env(project, _gate(project, "approve", remove=["fmt"]), lambda: _state(project)["gates"]["approval"])
+    _gate(project, "approve", commands=[LINT, TYPES, TESTS, FORMAT, FORMAT_TWO])(USER)
+    # A removal under standing consent needs a replacement of its kind (R-GATE8): fmt2 is already approved.
+    replacement = {**FORMAT_TWO, "argv": [*FORMAT_TWO["argv"], "-q"]}
+    return Env(
+        project,
+        _gate(project, "approve", commands=[replacement], remove=["fmt"]),
+        lambda: _state(project)["gates"]["approval"],
+    )
 
 
 def site_23_gates_waive(tmp_path: Path, light: bool) -> Env:
@@ -333,6 +340,10 @@ STANDING_COMMANDS = (
     "kind, or the command already approved under its id, plus only quiet or verbose switches, -x, coverage "
     "options and existing repository paths; any other command needs the user's words"
 )
+STANDING_REMOVAL = (
+    "a standing confirmation cannot remove an approved command without approving a replacement of its kind that "
+    "passes the same check; removing a command needs the user's words"
+)
 COVERED = [*TESTS["argv"], "--cov=src"]
 
 
@@ -423,6 +434,15 @@ MASKING = [
     ("tests", BASES["tests"], ["--cov=../elsewhere"]),
     ("tests", BASES["tests"], ["--cov-report="]),
     ("tests", BASES["tests"], ["missing.py"]),
+    ("tests", BASES["tests"], ["src"]),
+    ("tests", BASES["tests"], ["src/app.py", "app.py"]),
+    ("tests", BASES["tests"], ["."]),
+    ("tests", BASES["tests"], ["-q", "src"]),
+    ("tests", ["uv", "run", "pytest", "-q"], ["src/app.py"]),
+    ("tests", [*BASES["tests"], "src"], ["missing.py"]),
+    ("tests", [*BASES["tests"], "src"], ["-k", "x"]),
+    ("lint", BASES["lint"], ["missing.py"]),
+    ("lint", BASES["lint"], ["../repo/app.py"]),
     ("tests", BASES["tests"], ["src/../app.py"]),
     ("tests", BASES["tests"], ["../repo/app.py"]),
     ("tests", BASES["tests"], ["/etc/hosts"]),
@@ -456,10 +476,7 @@ def test_a_standing_extension_that_masks_a_gate_is_refused(
         ["--cov=."],
         ["--cov-report=term-missing"],
         ["--cov-report=xml"],
-        ["src"],
-        ["src/app.py", "app.py"],
-        ["."],
-        ["-q", "-x", "--cov=src", "--cov-report=term-missing", "src"],
+        ["-q", "-x", "--cov=src", "--cov-report=term-missing"],
     ],
     ids=lambda extra: " ".join(extra),
 )
@@ -469,6 +486,51 @@ def test_a_standing_extension_by_a_listed_extra_is_accepted(tmp_path: Path, extr
     _gate(project, "approve", commands=[{"id": "tests", "kind": "tests", "argv": argv}])(STANDING)
     stored = {item["id"]: item["argv"] for item in _state(project)["gates"]["commands"]}
     assert stored["tests"] == argv
+
+
+@pytest.mark.parametrize("extra", [["src"], ["src/app.py", "app.py"], ["."], ["-q", "src"]], ids=" ".join)
+def test_a_standing_path_extension_of_a_lint_command_is_accepted(tmp_path: Path, extra: list[str]) -> None:
+    project = _stored_bases(tmp_path, "lint", BASES["lint"])
+    argv = [*BASES["lint"], *extra]
+    _gate(project, "approve", commands=[{"id": "lint", "kind": "lint", "argv": argv}])(STANDING)
+    stored = {item["id"]: item["argv"] for item in _state(project)["gates"]["commands"]}
+    assert stored["lint"] == argv
+
+
+@pytest.mark.parametrize("kind", ["types", "format"])
+def test_a_standing_path_extension_of_a_types_or_format_command_is_accepted(tmp_path: Path, kind: str) -> None:
+    base = {"types": BASES["types"], "format": [*FORMAT["argv"][:-1], "--check", "."]}[kind]
+    project = _stored_bases(tmp_path, "types", BASES["types"])
+    _gate(project, "approve", commands=[{"id": kind, "kind": kind, "argv": base}])(USER)
+    argv = [*base, "src/app.py"]
+    _gate(project, "approve", commands=[{"id": kind, "kind": kind, "argv": argv}])(STANDING)
+    stored = {item["id"]: item["argv"] for item in _state(project)["gates"]["commands"]}
+    assert stored[kind] == argv
+
+
+def test_a_standing_path_that_narrows_the_run_of_uv_run_pytest_is_refused(tmp_path: Path) -> None:
+    base = ["uv", "run", "pytest", "-q"]
+    project = _stored_bases(tmp_path, "tests", base)
+    before = _bytes(project)
+    narrowed = {"id": "tests", "kind": "tests", "argv": [*base, "src/app.py"]}
+    with pytest.raises(WorkspaceError, match=STANDING_COMMANDS) as caught:
+        _gate(project, "approve", commands=[narrowed])(STANDING)
+    assert "'src/app.py'" in str(caught.value) and _bytes(project) == before
+
+
+def test_a_standing_path_after_a_base_that_ends_in_a_path_is_accepted(tmp_path: Path) -> None:
+    base = [*BASES["tests"], "src"]
+    project = _stored_bases(tmp_path, "tests", base)
+    argv = [*base, "app.py", "-x"]
+    _gate(project, "approve", commands=[{"id": "tests", "kind": "tests", "argv": argv}])(STANDING)
+    assert {item["id"]: item["argv"] for item in _state(project)["gates"]["commands"]}["tests"] == argv
+
+
+def test_the_users_own_words_approve_a_path_that_narrows_a_tests_command(tmp_path: Path) -> None:
+    project = _stored_bases(tmp_path, "tests", BASES["tests"])
+    argv = [*BASES["tests"], "src/app.py"]
+    _gate(project, "approve", commands=[{"id": "tests", "kind": "tests", "argv": argv}])(USER)
+    assert {item["id"]: item["argv"] for item in _state(project)["gates"]["commands"]}["tests"] == argv
 
 
 MASKED_LINT = ["ruff", "check", ".", "--exit-zero"]
@@ -538,10 +600,42 @@ def test_a_stored_command_with_a_masking_option_is_refused_again_under_standing(
         ["pytest", "--cov-fail-under", "0"],
         ["uv", "run", "pytest", "-k", "x"],
         [sys.executable, "-m", "pytest", "-m", "x"],
+        ["pytest", "--override-ini", "addopts="],
+        ["pytest", "--override-ini=addopts="],
+        ["pytest", "--config-file", "x.ini"],
+        ["ruff", "check", ".", "--config", "x.toml"],
+        ["ruff", "check", ".", "--isolated"],
+        ["pytest", "--ignore-glob=*"],
+        ["pytest", "--maxfail=0"],
+        ["ruff", "check", ".", "--extend-ignore", "E"],
+        ["ruff", "check", ".", "--per-file-ignores=*:E"],
+        ["mypy", ".", "--ignore-missing-imports"],
+        ["ruff", "check", ".", "--ignor", "E"],
+        ["ruff", "check", ".", "--ignor=E"],
+        ["pytest", "--deselec", "x"],
+        ["pytest", "--exit-z"],
+        ["ruff", "check", ".", "--ex", "x"],
+        ["pytest", "--cov-fail", "0"],
+        ["pytest", "--no-c"],
+        ["pytest", "--c"],
     ],
 )
 def test_a_weakening_option_anywhere_in_an_argv_is_found(argv: list[str]) -> None:
-    assert gates._weakened(argv) is True
+    assert gates._weakened(argv)
+
+
+@pytest.mark.parametrize(
+    ("argv", "item"),
+    [
+        (["pytest", "-q", "-k", "x"], "-k"),
+        (["pytest", "-kx"], "-kx"),
+        (["ruff", "check", ".", "--exit-zero"], "--exit-zero"),
+        (["pytest", "--deselec", "x"], "--deselec"),
+        (["pytest", "--ignore=tests"], "--ignore=tests"),
+    ],
+)
+def test_the_weakening_option_found_is_named(argv: list[str], item: str) -> None:
+    assert gates._weakened(argv) == item
 
 
 @pytest.mark.parametrize(
@@ -553,10 +647,55 @@ def test_a_weakening_option_anywhere_in_an_argv_is_found(argv: list[str]) -> Non
         ["uv", "run", "--python", "3.12", "-p", "x", "pytest"],
         ["ty", "check", "."],
         [],
+        ["pytest", "--cov=src", "--cov-report=term"],
+        ["pytest", "--cov", "--cov-report", "term"],
+        ["ruff", "check", ".", "--exit-non-zero-on-fix"],
+        ["pytest", "--"],
+        ["pytest", "-"],
     ],
 )
 def test_the_launcher_options_and_plain_switches_are_not_weakening(argv: list[str]) -> None:
-    assert gates._weakened(argv) is False
+    assert not gates._weakened(argv)
+
+
+def test_this_repositorys_own_three_commands_are_not_weakening() -> None:
+    for argv in (["uv", "run", "pytest", "-q"], ["uv", "run", "ruff", "check", "."], ["uv", "run", "ty", "check", "."]):
+        assert not gates._weakened(argv)
+
+
+@pytest.mark.parametrize(
+    ("argv", "kind"),
+    [
+        (["uv", "run", "--index-url", "https://x", "pytest"], "tests"),
+        (["uv", "run", "--index", "https://x", "pytest", "-q"], "tests"),
+        (["uv", "run", "--config-file", "uv.toml", "pytest"], "tests"),
+        (["uv", "run", "--cache-dir", "/tmp/c", "ruff", "check", "."], "lint"),
+        (["uv", "run", "--no-config", "pytest"], "tests"),
+        (["uvx", "--from", "ruff", "ruff", "check", "."], "lint"),
+        (["uv", "run", "--index-url"], None),
+    ],
+)
+def test_the_value_options_of_uv_do_not_hide_the_tool(argv: list[str], kind: "str | None") -> None:
+    assert gates.classify_command(argv) == kind
+
+
+@pytest.mark.parametrize(
+    ("command", "cause"),
+    [
+        ({"id": "tests", "kind": "tests", "argv": [*BASES["tests"], "-k", "x"]}, "-k weakens the check"),
+        ({"id": "tests", "kind": "tests", "argv": [*BASES["tests"], "--deselec", "x"]}, "--deselec weakens"),
+        ({"id": "tests", "kind": "tests", "argv": [*BASES["tests"], "src"]}, "'src' is not an allowed extra"),
+        ({"id": "tests", "kind": "tests", "argv": [*BASES["tests"], "--foo"]}, "'--foo' is not an allowed extra"),
+        ({"id": "tests", "kind": "tests", "argv": ["true"]}, "no discovered or approved command of its kind"),
+        ({"id": "tests", "kind": "tests", "argv": [*BASES["tests"], ["x"]]}, "an argument is not text"),
+    ],
+)
+def test_the_refusal_of_a_standing_command_names_its_cause(tmp_path: Path, command: dict[str, Any], cause: str) -> None:
+    project = _stored_bases(tmp_path, "tests", BASES["tests"])
+    with pytest.raises(WorkspaceError) as caught:
+        _gate(project, "approve", commands=[command])(STANDING)
+    message = str(caught.value)
+    assert message.startswith(f"{STANDING_COMMANDS}; refused: ") and cause in message
 
 
 def test_a_standing_path_that_leaves_the_repository_through_a_symlink_is_refused(tmp_path: Path) -> None:
@@ -584,6 +723,60 @@ def test_a_standing_removal_with_a_listed_replacement_is_accepted(tmp_path: Path
     assert {item["id"] for item in _state(project)["gates"]["commands"]} == {"lint2", "types", "tests"}
 
 
+def _with_two_tests_and_format(tmp_path: Path, light: bool = True) -> Path:
+    project = _gates(tmp_path, light)
+    tests_two = {"id": "tests-2", "kind": "tests", "argv": [*TESTS["argv"], "-x"]}
+    _gate(project, "approve", commands=[LINT, TYPES, TESTS, tests_two, FORMAT])(USER)
+    return project
+
+
+@pytest.mark.parametrize("identity", ["fmt", "tests-2", "lint"])
+def test_a_standing_removal_without_a_replacement_is_refused(tmp_path: Path, identity: str) -> None:
+    project = _with_two_tests_and_format(tmp_path)
+    before = _bytes(project)
+    with pytest.raises(WorkspaceError, match=STANDING_REMOVAL):
+        _gate(project, "approve", remove=[identity])(STANDING)
+    assert _bytes(project) == before
+
+
+def test_a_standing_removal_with_a_replacement_of_another_kind_is_refused(tmp_path: Path) -> None:
+    project = _with_two_tests_and_format(tmp_path)
+    before = _bytes(project)
+    other = {"id": "lint2", "kind": "lint", "argv": [*BASES["lint"], "src"]}
+    with pytest.raises(WorkspaceError, match=STANDING_REMOVAL):
+        _gate(project, "approve", commands=[other], remove=["fmt"])(STANDING)
+    assert _bytes(project) == before
+
+
+def test_a_standing_removal_with_a_passing_replacement_of_its_kind_is_accepted(tmp_path: Path) -> None:
+    project = _with_two_tests_and_format(tmp_path)
+    replacement = {"id": "tests-3", "kind": "tests", "argv": [*TESTS["argv"], "-x", "-v"]}
+    _gate(project, "approve", commands=[replacement], remove=["tests-2"])(STANDING)
+    assert {item["id"] for item in _state(project)["gates"]["commands"]} == {"lint", "types", "tests", "tests-3", "fmt"}
+
+
+@pytest.mark.parametrize("light", [True, False], ids=["lightweight", "normal"])
+def test_the_users_own_words_accept_a_removal_without_a_replacement(tmp_path: Path, light: bool) -> None:
+    project = _with_two_tests_and_format(tmp_path, light)
+    _gate(project, "approve", remove=["fmt"])(USER)
+    assert "fmt" not in {item["id"] for item in _state(project)["gates"]["commands"]}
+
+
+def test_a_standing_removal_of_an_unknown_id_gets_the_usual_refusal(tmp_path: Path) -> None:
+    project = _with_two_tests_and_format(tmp_path)
+    with pytest.raises(WorkspaceError, match="unknown command id 'nope'") as caught:
+        _gate(project, "approve", remove=["nope"])(STANDING)
+    assert STANDING_REMOVAL not in str(caught.value)
+
+
+@pytest.mark.parametrize("remove", ["fmt", [], [3]], ids=["text", "empty", "number"])
+def test_a_standing_removal_of_the_wrong_shape_gets_the_usual_refusal(tmp_path: Path, remove: Any) -> None:
+    project = _with_two_tests_and_format(tmp_path)
+    with pytest.raises(WorkspaceError) as caught:
+        _gate(project, "approve", remove=remove)(STANDING)
+    assert STANDING_REMOVAL not in str(caught.value)
+
+
 def test_a_discovery_that_cannot_read_a_file_is_a_refusal(tmp_path: Path) -> None:
     project = _gates(tmp_path, True)
     before = _bytes(project)
@@ -592,9 +785,42 @@ def test_a_discovery_that_cannot_read_a_file_is_a_refusal(tmp_path: Path) -> Non
         raise OSError("file vanished")
 
     refusal = r"the repository discovery could not be read \(file vanished\)"
-    with patch.object(gates, "discover_in", vanished), pytest.raises(WorkspaceError, match=refusal) as caught:
+    with patch.object(gates, "_discover", vanished), pytest.raises(WorkspaceError, match=refusal) as caught:
         _gate(project, "approve", commands=[LINT, TYPES, TESTS])(STANDING)
     assert STANDING_COMMANDS not in str(caught.value) and _bytes(project) == before
+
+
+def test_a_discovery_that_cannot_read_a_file_is_a_finding_not_an_exception(tmp_path: Path) -> None:
+    project = _gates(tmp_path, True)
+    repository = Path(_state(project)["worktrees"][0]["path"])
+
+    def vanished(repo: Path) -> Any:
+        raise OSError("file vanished")
+
+    with patch.object(gates, "_discover", vanished):
+        found = gates.discover_in(repository)
+        listed = gates.gates_discover(project)
+    expected = [
+        "approval-invalid: the repository discovery could not be read (file vanished); read the project again and "
+        "send the approval again"
+    ]
+    assert (found["candidates"], found["sources"], found["findings"]) == ([], [], expected)
+    assert listed["findings"] == expected and listed["candidates"] == [] and listed["repository"] == str(repository)
+
+
+def test_a_discovery_that_can_read_everything_has_no_findings(tmp_path: Path) -> None:
+    project = _gates(tmp_path, True)
+    assert "findings" not in gates.gates_discover(project)
+
+
+def test_a_normal_approval_whose_discovery_cannot_be_read_is_a_refusal_not_an_exception(tmp_path: Path) -> None:
+    project = _gates(tmp_path, False)
+
+    def vanished(repo: Path) -> Any:
+        raise OSError("file vanished")
+
+    with patch.object(gates, "_discover", vanished), pytest.raises(WorkspaceError, match="could not be read"):
+        _gate(project, "approve", commands=[LINT, TYPES, TESTS])(USER)
 
 
 @pytest.mark.parametrize("stored", ["text", ["lint", 3, {"id": "lint"}], {"id": "lint"}], ids=["text", "items", "dict"])

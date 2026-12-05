@@ -76,8 +76,9 @@ text with another names both causes.
 | R-GF2 | `standing consent allows only FIX on a Blocker or Major; finding ...` | fix the finding, or close with the user's own words |
 | lightweight remove | `worktree close: recording remove is refused in lightweight mode` | record `keep` with the standing form, or stop for the user |
 | R-GATE5 | `a standing confirmation can only waive no-repository; waiving any other check needs the user's words` | approve commands, or ask the user for the waiver |
-| R-GATE6 | `a standing confirmation can only approve a command that is one the repository discovery lists for its kind, or the command already approved under its id, plus only quiet or verbose switches, -x, coverage options and existing repository paths; any other command needs the user's words` | approve a `gate-discover` command (or the one approved under that id) with at most those extras, or ask the user |
+| R-GATE6 | `a standing confirmation can only approve a command that is one the repository discovery lists for its kind, or the command already approved under its id, plus only quiet or verbose switches, -x, coverage options and existing repository paths; any other command needs the user's words` | the message ends with `; refused: ` and the option or argument that caused it; approve a `gate-discover` command (or the one approved under that id) with at most those extras, or ask the user |
 | R-GATE7 | `approval-invalid: the repository discovery could not be read (...); read the project again and send the approval again` | read the project again, then send the approval again |
+| R-GATE8 | `a standing confirmation cannot remove an approved command without approving a replacement of its kind that passes the same check; removing a command needs the user's words` | approve a replacement of the same kind in the same call, or ask the user |
 | R-GATE1 | `... is scope changed and no other code task is open` | run `gate-run` with `scope` `full`, then finish |
 | R-GATE2 | `... scope must be changed or full` | fix the approved command; the same row covers the two texts below |
 | R-GATE2 | `... accepts_paths must be true or false` | send a boolean |

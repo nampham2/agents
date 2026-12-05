@@ -56,8 +56,8 @@ The tool checks that lightweight is on and the opt-in is unchanged. It stores `s
 confirmation in `settings` cannot change options: turning lightweight on needs a new `opt_in_text`.
 Under standing consent you approve a gate command only when it is a `gate-discover` command, or
 the command already approved under its id, plus safe extra arguments (R-GATE6; weakening
-options are refused), and you waive no gate except `no-repository` (R-GATE5). It guards the
-honest path only.
+options are refused), and you waive no gate except `no-repository` (R-GATE5). This check
+guards only an agent that does not edit the repository.
 `local_only` exemptions cannot occur at policy 7. The tool refuses a new `local_only` exemption at
 policy 2 and above.
 
@@ -81,8 +81,7 @@ Lightweight removes these stops.
 
 `cancel` and `maintenance` still carry `confirmation: {"standing": "<opt-in id>"}`.
 
-The tool sees no seed commit, push, draft MR, project commit or `git fetch`. Run each yourself. The
-record that follows it cites the opt-in.
+The tool sees no seed commit, push, draft MR, project commit or `git fetch`. Run each yourself.
 
 These stops stay:
 
@@ -90,7 +89,7 @@ These stops stay:
   standing consent.
 - The final diff review is never waived.
 - A host with no fresh agents ends the run `blocked` at the first need for one, the spec round
-  included.
+  included. Name the fix command.
 - If `gh` or `glab` is not logged in, end the run `blocked` with the fix command.
 
 On `context-pressure` write the checkpoint and the resume prompt; the automation agent opens the
@@ -140,8 +139,7 @@ and `expected_revision` are common request fields.
 
 - Categories: `delete-outside-worktree`, `history-rewrite`, `worktree-remove`, `production-write`,
   `publish-external`, `money-or-credentials` and `scope`.
-- `worktree-remove` is a ledger category that cannot occur in lightweight: remove is refused. It
-  exists for the record.
+- `worktree-remove` is a ledger category that cannot occur in lightweight: remove is refused.
 - Record scope widening with `workflow dangerous`, category `scope`, before the work starts: no tool
   event sees it.
 - Cancel only when the objective is impossible or superseded. `cancel` needs a `dangerous_id` that

@@ -88,22 +88,35 @@ STANDING_COMMANDS = (
     "kind, or the command already approved under its id, plus only quiet or verbose switches, -x, coverage "
     "options and existing repository paths; any other command needs the user's words"
 )
+STANDING_REMOVAL = (
+    "a standing confirmation cannot remove an approved command without approving a replacement of its kind that "
+    "passes the same check; removing a command needs the user's words"
+)
 # The only arguments an approved argv may add to its base: they cannot make a gate pass without running its check.
 SAFE_SWITCHES = frozenset({"-q", "-qq", "-v", "-vv", "-x"})
 STANDING_DISCOVERY = (
     "approval-invalid: the repository discovery could not be read ({error}); read the project again and send "
     "the approval again"
 )
+# The kinds whose path argument adds to what runs; a path after a tests command can narrow it to one file.
+PATH_KINDS = frozenset({"lint", "types", "format"})
 
 
-def _weakened(argv: list[str]) -> bool:
-    """Whether the tool's own arguments (after any launcher) hold a weakening option, by name, as `name=value`, or
-    as a short option with its value attached (`-kexpr`, `-pno:cov`)."""
-    for item in _program(argv)[1:]:
-        name = item.split("=", 1)[0]
-        if name in WEAKENING_OPTIONS or (item[:2] in WEAKENING_OPTIONS and not item.startswith("--")):
-            return True
-    return False
+def _weak_item(item: str) -> bool:
+    """Whether one argument is a weakening option: a long one by name, as `name=value` or as an abbreviation that
+    argparse would expand (a proper prefix of one, unless it is an allowed name), or a short option by its first two
+    characters, so a value attached to it (`-kexpr`, `-pno:cov`) is caught as well."""
+    name = item.split("=", 1)[0]
+    if not name.startswith("--"):
+        return item[:2] in WEAKENING_OPTIONS
+    if name in WEAKENING_OPTIONS:
+        return True
+    return len(name) > 2 and name not in ABBREVIABLE_OK and any(option.startswith(name) for option in LONG_WEAKENING)
+
+
+def _weakened(argv: list[str]) -> "str | None":
+    """The first argument of the tool (after any launcher) that is a weakening option, else None."""
+    return next((item for item in _program(argv)[1:] if _weak_item(item)), None)
 
 
 def _inside(repo: Path, text: str) -> "Path | None":
@@ -118,10 +131,10 @@ def _inside(repo: Path, text: str) -> "Path | None":
     return target
 
 
-def _extra_ok(repo: Path, item: object) -> bool:
+def _extra_ok(repo: Path, item: str, paths: bool) -> bool:
     """Whether one argument beyond the base of a standing approval is allowed: a quiet, verbose or stop-first
-    switch, a coverage option the gate run does not forbid, or a path inside the repository."""
-    if not isinstance(item, str) or not item:
+    switch, a coverage option the gate run does not forbid, or, when `paths` is true, a path inside the repository."""
+    if not item:
         return False
     if item in SAFE_SWITCHES:
         return True
@@ -130,30 +143,46 @@ def _extra_ok(repo: Path, item: object) -> bool:
         return target is not None and target.is_dir()
     if item.startswith("--cov-report="):
         return item != "--cov-report=" and not any(flag in item for flag in WEAKENING_FLAGS)
-    return not item.startswith("-") and _inside(repo, item) is not None
+    return paths and not item.startswith("-") and _inside(repo, item) is not None
 
 
-def _anchored(
+def _ends_in_path(repo: Path, base: list[str]) -> bool:
+    """Whether the tool's own arguments in `base` end in a path that exists in the repository: such a base already
+    names what it runs, so another path adds to it."""
+    program = _program(base)
+    return len(program) > 1 and not program[-1].startswith("-") and _inside(repo, program[-1]) is not None
+
+
+def _bad_extra(repo: Path, kind: object, base: list[str], extras: list[str]) -> "str | None":
+    """The first argument of `extras` that a standing approval may not add to `base`, else None. A path is allowed
+    after a lint, types or format command, or after a base that already ends in a path, never after a bare tests
+    command, where it would select what runs."""
+    paths = kind in PATH_KINDS or _ends_in_path(repo, base)
+    return next((item for item in extras if not _extra_ok(repo, item, paths)), None)
+
+
+def _refusal_cause(
     command: object, candidates: "list[dict[str, Any]]", stored: "list[dict[str, Any]]", repo: Path
-) -> bool:
-    """Whether a command to approve is a base argv plus allowed extras only. A base is the argv of a discovered
-    candidate of its kind, or of the command already approved under its id. A malformed command is left to the
-    usual refusals."""
+) -> "str | None":
+    """Why a command to approve is not a base argv plus allowed extras, or None when it is. A base is the argv of a
+    discovered candidate of its kind, or of the command already approved under its id. A malformed command is left
+    to the usual refusals."""
     if not isinstance(command, dict) or not isinstance(command.get("argv"), list):
-        return True
+        return None
     argv = command["argv"]
-    if not all(isinstance(item, str) for item in argv) or _weakened(argv):
-        return False
+    if not all(isinstance(item, str) for item in argv):
+        return "an argument is not text"
+    weak = _weakened(argv)
+    if weak is not None:
+        return f"{weak} weakens the check"
     kind, identity = command.get("kind"), command.get("id")
     bases = [item["argv"] for item in candidates if item["kind"] == kind]
     bases += [item["argv"] for item in stored if item.get("id") == identity and item.get("kind") == kind]
-    return any(
-        isinstance(base, list)
-        and bool(base)
-        and argv[: len(base)] == base
-        and all(_extra_ok(repo, item) for item in argv[len(base) :])
-        for base in bases
-    )
+    matching = [base for base in bases if isinstance(base, list) and base and argv[: len(base)] == base]
+    if not matching:
+        return "the command is no discovered or approved command of its kind"
+    bad = [_bad_extra(repo, kind, base, argv[len(base) :]) for base in matching]
+    return None if None in bad else f"{bad[0]!r} is not an allowed extra of this command"
 
 
 def _stored_commands(state: dict[str, Any]) -> "list[dict[str, Any]]":
@@ -167,27 +196,38 @@ def _standing_commands(project: Path, state: dict[str, Any], request: dict[str, 
     """R-GATE6: under standing consent a `gates approve` cannot mask a gate (`true`, `--exit-zero`, `-k nothing`).
 
     Each approved argv must be a base (a discovered candidate of its kind, or the argv already approved under its
-    id) plus only the extras of `_extra_ok`; this holds for a `remove` call's replacements too. It guards the
-    honest path: an agent that edits the repository can still edit the tool it runs.
+    id) plus only the extras of `_extra_ok`; this holds for a `remove` call's replacements too. A removal needs a
+    replacement of its kind in the same call (R-GATE8). It guards an agent that does not edit the repository: one
+    that does can still edit the tool it runs.
     """
     commands = request.get("commands")
     repo = target_repository(state)
     # Approval needs a target repository, so with none the usual `gates-no-repository` refusal comes first.
-    if (
-        request.get("operation") != "approve"
-        or not _is_standing(request)
-        or repo is None
-        or not isinstance(commands, list)
-    ):
+    if request.get("operation") != "approve" or not _is_standing(request) or repo is None:
         return request
-    try:
-        candidates = discover_in(repo)["candidates"]
-    except OSError as error:
-        raise WorkspaceError(STANDING_DISCOVERY.format(error=error)) from error
-    stored = _stored_commands(state)
-    if not all(_anchored(command, candidates, stored, repo) for command in commands):
-        raise WorkspaceError(STANDING_COMMANDS)
+    if isinstance(commands, list):
+        candidates = _discovery(repo)["candidates"]
+        stored = _stored_commands(state)
+        causes = [_refusal_cause(command, candidates, stored, repo) for command in commands]
+        refused = [cause for cause in causes if cause is not None]
+        if refused:
+            raise WorkspaceError(f"{STANDING_COMMANDS}; refused: {refused[0]}")
+    if _removal_unreplaced(state, request):
+        raise WorkspaceError(STANDING_REMOVAL)
     return request
+
+
+def _removal_unreplaced(state: dict[str, Any], request: dict[str, Any]) -> bool:
+    """R-GATE8: whether a `remove` names a stored command whose kind no command of the same call replaces. An
+    unknown id or a `remove` of the wrong shape is left to the usual refusals."""
+    remove, commands = request.get("remove"), request.get("commands")
+    if not isinstance(remove, list):
+        return False
+    replaced = (
+        {item.get("kind") for item in commands if isinstance(item, dict)} if isinstance(commands, list) else set()
+    )
+    kinds = {item["id"]: item.get("kind") for item in _stored_commands(state) if isinstance(item.get("id"), str)}
+    return any(kinds[item] not in replaced for item in remove if isinstance(item, str) and item in kinds)
 
 
 # The gate rules of other actions (the `worktree` merge record's full-run rule), run before the operation on the
@@ -605,7 +645,12 @@ WEAKENING_FLAGS = ("--no-cov", "--cov-branch", "--cov-report=json")
 WEAKENING_OPTIONS = frozenset(
     {"--exit-zero", "--exclude", "--extend-exclude", "--select", "--ignore", "--deselect", "-k", "-m"}
     | {"--collect-only", "--co", "-p", "-c", "-o", WEAKENING_FLAGS[0], "--cov-fail-under"}
+    | {"--override-ini", "--config-file", "--config", "--isolated", "--ignore-glob", "--maxfail"}
+    | {"--extend-ignore", "--per-file-ignores", "--ignore-missing-imports"}
 )
+LONG_WEAKENING = tuple(sorted(option for option in WEAKENING_OPTIONS if option.startswith("--")))
+# Names a long option may be abbreviated to although they prefix a weakening one: they are coverage options.
+ABBREVIABLE_OK = frozenset({"--cov", "--cov-report"})
 RUN_LINE = re.compile(r"^(?P<indent>\s*)(?:-\s+)?(?:\w[\w-]*:\s+)*run:\s*(?P<rest>.*)$")
 INLINE_COMMAND = re.compile(r"`([^`\n]+)`")
 TOOL_KINDS = {
@@ -630,7 +675,7 @@ PYTHON_NAME = re.compile(r"python[\d.]*")
 # The launcher options that take their value as the next argument.
 LAUNCHER_VALUE_OPTIONS = frozenset(
     {"--with", "--with-editable", "--with-requirements", "--python", "-p", "--project", "--directory", "--group"}
-    | {"--extra", "--package", "--env-file"}
+    | {"--extra", "--package", "--env-file", "--index-url", "--index", "--config-file", "--cache-dir"}
 )
 
 
@@ -762,7 +807,24 @@ def _pyproject_candidates(repo: Path) -> "list[dict[str, Any]]":
 
 
 def discover_in(repo: Path) -> dict[str, Any]:
-    """Candidate commands and the source files they came from, read from `repo`; nothing is written."""
+    """Candidate commands and the source files they came from, read from `repo`; nothing is written. A file that
+    cannot be read gives no candidate and a `findings` entry, not an exception."""
+    try:
+        return _discover(repo)
+    except OSError as error:
+        return {"candidates": [], "sources": [], "findings": [STANDING_DISCOVERY.format(error=error)]}
+
+
+def _discovery(repo: Path) -> dict[str, Any]:
+    """`discover_in` for an approval: a discovery with a finding is a refusal, so no approval records sources it
+    could not read."""
+    found = discover_in(repo)
+    if found.get("findings"):
+        raise WorkspaceError(found["findings"][0])
+    return found
+
+
+def _discover(repo: Path) -> dict[str, Any]:
     candidates: list[dict[str, Any]] = []
     sources: list[dict[str, str]] = []
     files = [(name, _lines_of_commands) for name in TEXT_SOURCES]
@@ -942,7 +1004,7 @@ def _approve(
     merged = {item["id"]: item for item in new["commands"]}
     for command in commands:
         merged[command["id"]] = command
-    found = discover_in(repo)
+    found = _discovery(repo)
     new.update(
         enabled=True,
         commands=list(merged.values()),
@@ -1007,7 +1069,7 @@ def _approve_with_removal(
     if commands:
         repo = _need_repository(state)
         head = current_head(repo)
-        new.update(sources=discover_in(repo)["sources"], base_commit=new.get("base_commit") or head)
+        new.update(sources=_discovery(repo)["sources"], base_commit=new.get("base_commit") or head)
     new.update(
         enabled=True,
         commands=list(merged.values()),

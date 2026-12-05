@@ -53,11 +53,29 @@ base is the repository head at the first approval; every run covers all changes 
 Under standing consent, the agent approves a command only when its argv is a `gate-discover`
 command, or the command already approved under its id, plus a few extra arguments: `-q`, `-qq`,
 `-v`, `-vv`, `-x`, `--cov=<directory>` and `--cov-report=...` options that the gate run does not
-forbid, and paths that exist inside the repository (R-GATE6 in [refusals.md](refusals.md)).
-Weakening options such as `--exit-zero`, `--exclude`, `--select`, `--ignore`, `--deselect`, `-k`,
-`-m` and `--collect-only` are refused, and the base is screened for the same options. This guards
-the honest path, not an agent that can edit the repository: it can still edit the tool it runs. The
-agent waives no gate except `no-repository` (R-GATE5). The codes are row ids of that file.
+forbid, and paths that exist inside the repository (R-GATE6 in [refusals.md](refusals.md)). A path
+is allowed after a `lint`, `types` or `format` command, where it adds to what runs, or after a base
+that already ends in an existing path. After any other base, a `tests` command such as
+`uv run pytest -q`, it is refused, because it would select what runs. The refusal names the option
+or argument that caused it.
+
+Weakening options are refused in the argv, base included: `--exit-zero`, `--exclude`,
+`--extend-exclude`, `--select`, `--ignore`, `--ignore-glob`, `--extend-ignore`,
+`--per-file-ignores`, `--ignore-missing-imports`, `--deselect`, `--collect-only`, `--co`,
+`--maxfail`, `--override-ini`, `--config-file`, `--config`, `--isolated`, `--no-cov`,
+`--cov-fail-under`, `-k`, `-m`, `-p`, `-c` and `-o`. A `--` option that is a shorter spelling of one
+of them, which argparse would expand (`--ignor`, `--deselec`, `--exit-z`), is refused too; `--cov`
+and `--cov-report` are not. Short options are screened by prefix: any argument that is not a `--`
+option and starts with `-k`, `-m`, `-p`, `-c` or `-o` is refused, `-kexpr` included. So an honest
+base that holds one of them, such as `mypy -p pkg`, `pytest -m "not slow"` or
+`pytest -p no:cacheprovider` from CI, is refused under standing consent: approve it with the user's
+words.
+
+A `remove` under standing consent is refused unless the same call approves a replacement of the
+same kind that passes the same check (R-GATE8); removing a command otherwise needs the user's
+words. This check guards only an agent that does not edit the repository: one that does can still
+edit the tool it runs. The agent waives no gate except `no-repository` (R-GATE5). The codes are row
+ids of that file.
 
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
 neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A `target`
@@ -108,6 +126,13 @@ finished before approval and a `no-repository` project are exempt.
   `sources`. An empty `commands` list is refused, also beside `remove`: to only remove, leave
   `commands` out.
 - An approved `--no-cov`, `-p no:cov` or own `--cov-report=json` is refused.
+- A `tests` command must have `pytest` (or `py.test`) as its program, directly or behind a
+  launcher: `uv`, `poetry`, `pipenv`, `pdm`, `hatch` or `rye` followed by `run` and its options,
+  `uvx` and its options, or `python -m` (any `python3.N`). A word `pytest` elsewhere on the line
+  (`echo pytest`) does not count. The launcher options that take a value are `--with`,
+  `--with-editable`, `--with-requirements`, `--python`, `-p`, `--project`, `--directory`, `--group`,
+  `--extra`, `--package`, `--env-file`, `--index-url`, `--index`, `--config-file` and `--cache-dir`;
+  any other option is taken to have no value. `gate-discover` classifies a command by the same rule.
 - The runner measures branches and adds its own `--cov-fail-under=0` after the approved arguments,
   so pytest-cov never fails on its branch-inclusive total. It judges the repository's own floor
   afterwards on line coverage: covered lines over statements, branches not counted. No floor
@@ -146,7 +171,7 @@ finished before approval and a `no-repository` project are exempt.
   directory as well as the repository root, and the floor is the higher of the two, so a project
   directory with its own floor is measured and enforced — unless the directory names no base of its
   own, as an absolute or escaping one does. The `cd <dir> &&` form is not read at all, because
-  approval refuses a tests argv with no `pytest` element of its own.
+  approval refuses a tests argv whose program is not `pytest`, directly or behind a launcher.
 - Not read: a pytest config in a child directory chosen by a positional path argument (pytest
   searches upward from that path, this reader opens only the command's directory and the repository
   root); a `-c` or `-o` inside a config file's own `addopts` (pytest has picked its file by then); a

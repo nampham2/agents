@@ -10,6 +10,8 @@ from __future__ import annotations
 import ast
 import re
 
+import workspace_gates
+
 from tests.conftest import REPO_ROOT
 
 SKILL = REPO_ROOT / "plugins/research/skills/project"
@@ -256,7 +258,8 @@ PROSE_RULES = {
     "trust-never-write": "Never write an opt-in yourself.",
     "trust-quote": "Quote only, verbatim, the prompt that started or instructed the run.",
     "no-fresh-agents": (
-        "A host with no fresh agents ends the run blocked at the first need for one, the spec round included."
+        "A host with no fresh agents ends the run blocked at the first need for one, the spec round included. Name the "
+        "fix command."
     ),
     "gh-login": "If gh or glab is not logged in, end the run blocked with the fix command.",
     "seed-push-mr-commit": (
@@ -296,8 +299,7 @@ PROSE_RULES = {
     ),
     "local-only-reason": "The tool refuses a new local_only exemption at policy 2 and above.",
     "remove-category": (
-        "worktree-remove is a ledger category that cannot occur in lightweight: remove is refused. It exists for "
-        "the record."
+        "worktree-remove is a ledger category that cannot occur in lightweight: remove is refused."
     ),
     "common-fields": "id and expected_revision are common request fields.",
     "cancel-standing": 'cancel and maintenance still carry confirmation: {"standing": "<opt-in id>"}.',
@@ -329,7 +331,8 @@ PROSE_RULES = {
     "gates-standing": (
         "Under standing consent you approve a gate command only when it is a gate-discover command, or the command "
         "already approved under its id, plus safe extra arguments (R-GATE6; weakening options are refused), and you "
-        "waive no gate except no-repository (R-GATE5). It guards the honest path only."
+        "waive no gate except no-repository (R-GATE5). This check guards only an agent that does not edit the "
+        "repository."
     ),
     "gate-scope-rows": "see the gate-scope rows of refusals.md",
     "closure-unenforced": "The tool does not enforce this order.",
@@ -514,6 +517,8 @@ REFUSAL_FRAGMENTS = (
     "or the command already approved under its id, plus only quiet or verbose switches, -x, coverage options and "
     "existing repository paths; any other command needs the user's words",
     "approval-invalid: the repository discovery could not be read (",
+    "a standing confirmation cannot remove an approved command without approving a replacement of its kind that "
+    "passes the same check; removing a command needs the user's words",
     "a settings change with standing consent is refused; turning lightweight on needs opt_in_text, anything else "
     "needs the user's words",
     "the migration journaled for revision ... came from another prompt; send that prompt to finish the opt-in, or "
@@ -541,13 +546,17 @@ def test_round_six_doc_fixes_in_the_other_references() -> None:
         "Under standing consent, the agent approves a command only when its argv is a gate-discover command, or the "
         "command already approved under its id, plus a few extra arguments"
     ) in gates_text
-    assert "Weakening options such as --exit-zero, --exclude, --select, --ignore, --deselect, -k, -m and" in gates_text
-    assert "and the base is screened for the same options" in gates_text
-    assert "This guards the honest path, not an agent that can edit the repository" in gates_text
+    assert "Weakening options are refused in the argv, base included: --exit-zero, --exclude," in gates_text
+    for option in sorted(workspace_gates.WEAKENING_OPTIONS):
+        assert f"`{option}`" in raw("references/gates.md"), option
+    assert "Short options are screened by prefix: any argument that is not a -- option" in gates_text
+    assert "This check guards only an agent that does not edit the repository" in gates_text
+    assert "(R-GATE8)" in gates_text and "mypy -p pkg" in gates_text and "uvx" in gates_text
     refusal_rows = raw("references/refusals.md")
     assert "| R-OPT15 | `the migration journaled for revision" in refusal_rows
     assert "| R-OPT16 | `the opt-in stopped: the migration to policy 7 returned no revision" in refusal_rows
     assert "| R-GATE7 | `approval-invalid: the repository discovery could not be read" in refusal_rows
+    assert "| R-GATE8 | `a standing confirmation cannot remove an approved command" in refusal_rows
     assert "label of the design" not in refusals
     assert (
         "The rows remove, keep, worktree gone, cancel and maintenance are policy 6 rows: they apply while "
