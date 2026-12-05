@@ -533,7 +533,7 @@ def test_a_stored_command_with_a_masking_option_is_refused_again_under_standing(
         ["pytest", "-pno:cov"],
         ["pytest", "-c", "x.ini"],
         ["pytest", "-o", "addopts="],
-        ["pytest", "--no-cov"],
+        ["pytest", gates.WEAKENING_FLAGS[0]],
         ["pytest", "--cov-fail-under=0"],
         ["pytest", "--cov-fail-under", "0"],
         ["uv", "run", "pytest", "-k", "x"],

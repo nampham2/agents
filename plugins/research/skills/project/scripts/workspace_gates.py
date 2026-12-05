@@ -96,13 +96,6 @@ STANDING_DISCOVERY = (
 )
 
 
-# Options that narrow, skip or switch off what a gate checks; no standing approval may carry one, base included.
-WEAKENING_OPTIONS = frozenset(
-    {"--exit-zero", "--exclude", "--extend-exclude", "--select", "--ignore", "--deselect", "-k", "-m"}
-    | {"--collect-only", "--co", "-p", "-c", "-o", "--no-cov", "--cov-fail-under"}
-)
-
-
 def _weakened(argv: list[str]) -> bool:
     """Whether the tool's own arguments (after any launcher) hold a weakening option, by name, as `name=value`, or
     as a short option with its value attached (`-kexpr`, `-pno:cov`)."""
@@ -607,6 +600,12 @@ def _need_repository(state: dict[str, Any]) -> Path:
 TEXT_SOURCES = ("AGENTS.md", "CLAUDE.md")
 SHELL_MARKERS = ("|", "&&", "||", ";", ">", "<", "$(", "`", "$", "...", "<project", "\\")
 WEAKENING_FLAGS = ("--no-cov", "--cov-branch", "--cov-report=json")
+# Options that narrow, skip or switch off what a gate checks; no standing approval may carry one, base included.
+# The coverage-off name is read from WEAKENING_FLAGS so that the name is written once.
+WEAKENING_OPTIONS = frozenset(
+    {"--exit-zero", "--exclude", "--extend-exclude", "--select", "--ignore", "--deselect", "-k", "-m"}
+    | {"--collect-only", "--co", "-p", "-c", "-o", WEAKENING_FLAGS[0], "--cov-fail-under"}
+)
 RUN_LINE = re.compile(r"^(?P<indent>\s*)(?:-\s+)?(?:\w[\w-]*:\s+)*run:\s*(?P<rest>.*)$")
 INLINE_COMMAND = re.compile(r"`([^`\n]+)`")
 TOOL_KINDS = {
