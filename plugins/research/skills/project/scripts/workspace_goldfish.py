@@ -1171,6 +1171,62 @@ def _carries_residual(severity: str, triage: str, text: str) -> bool:
     return triage != "FIX" or _standing_closed(text)
 
 
+def _unreadable_residuals(project: Path, rounds: "list[Round]") -> "list[dict[str, str]]":
+    """Items for round files that `round_documents` skipped and that may be a damaged accepted-residual round."""
+    # `round_documents` skips a round file it cannot read or whose marker does not parse. That may be a damaged
+    # accepted-residual round, so a file that is unreadable, or that starts like a round marker, is carried as an
+    # item that says so. A file that never was a round (a stub, a legacy review) is left out.
+    items: "list[dict[str, str]]" = []
+    parsed = {found.number for found in rounds}
+    for number in round_numbers(project):
+        if number in parsed:
+            continue
+        document = f"{round_name(number)}.md"
+        try:
+            damaged = read_text(project / document).startswith("<!-- research-goldfish")
+            note = f"{document} could not be read as a round; open it for the findings it holds"
+        except WorkspaceError:
+            damaged = True
+            note = f"{document} could not be read; open it for the findings it holds"
+        if damaged:
+            items.append({"kind": "residual", "text": note, "pointer": document})
+    return items
+
+
+def _round_residuals(project: Path, round_: "Round") -> "list[dict[str, str]]":
+    """The residual items of one accepted-residual round document, in the order its findings are listed."""
+    document = f"{round_name(round_.number)}.md"
+    try:
+        text = read_text(project / document)
+    except WorkspaceError:
+        note = f"{document} could not be read; open it for the findings it holds"
+        return [{"kind": "residual", "text": note, "pointer": document}]
+    items: "list[dict[str, str]]" = []
+    in_findings = False
+    unread = 0  # lines of the findings section that are not finding lines: fail closed, say so once
+    for line in text.splitlines():
+        if line.startswith("## "):
+            in_findings = line.strip() == "## Findings"
+            continue
+        if not in_findings or not line.strip() or line.strip() == "None.":
+            continue
+        if not line.startswith("- ") or " (" not in line:
+            unread += 1
+            continue
+        identifier, rest = line[2:].split(" (", 1)
+        severities = FINDING_SEVERITY.findall(rest)
+        severity = severities[0] if len(severities) == 1 else "Major"
+        triages = FINDING_TRIAGE.findall(line)
+        triage = triages[0] if len(triages) == 1 else ""
+        if _carries_residual(severity, triage, text):
+            items.append({"kind": "residual", "text": line[2:], "pointer": f"{document}#{identifier}"})
+    if unread:
+        plural = "s" if unread != 1 else ""
+        note = f"{unread} line{plural} of {document} could not be read as findings; open it"
+        items.append({"kind": "residual", "text": note, "pointer": document})
+    return items
+
+
 def residual_findings(project: Path) -> "list[dict[str, str]]":
     """Findings a finished project leaves standing, one item each, for a follow-up to carry over.
 
@@ -1187,53 +1243,9 @@ def residual_findings(project: Path) -> "list[dict[str, str]]":
     for item in rounds:
         if item.outcome == "accepted-residual":
             latest[item.key] = item
-    items: "list[dict[str, str]]" = []
-    # `round_documents` skips a round file it cannot read or whose marker does not parse. That may be a damaged
-    # accepted-residual round, so a file that is unreadable, or that starts like a round marker, is carried as an
-    # item that says so. A file that never was a round (a stub, a legacy review) is left out.
-    parsed = {found.number for found in rounds}
-    for number in round_numbers(project):
-        if number in parsed:
-            continue
-        document = f"{round_name(number)}.md"
-        try:
-            damaged = read_text(project / document).startswith("<!-- research-goldfish")
-            note = f"{document} could not be read as a round; open it for the findings it holds"
-        except WorkspaceError:
-            damaged = True
-            note = f"{document} could not be read; open it for the findings it holds"
-        if damaged:
-            items.append({"kind": "residual", "text": note, "pointer": document})
+    items = _unreadable_residuals(project, rounds)
     for round_ in sorted(latest.values(), key=lambda found: found.number):
-        document = f"{round_name(round_.number)}.md"
-        try:
-            text = read_text(project / document)
-        except WorkspaceError:
-            note = f"{document} could not be read; open it for the findings it holds"
-            items.append({"kind": "residual", "text": note, "pointer": document})
-            continue
-        in_findings = False
-        unread = 0  # lines of the findings section that are not finding lines: fail closed, say so once
-        for line in text.splitlines():
-            if line.startswith("## "):
-                in_findings = line.strip() == "## Findings"
-                continue
-            if not in_findings or not line.strip() or line.strip() == "None.":
-                continue
-            if not line.startswith("- ") or " (" not in line:
-                unread += 1
-                continue
-            identifier, rest = line[2:].split(" (", 1)
-            severities = FINDING_SEVERITY.findall(rest)
-            severity = severities[0] if len(severities) == 1 else "Major"
-            triages = FINDING_TRIAGE.findall(line)
-            triage = triages[0] if len(triages) == 1 else ""
-            if _carries_residual(severity, triage, text):
-                items.append({"kind": "residual", "text": line[2:], "pointer": f"{document}#{identifier}"})
-        if unread:
-            plural = "s" if unread != 1 else ""
-            note = f"{unread} line{plural} of {document} could not be read as findings; open it"
-            items.append({"kind": "residual", "text": note, "pointer": document})
+        items.extend(_round_residuals(project, round_))
     return items
 
 
