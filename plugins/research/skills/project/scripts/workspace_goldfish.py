@@ -1149,14 +1149,38 @@ FINDING_SEVERITY = re.compile(r", (Blocker|Major|Nit), ")
 FINDING_TRIAGE = re.compile(r" Triage: (FIX|CONTEST|ESCALATE|DECLINE)\.")
 
 
+def _standing_closed(text: str) -> bool:
+    """Whether a round file's `## Confirmation` section names the standing consent as its source."""
+    in_confirmation = False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            in_confirmation = line.strip() == "## Confirmation"
+        elif in_confirmation and line.startswith(f"Source: {STANDING_PREFIX}"):
+            return True
+    return False
+
+
+def _carries_residual(severity: str, triage: str, text: str) -> bool:
+    """Whether a finding line is a residual: a Blocker or Major that was not fixed.
+
+    A round closed with the standing consent carries every Blocker and Major whatever its triage: R-GF2 forces
+    them all to FIX, so a Blocker the cap leaves open still reads FIX (decision r3-open-blocker).
+    """
+    if severity not in ("Blocker", "Major"):
+        return False
+    return triage != "FIX" or _standing_closed(text)
+
+
 def residual_findings(project: Path) -> "list[dict[str, str]]":
     """Findings a finished project leaves standing, one item each, for a follow-up to carry over.
 
     For each series (target and worktree) the latest round whose outcome is `accepted-residual` counts, even
     when a later round passed: a delta round can pass without listing the residual, so this errs toward
     carrying an item. An item is a Blocker or Major whose triage is not FIX, so a finding the user accepted as
-    residual risk and not one that was fixed. Finding lines are free text (`_finding_line`), so the parser
-    fails closed: a line with several severity or triage tokens reads as a Major with no triage, and is carried.
+    residual risk and not one that was fixed. In a round closed with the standing consent every Blocker and
+    Major is an item whatever its triage (`_carries_residual`). Finding lines are free text
+    (`_finding_line`), so the parser fails closed: a line with several severity or triage tokens reads as a
+    Major with no triage, and is carried.
     """
     latest: "dict[tuple[str, str | None], Round]" = {}
     rounds = round_documents(project)
@@ -1204,7 +1228,7 @@ def residual_findings(project: Path) -> "list[dict[str, str]]":
             severity = severities[0] if len(severities) == 1 else "Major"
             triages = FINDING_TRIAGE.findall(line)
             triage = triages[0] if len(triages) == 1 else ""
-            if severity in ("Blocker", "Major") and triage != "FIX":
+            if _carries_residual(severity, triage, text):
                 items.append({"kind": "residual", "text": line[2:], "pointer": f"{document}#{identifier}"})
         if unread:
             plural = "s" if unread != 1 else ""

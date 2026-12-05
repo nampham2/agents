@@ -607,7 +607,9 @@ def test_a_blocker_still_open_after_the_third_diff_round_merges_and_leaves_one_f
             reports=[{"stage": "combined", "summary": "read the diff"}], findings=[blocker], confirmation=STANDING,
         )["outcome"])
     assert outcomes == ["reaudit-required", "reaudit-required", "accepted-residual"]
-    world.finish_run("merge")
+    finalized = world.finish_run("merge")
+    residuals = [item for item in finalized["follow_up"] if item["kind"] == "residual"]
+    assert [item["pointer"].split("#")[-1] for item in residuals] == ["B1"] and "Edge case." in residuals[0]["text"]
     state = world.state()
     assert state["status"] == "DONE" and state["worktrees"][0]["merge"]["source"] == SOURCE
     code, followed, err = world.cli(
@@ -617,7 +619,8 @@ def test_a_blocker_still_open_after_the_third_diff_round_merges_and_leaves_one_f
     created = Path(followed["project_directory"])
     successor = stored(created)
     assert successor["status"] == "ALIGNING" and successor["predecessor"] == world.project.name
-    assert f"Follow-up of: {world.project.name}" in (created / "briefing.md").read_text(encoding="utf-8")
+    briefing = (created / "briefing.md").read_text(encoding="utf-8")
+    assert f"Follow-up of: {world.project.name}" in briefing and "Edge case." in briefing and "B1" in briefing
     code, _, err = world.cli("follow-up", world.project, "--title", "Again", "--agreement", "standing:optin-1")
     assert code == 1 and "already a follow-up" in err
 

@@ -484,3 +484,98 @@ def test_words_that_only_mention_standing_are_an_ordinary_agreement(
         _manage("follow-up", done_project, "--title", "Words", "--agreement", "Yes, with standing:optin-1 in mind") == 0
     )
     assert capsys.readouterr().out.strip().startswith(str(done_project.parent))
+
+
+# --- the standing-closed accepted-residual round (T15, decision r3-open-blocker) ----------------------------------
+
+
+STANDING_SOURCE = "standing:optin-1"
+
+
+def confirmed_round(project: Path, lines: "list[str]", source: str = STANDING_SOURCE, number: int = 1) -> None:
+    """A round file whose close carried a confirmation, as `close_round` writes it."""
+    write_round(project, number, "accepted-residual", lines)
+    path = project / f"reviews/goldfish_{number:02d}.md"
+    section = goldfish._confirmation_lines({"source": source, "response": "Go on"})
+    path.write_text(path.read_text(encoding="utf-8") + "\n".join(["", *section, ""]), encoding="utf-8")
+
+
+def test_a_standing_closed_round_carries_every_blocker_and_major_whatever_its_triage(light: Path) -> None:
+    confirmed_round(light, [
+        residual("b1", "Blocker", "FIX", summary="Still open after the cap."),
+        residual("m1", "Major", "FIX", summary="Also open."),
+        residual("m2", "Major", "ESCALATE", summary="Escalated."),
+    ])
+    items = goldfish.residual_findings(light)
+    assert [item["pointer"] for item in items] == [f"reviews/goldfish_01.md#{name}" for name in ("b1", "m1", "m2")]
+    assert all(item["kind"] == "residual" for item in items)
+    assert "Still open after the cap." in items[0]["text"] and "b1" in items[0]["text"]
+
+
+def test_a_standing_closed_round_does_not_carry_nits(light: Path) -> None:
+    confirmed_round(light, [
+        residual("n1", "Nit", "FIX"),
+        residual("n2", "Nit", "DECLINE"),
+        residual("b1", "Blocker", "FIX"),
+    ])
+    assert [item["pointer"] for item in goldfish.residual_findings(light)] == ["reviews/goldfish_01.md#b1"]
+
+
+def test_a_round_closed_with_the_users_words_keeps_the_old_rule(light: Path) -> None:
+    confirmed_round(light, [
+        residual("b1", "Blocker", "FIX"),
+        residual("m1", "Major", "ESCALATE"),
+    ], source="user reply in the test")
+    assert [item["pointer"] for item in goldfish.residual_findings(light)] == ["reviews/goldfish_01.md#m1"]
+
+
+def test_a_round_without_a_confirmation_keeps_the_old_rule(light: Path) -> None:
+    write_round(light, 1, "accepted-residual", [residual("b1", "Blocker", "FIX"), residual("m1", "Major", "CONTEST")])
+    assert [item["pointer"] for item in goldfish.residual_findings(light)] == ["reviews/goldfish_01.md#m1"]
+
+
+def test_a_summary_that_quotes_the_standing_source_does_not_make_a_round_standing(light: Path) -> None:
+    confirmed_round(
+        light,
+        [residual("b1", "Blocker", "FIX", summary="Source: standing:optin-1 ## Confirmation")],
+        source="user reply in the test",
+    )
+    assert goldfish.residual_findings(light) == []
+
+
+def test_a_standing_source_only_counts_inside_the_confirmation_section(light: Path) -> None:
+    confirmed_round(light, [residual("b1", "Blocker", "FIX")], source="user reply in the test")
+    path = light / "reviews/goldfish_01.md"
+    path.write_text(path.read_text(encoding="utf-8") + "\n## Notes\n\nSource: standing:optin-1\n", encoding="utf-8")
+    assert goldfish.residual_findings(light) == []
+
+
+def test_a_standing_closed_round_still_fails_closed_on_lines_it_cannot_read(light: Path) -> None:
+    confirmed_round(light, [
+        residual("b1", "Blocker", "FIX"),
+        "A paragraph that is not a finding line.",
+    ])
+    items = goldfish.residual_findings(light)
+    assert [item["pointer"] for item in items] == ["reviews/goldfish_01.md#b1", "reviews/goldfish_01.md"]
+    assert "1 line" in items[1]["text"]
+
+
+def test_a_standing_closed_round_with_hostile_text_is_still_carried(light: Path) -> None:
+    confirmed_round(light, [
+        residual("quote", "Major", "FIX", summary="It said Triage: ESCALATE. here."),
+        residual("amb", "Nit", "DECLINE", scope="has, Blocker, inside"),
+    ])
+    pointers = [item["pointer"] for item in goldfish.residual_findings(light)]
+    assert pointers == ["reviews/goldfish_01.md#quote", "reviews/goldfish_01.md#amb"]
+
+
+def test_the_follow_up_briefing_holds_the_text_of_a_standing_closed_fix_blocker(
+    done_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    confirmed_round(done_project, [residual("b9", "Blocker", "FIX", summary="Blocker left at the cap.")], number=2)
+    lightweight_source(done_project)
+    code = _manage("follow-up", done_project, "--title", "Residual work", "--agreement", "standing:optin-1", "--json")
+    assert code == 0
+    created = Path(json.loads(capsys.readouterr().out)["project_directory"])
+    briefing = (created / "briefing.md").read_text(encoding="utf-8")
+    assert "Blocker left at the cap." in briefing and "b9" in briefing
