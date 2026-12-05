@@ -415,6 +415,19 @@ class ReadmeReleaseEntryTests(unittest.TestCase):
         tags = re.findall(r"\(c(\d+)\)", text[start:end])
         self.assertEqual(sorted(tags, key=int), [str(n) for n in range(1, 13)])
 
+    def test_the_046_compatibility_bullet_states_what_0450_does(self) -> None:
+        text = self.readme()
+        start = text.index("### 0.46.0 ")
+        end = text.index("### 0.44.0 ")
+        entry = " ".join(text[start:end].split())
+        self.assertIn(
+            "project: policy_version must be one of 0, 1, 2, 3, 4, 5, 6 (an integer), found 7", entry
+        )
+        self.assertIn("opt_in", entry)
+        self.assertNotIn("maps an unknown policy to 1", entry)
+        self.assertIn("Update every machine before opening a policy 7 project", entry)
+        self.assertIn("0.45.x hint release", entry)
+
 
 if __name__ == "__main__":
     unittest.main()

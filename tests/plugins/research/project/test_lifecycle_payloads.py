@@ -160,11 +160,11 @@ def test_default_instruction_payload_budget() -> None:
     no scenario loads.
     """
     check_budget("SKILL.md", counted(["SKILL"]), 930)
-    check_budget("SKILL.md + commands.md", counted(CORE), 1490)
+    check_budget("SKILL.md + commands.md", counted(CORE), 1500)
     chain = (*CORE, "automation")
     check_budget("chain", counted(chain), CHAIN_CEILING)
     assert CHAIN_CEILING < 2442
-    ceilings = {"automation-context": 2780, "automation-execution": 3010}
+    ceilings = {"automation-context": 2780, "automation-execution": 3020}
     for reference, ceiling in ceilings.items():
         check_budget(f"chain + {reference}.md", counted((*chain, reference)), ceiling)
 
@@ -212,14 +212,18 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # material-change-after-resume 8890 to 8950, closure 6180 to 6250.
 # At 0.44.0 planning-review.md regained its pointer to execution-changes.md (7 words), which put
 # material-change-after-resume over 8810: 8810 to 8820. The other scenarios stayed within their ceilings.
+# T17 (round 6): the 12-word grill.md sentence (the agent does not ask where a decision belongs to it) and 4 words in
+# SKILL.md ("lightweight: end blocked") raised SKILL.md + commands.md 1490 to 1500, alignment-repository 7750 to 7770,
+# alignment-plain 7020 to 7030, alignment-and-handoff 8330 to 8350, material-change-after-resume 8950 to 8970, and
+# chain + automation-execution 3010 to 3020 (it counts SKILL.md and commands.md).
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7750),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 7020),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7770),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 7030),
     "resume": ((*CORE, *RESUME), 5340),
     "resume-with-verifier": ((*CORE, *RESUME, "handoff-verifiers"), 5530),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8330),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8350),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8950),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8970),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
                  "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6250),
 }

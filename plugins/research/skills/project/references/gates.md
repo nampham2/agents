@@ -28,15 +28,16 @@ keys has none, so each command runs `full`.
 At `changed` the tool appends the changed files to a marked lint, types or format command, and the
 selected test files to a marked tests command. It adds the no-coverage flag to that tests command.
 Selected tests mirror a changed source by name or import it directly. A command without
-`accepts_paths`, an empty selection, a changed config file or `conftest.py`, and a module that more
-than half of the tests import all run `full`. Diff coverage and the `coverage-missing` refusal apply
-only to a `full` run. Where the repository demands more, leave the command unmarked.
+`accepts_paths`, an empty selection, a changed config file or `conftest.py`, a changed hub module
+(one that more than half of the tests import) or a non-Python file all run `full`. Diff coverage
+and the `coverage-missing` refusal apply only to a `full` run. Where the repository demands more,
+leave the command unmarked.
 
-Policy 7 adds two rules, with the cause `gate-scope`. The last open code task cannot finish on a
-`changed` run. A merge record, and the move to `DONE`, need a passing `full` run on the current
-tree. A fix after the last code task needs a new code task whose run is `full`. An approved command
-with a bad key is refused with `scope must be changed or full`, `accepts_paths must be true or
-false` or `tests_dir must be a relative directory`.
+Policy 7 adds two rules in both modes, with the cause `gate-scope`. The last open code task cannot
+finish on a `changed` run. A merge record, and the move to `DONE`, need a passing `full` run on the
+current tree. A fix after the last code task needs a new code task whose run is `full`. An approved
+command with a bad key is refused with `scope must be changed or full`, `accepts_paths must be true
+or false` or `tests_dir must be a relative directory`.
 
 ## Workflow
 

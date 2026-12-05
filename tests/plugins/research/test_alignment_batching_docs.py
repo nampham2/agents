@@ -27,6 +27,8 @@ def test_grill_batches_every_question_in_one_alignment_message() -> None:
     assert "squash, merge or rebase" in text
     assert "recent merge method" in text
     assert "One reply confirms all." in text
+    # Round 6 (T17): the exception to the one message, stated in the text.
+    assert "The agent does not ask where a decision already belongs to it." in text
     assert "workflow confirm kind alignment" in text
 
 

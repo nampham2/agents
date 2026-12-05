@@ -241,7 +241,8 @@ def test_refusals_cell_check_rejects_a_mutated_cell() -> None:
 
 # --- lightweight mode (policy 7, T10) ------------------------------------------------------------------------
 LIGHTWEIGHT = "references/lightweight.md"
-LIGHTWEIGHT_WORD_CEILING = 1300
+# 1300 to 1560: the 18 round-6 doc rules (closure, replay, ledger, standing limits, stale opt-in) are 290 words.
+LIGHTWEIGHT_WORD_CEILING = 1560
 # One entry per rule that only the prose of lightweight.md carries (no tool event or gate reads it). The key names
 # the rule; the value is the sentence that states it, with code marks removed and whitespace collapsed.
 PROSE_RULES = {
@@ -288,6 +289,52 @@ PROSE_RULES = {
         "Run the changed-scope tests of each task, and the full run before the merge and before project-close."
     ),
     "cancel": "Cancel only when the objective is impossible or superseded.",
+    # Round 6 (T17): each sentence below answers a finding of the final diff review.
+    "both-modes": "This holds in both modes, new normal-mode projects too.",
+    "standing-settings": (
+        "In a settings confirmation the standing form may only set mode lightweight. A turn-off needs the user's "
+        "words."
+    ),
+    "local-only-reason": "The tool refuses a new one at policy 2 and above.",
+    "remove-category": (
+        "worktree-remove is a ledger category that cannot occur in lightweight: remove is refused. It exists for "
+        "the record."
+    ),
+    "common-fields": "id and expected_revision are common request fields.",
+    "cancel-standing": 'cancel and maintenance still carry confirmation: {"standing": "<opt-in id>"}.',
+    "blocker-reaudit": "Only a Blocker forces a re-audit of the spec or planning.",
+    "push-replaces-wait": (
+        "Each code task pushes at its end. The CI read replaces the spec's single push and wait record: workflow "
+        "wait needs a BLOCKED task."
+    ),
+    "final-gate-mechanism": "The final gate is not a plan-level verify task.",
+    "closure-sequence": (
+        "The version bump belongs to the last code task. Run gate-run at full after the bump and before gh pr "
+        "merge: the merge record gate blocks only the record"
+    ),
+    "trailing-task": (
+        "A trailing non-code task that changes the tree needs a new code task for a full run: gate-run refuses "
+        "non-code tasks."
+    ),
+    "replayed-prompt": (
+        "A replayed prompt after a turn-off writes a new opt-in, because the CLI cannot tell host text from agent "
+        "text. The host must not resume a run with the prompt after a user turned lightweight off."
+    ),
+    "ledger-advisory": (
+        "The ledger is advisory and self-reported. accept_dirty, retarget and maintenance under standing consent "
+        "write no entry. cancel needs any earlier scope entry."
+    ),
+    "turn-on-new-text": (
+        "A turn-on through settings needs a new opt_in_text: the user's words alone do not re-enable an old opt-in."
+    ),
+    "gates-waiver": (
+        "A standing gates waiver is refused except no-repository: you approve commands but cannot waive gates."
+    ),
+    "stale-opt-in": (
+        "A different or later prompt that arrives with an old expected_revision after an opt-in record exists "
+        "gets a stale-revision conflict, not a migration refusal."
+    ),
+    "task-change-gate": "The replan, task-change and project-close gates read the records since the last turn-off.",
 }
 # The tool-backed rules of lightweight.md, stated once each so a reader finds them in one place.
 TOOL_RULES = {
@@ -339,6 +386,10 @@ def test_lightweight_states_each_prose_only_rule() -> None:
 def test_lightweight_states_each_tool_backed_rule() -> None:
     text = lightweight_text()
     assert [name for name, sentence in TOOL_RULES.items() if sentence not in text] == []
+
+
+def test_lightweight_no_longer_names_a_skip_gate() -> None:
+    assert "replan, skip" not in lightweight_text()
 
 
 def test_lightweight_does_not_name_the_removed_host() -> None:
@@ -443,6 +494,9 @@ REFUSAL_FRAGMENTS = (
     "gate-scope: a policy 7 project needs a passing gate run with scope full",
     "worktree close: recording remove is refused in lightweight mode",
     "options.mode lightweight needs an opt_in record",
+    "turning options.mode lightweight on needs a new opt-in prompt: send workflow settings with opt_in_text",
+    "a standing confirmation can only waive no-repository; waiving any other check needs the user's words",
+    "follow-up --agreement standing:<id> needs the source project's project.json to check the opt-in, but",
 )
 
 
@@ -451,3 +505,27 @@ def test_the_refusal_table_has_a_row_for_each_policy_seven_text() -> None:
     missing = [fragment for fragment in REFUSAL_FRAGMENTS if not any(fragment in cell for cell in cells)]
     assert missing == []
     assert len(cells) >= 19 + len(REFUSAL_FRAGMENTS)
+
+
+def test_round_six_doc_fixes_in_the_other_references() -> None:
+    refusals = flat("references/refusals.md")
+    assert "opaque row ids with gaps" in refusals
+    assert "label of the design" not in refusals
+    assert (
+        "The rows remove, keep, worktree gone, cancel and maintenance are policy 6 rows: they apply while "
+        "options.automated is on."
+    ) in refusals
+    personas = flat("references/worker-personas.md")
+    assert (
+        "Mark a task DONE only after acceptance or, in lightweight, after the self-rated task-accept decision."
+    ) in personas
+    assert "Policy 7 uses no assessor: you rate your own confidence." in personas
+    assert (
+        "This replaces the spec's single push and wait record: workflow wait needs a BLOCKED task."
+    ) in personas
+    assert "Policy 7 uses no assessor." in flat("references/modes.md")
+    gates = flat("references/gates.md")
+    assert "Policy 7 adds two rules in both modes, with the cause gate-scope." in gates
+    assert "a changed hub module (one that more than half of the tests import) or a non-Python file" in gates
+    skill = flat("SKILL.md")
+    assert "ask if none or several exist (lightweight: end blocked)." in skill

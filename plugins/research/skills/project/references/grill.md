@@ -85,8 +85,9 @@ An empty frontier is not the end. Finish like this:
 The one alignment message presents, with the requirements and design, the delivery target, the
 proposed worktree path and branch, the empty seed commit, the push, the draft MR and the one
 approval to post replies and resolve threads, and the merge method (`squash`, `merge` or `rebase`;
-recommend the repository's recent merge method). One reply confirms all. Record it with `workflow
-confirm` kind `alignment`. Lightweight mode asks none of this ([lightweight.md](lightweight.md)).
+recommend the repository's recent merge method). One reply confirms all. The agent does not ask
+where a decision already belongs to it. Record it with `workflow confirm` kind `alignment`.
+Lightweight mode asks none of this ([lightweight.md](lightweight.md)).
 
 Do not begin work on the strength of the interview or treat "no objection" as confirmation.
 

@@ -1,14 +1,15 @@
 # Refusals of coordinator, automated and lightweight modes
 
 Read this only when a coordinator-mode, automated-mode or lightweight-mode refusal needs its next
-step. Each row
-gives the leading, fixed part of the text; the tool fills the braces. The codes are this file's
-own lookup labels, not text the tool prints. The findings of the mode gate may begin with
-`task <id>: ` or `task <id> cannot finish: `; the fixed text follows that prefix. The `cancel` and
-`maintenance` rows share one text: the tool prints the action name for `<action>`. Modes are
-described in [modes.md](modes.md) and [lightweight.md](lightweight.md). The lightweight rows start
-at `R-START1`; their code is the label of the design. A row that shares a text with another names
-both causes.
+step. Each row gives the leading, fixed part of the text; the tool fills the braces. The codes are
+this file's own lookup labels, not text the tool prints. They are opaque row ids with gaps: a
+missing number is no missing row, and no label points into a design document. The findings of the
+mode gate may begin with `task <id>: ` or `task <id> cannot finish: `; the fixed text follows that
+prefix. The `cancel` and `maintenance` rows share one text: the tool prints the action name for
+`<action>`. Modes are described in [modes.md](modes.md) and [lightweight.md](lightweight.md). The
+lightweight rows start at `R-START1`. The rows `remove`, `keep, worktree gone`, `cancel` and
+`maintenance` are policy 6 rows: they apply while `options.automated` is on. A row that shares a
+text with another names both causes.
 
 | Code | Fixed text begins | Next step |
 | --- | --- | --- |
@@ -56,6 +57,7 @@ both causes.
 | R-MIG2 | `migrate-policy --to 2 needs --target, the delivery target to record` | give `--target`; `--to 7` takes none |
 | R-MIG3 | `--target is read only with --to 2; policy 7 keeps the delivery target` | drop `--target` from `--to 7` |
 | R-LW1 | `workflow cancel and maintenance need the user's consent in lightweight mode` | send `confirmation` with the standing form or the user's words |
+| R-OPT14 | `turning options.mode lightweight on needs a new opt-in prompt: send workflow settings with opt_in_text` | send `workflow settings` with `opt_in_text`, the prompt that opted in |
 | R-DEC1 | `decide at policy 7 records the agent's judgment in lightweight mode only` | ask the user, or turn lightweight on with an opt-in |
 | R-DEC2 | `lightweight decide records the agent's own judgment: by must be agent` | send `by` `agent` |
 | R-DEC3 | `lightweight decide takes kind` | send one of the four kinds |
@@ -67,9 +69,11 @@ both causes.
 | R-DNG3 | `undo must say how to reverse the action` | send the steps that undo it |
 | R-DNG5 | `workflow cancel needs dangerous_id naming a 'scope' entry` | record a `scope` entry with `workflow dangerous`, then send its id |
 | ledger by caller | `the ledger is written by the tool:` | remove `continuation.dangerous_actions`; `finalize` renders it |
+| follow-up, no source | `follow-up --agreement standing:<id> needs the source project's project.json to check the opt-in, but ... holds none` | send the user's words as the agreement |
 | R-GF1 | `lightweight mode refuses a waiver of the <target>; run the review, and let the cap close ...` | run the review; the cap closes a Blocker as `accepted-residual` |
 | R-GF2 | `standing consent allows only FIX on a Blocker or Major; finding ...` | fix the finding, or close with the user's own words |
 | lightweight remove | `worktree close: recording remove is refused in lightweight mode` | record `keep` with the standing form, or stop for the user |
+| R-GATE5 | `a standing confirmation can only waive no-repository; waiving any other check needs the user's words` | approve commands, or ask the user for the waiver |
 | R-GATE1 | `... is scope changed and no other code task is open` | run `gate-run` with `scope` `full`, then finish |
 | R-GATE2 | `... scope must be changed or full` | fix the approved command; the same row covers the two texts below |
 | R-GATE2 | `... accepts_paths must be true or false` | send a boolean |

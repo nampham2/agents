@@ -110,8 +110,8 @@ spec --outline` the spec token); the answer supersedes an earlier one and binds:
 nothing for that pair while it stands. Both end when the task is terminal, a new answer comes,
 `automated` goes off or the project is reopened.
 
-For a consequential kind at policy 6, start a fresh agent as assessor (the worker start, the
-decision brief as its task); take back a confidence figure and a reason. Name its handle in
-`assessor`, which differs from `proposer`. It records no worker event.
+Policy 7 uses no assessor. For a consequential kind at policy 6, start a fresh agent as assessor
+(the worker start, the decision brief as its task); take back a confidence figure and a reason. Name
+its handle in `assessor`, which differs from `proposer`. It records no worker event.
 
 Fixed refusal texts and next steps: [refusals.md](refusals.md).

@@ -22,13 +22,17 @@ May.
 - Before you rely on a worker claim, re-measure it: sizes, counts, complexity, and "only these
   files changed" (`git status --short`, `git diff --stat`). A worker summary is not evidence.
 - Run `gate-run`, `verify` and the acceptance checks through `record-evidence`. Mark a task
-  `DONE` only after acceptance.
+  `DONE` only after acceptance or, in lightweight, after the self-rated `task-accept` decision.
 - For a target with a merge request, commit and push at the end of each code task.
+  This replaces the spec's single push and `wait` record: `workflow wait` needs a `BLOCKED` task.
 - At each `task finish`, record `gh pr checks` (or `glab ci status`) with `record-evidence`. Then
   start the next ready task; do not wait for CI. Only the merge waits for green CI. A red run adds
   a fix task.
 - Start workers, verifiers and reviewers as fresh agents. Open and close the review rounds.
 - In `lightweight`, record a decision instead of asking the user. The record cites the opt-in.
+  Policy 7 uses no assessor: you rate your own confidence.
+- The final gate is not a plan-level verify task. The last code task needs a `full` gate run. The
+  merge record and `DONE` need a passing `full` run on the current tree.
 
 May not. Edit a worker's files while it runs. Write your own words into a user confirmation. Push
 a `local` or `research` target. Merge before CI is green.
