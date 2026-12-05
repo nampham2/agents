@@ -1,4 +1,4 @@
-"""Lightweight mode: `decide` per mode, the three decision gates and the policy-7 window (T04, design 4.5).
+"""Lightweight mode: `decide` per mode, the three decision gates and the policy-7 window (T04).
 
 At policy 7 `workflow decide` records the agent's own judgment in lightweight mode (kinds task-change, replan,
 task-accept and project-close, no assessor, confidence self-rated, evidence pointers, `judged.standing` naming the

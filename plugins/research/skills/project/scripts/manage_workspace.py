@@ -1304,7 +1304,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, command_argv
 
 
 def _start_with_mode(args: argparse.Namespace) -> "int | None":
-    """`start --mode lightweight --opt-in-text`: find, create or resume the project, then opt it in (design 4.3).
+    """`start --mode lightweight --opt-in-text`: find, create or resume the project, then opt it in.
 
     A look-alike on the same repository is resumed; several, or one elsewhere, mean a new project that names them
     as acknowledged. Without the two flags, `start` runs as before.

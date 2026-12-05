@@ -1,4 +1,4 @@
-"""Gate scope (design 4.8 and 6.1): `changed` by default, selection, `accepts_paths`, and the full-run rules.
+"""Gate scope: `changed` by default, selection, `accepts_paths`, and the full-run rules.
 
 The repositories are real scratch Git repositories and the commands are real, as in `test_workspace_gates.py`,
 whose fixtures this file reuses.

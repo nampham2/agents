@@ -1095,18 +1095,17 @@ def _settings(state: dict[str, Any], request: dict[str, Any]) -> "tuple[dict[str
 MIGRATE_SOURCE = "migrate-policy --confirm"
 LIGHTWEIGHT_ON = {"mode": "lightweight"}
 STANDING_SETTINGS = (
-    "standing consent can only turn options.mode lightweight on; any other settings change, turning it off "
-    "included, needs the user's words"
+    "standing consent can only turn options.mode lightweight on, and an opt-in does that with opt_in_text; a "
+    "settings change with standing consent is refused, whatever it changes, and needs the user's words"
 )
 
 
 def _standing_settings(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
-    """Refuse a settings change under standing consent other than `options: {"mode": "lightweight"}`."""
+    """Refuse every settings change under standing consent. The standing form needs lightweight on already, so a
+    turn-on can only come with `opt_in_text`, and any other change needs the user's words."""
     confirmation = request.get("confirmation")
     source = confirmation.get("source") if isinstance(confirmation, dict) else None
-    if not (isinstance(source, str) and source.startswith(STANDING_PREFIX)):
-        return request
-    if set(request) - COMMON != {"options", "confirmation"} or request["options"] != LIGHTWEIGHT_ON:
+    if isinstance(source, str) and source.startswith(STANDING_PREFIX):
         raise WorkspaceError(STANDING_SETTINGS)
     return request
 
@@ -1468,7 +1467,7 @@ def _lightweight_judged(state: dict[str, Any], subject: Any, tasks: dict[str, An
 
 
 def _decide_by_mode(project: Path, action: str, request: dict[str, Any], state: dict[str, Any]) -> "Built | None":
-    """`decide` at policy 7 (design 4.5): refused in normal mode, the agent's own record in lightweight mode.
+    """`decide` at policy 7: refused in normal mode, the agent's own record in lightweight mode.
 
     Below policy 7 it returns None and the shared build keeps the automated path.
     """
@@ -1510,7 +1509,7 @@ def _dangerous_text(value: object, key: str, limit: int) -> str:
 
 
 def _dangerous(project: Path, action: str, request: dict[str, Any], state: dict[str, Any]) -> "Built | None":
-    """`workflow dangerous` (design 4.6): one entry of the `dangerous_actions` ledger, in both modes at policy 7.
+    """`workflow dangerous`: one entry of the `dangerous_actions` ledger, in both modes at policy 7.
 
     Refused below policy 7 (R-DNG1), for an unknown category (R-DNG2), a blank undo (R-DNG3), text that could forge
     a marker or a heading (R-DNG4) and an evidence pointer that does not resolve.
@@ -2005,7 +2004,7 @@ def _lightweight_confirmation(project: Path, state: dict[str, Any], request: dic
 
 
 def _turn_off_counter(project: Path, state: dict[str, Any], request: dict[str, Any], built: Built) -> Built:
-    """Turning lightweight off ends the decision window: `mode_counters.automated_off` + 1 (design 4.5, DEC-2)."""
+    """Turning lightweight off ends the decision window: `mode_counters.automated_off` + 1."""
     documents, patch, result = built
     if patch is None or "options" not in patch or project_mode(state) != "lightweight":
         return built
@@ -2062,12 +2061,12 @@ def _finalize_ledger(project: Path, state: dict[str, Any], request: dict[str, An
 
 
 def _finalize_result(project: Path, state: dict[str, Any], request: dict[str, Any], built: Built) -> Built:
-    """The closure report: the ledger, as a list, in the `finalize` result (DEC-9)."""
+    """The closure report: the ledger, as a list, in the `finalize` result."""
     documents, patch, result = built
     return documents, patch, {**result, "dangerous_actions": copy.deepcopy(state.get("dangerous_actions", []))}
 
 
-# The per-action rules around the shared build (design 4.4). Each module owns its own table and later tasks fill
+# The per-action rules around the shared build. Each module owns its own table and later tasks fill
 # their entries: this module's, `GOLDFISH_PRE_RULES` and `GATE_PRE_RULES`.
 WORKFLOW_PRE_RULES: dict[str, tuple[PreRule, ...]] = {
     "settings": (_standing_settings, _opt_in_settings, _lightweight_turn_on),
@@ -2224,16 +2223,35 @@ def _opt_in_request(request: dict[str, Any]) -> "tuple[str, int]":
     return request["opt_in_text"], expected
 
 
-def _stale_second_prompt(state: dict[str, Any], expected: int) -> None:
-    """The migration of `expected` is journaled and the project already holds an opt-in: the caller is stale.
+def _stale_second_prompt(project: Path, state: dict[str, Any], text: str, expected: int) -> None:
+    """The migration of `expected` is journaled and the project is at policy 7: refuse a caller that is stale.
 
-    The migration alone writes no `opt_in`; a record means an opt-in finished (the same prompt while lightweight is
-    on replays before this), whether another prompt or the same one after a turn-off.
+    A recorded `opt_in` means an opt-in finished (the same prompt while lightweight is on replays before this),
+    whether another prompt or the same one after a turn-off. Without a record, only the prompt the migration was
+    journaled with may finish it: another prompt would cite words the migration never carried.
     """
     if isinstance(state.get("opt_in"), dict):
         raise WorkspaceConflict(
             f"expected_revision must match current state: expected {expected}, found {state['revision']}"
         )
+    journal = load_json(journal_path(project, f"migrate-policy-r{expected}-7"))
+    recorded = journal.get("documents", {}).get("spec", {}).get("text", "")
+    if f"response: {text.strip()}\nsource: " not in recorded:
+        raise WorkspaceConflict(
+            f"the migration journaled for revision {expected} came from another prompt; send that prompt to "
+            "finish the opt-in, or read the project again"
+        )
+
+
+def _migration_revision(migrated: dict[str, Any]) -> int:
+    """The revision a migration result carries; a journal written by an older tool may lack it."""
+    revision = migrated.get("revision")
+    if type(revision) is not int:
+        raise WorkspaceError(
+            "the opt-in stopped: the migration to policy 7 returned no revision (its journal is from an older "
+            "tool); read the project again and send the opt-in at its current revision"
+        )
+    return revision
 
 
 def _opt_in_migration(project: Path, state: dict[str, Any], text: str, expected: int) -> int:
@@ -2250,7 +2268,7 @@ def _opt_in_migration(project: Path, state: dict[str, Any], text: str, expected:
     if not started and policy != 6:
         raise WorkspaceError(f"an opt-in needs policy_version 6 or 7; this project is at policy {policy}")
     if started and policy == 7:
-        _stale_second_prompt(state, expected)
+        _stale_second_prompt(project, state, text, expected)
     try:
         migrated = migrate_policy_seven(
             project, apply=True, expected_revision=expected, confirm=text,
@@ -2258,13 +2276,11 @@ def _opt_in_migration(project: Path, state: dict[str, Any], text: str, expected:
         )
     except WorkspaceError as error:
         raise WorkspaceError(f"the opt-in stopped: the migration to policy 7 was refused: {error}") from error
-    revision = migrated["revision"]
-    assert type(revision) is int
-    return revision
+    return _migration_revision(migrated)
 
 
 def apply_opt_in(project: Path, request: dict[str, Any]) -> dict[str, Any]:
-    """Turn lightweight on with the prompt that opted in: the one writer of `opt_in` (design 4.3).
+    """Turn lightweight on with the prompt that opted in: the one writer of `opt_in`.
 
     The same prompt again replays and writes nothing. A policy-6 project migrates to policy 7 first, with the
     prompt as its words; then a settings write records the mode, risk `standard` and the opt-in. Both writes are

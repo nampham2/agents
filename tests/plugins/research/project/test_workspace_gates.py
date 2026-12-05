@@ -3608,6 +3608,21 @@ class TestEdges:
         report.write_text('<testsuites><testsuite tests="3" skipped="1"/></testsuites>', encoding="utf-8")
         assert gates._junit(report) == (2, 0, 1)
 
+    @pytest.mark.parametrize("attributes", ['tests="3.0"', 'tests="3" skipped="1.5"'])
+    def test_a_junit_count_that_is_not_a_whole_number_names_the_cause(self, tmp_path: Path, attributes: str) -> None:
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "junit.xml").write_text(
+            f"<testsuites><testsuite {attributes}/></testsuites>", encoding="utf-8"
+        )
+        counted, files, failures = gates._junit_outcome({"id": "tests"}, tmp_path)
+        assert (counted, files) == (0, 0)
+        assert len(failures) == 1 and "tests or skipped attribute is not a whole number" in failures[0], failures
+        assert "wrote no junit report" not in failures[0]
+
+    def test_a_missing_junit_report_keeps_its_message(self, tmp_path: Path) -> None:
+        failures = gates._junit_outcome({"id": "tests"}, tmp_path)[2]
+        assert failures == ["gate-failed: tests tests wrote no junit report, so no test case was counted"]
+
     def test_a_deleted_approved_source_is_reported_as_changed(self, gated: "tuple[Path, Path]") -> None:
         project, repo = gated
         (repo / "AGENTS.md").unlink()

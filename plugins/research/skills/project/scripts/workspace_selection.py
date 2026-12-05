@@ -1,4 +1,4 @@
-"""Changed-scope test selection (design 6.1): which test files a task's changes can reach.
+"""Changed-scope test selection: which test files a task's changes can reach.
 
 The caller classifies the changed paths (`classify_file`) and passes them in, so this module imports nothing from
 `workspace_gates`. Two signals pick a test: its file name holds the changed module's name tokens, and it imports

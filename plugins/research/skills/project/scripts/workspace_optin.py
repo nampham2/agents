@@ -29,7 +29,7 @@ CONFIRMATION_ACTIONS = ("retarget", "settings", "gates", "worktree", "maintenanc
 DANGEROUS_ACTION_LIMIT = 500
 DANGEROUS_UNDO_LIMIT = 2000
 
-# The contracts of the per-action rule tables `workspace_workflows` composes (design 4.4). A pre-rule refuses or
+# The contracts of the per-action rule tables `workspace_workflows` composes. A pre-rule refuses or
 # returns a changed copy of the request; a builder returns the operation or None to defer to the shared build; a
 # post-rule adds to the patch only fields the action may write, and to the result.
 Built: TypeAlias = "tuple[dict[str, str], dict[str, Any] | None, dict[str, Any]]"

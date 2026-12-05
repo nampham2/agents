@@ -1,4 +1,4 @@
-"""The dangerous-action ledger (T08, design 4.6): `workflow dangerous`, `cancel` and the `finalize` section.
+"""The dangerous-action ledger (T08): `workflow dangerous`, `cancel` and the `finalize` section.
 
 At policy 7, in both modes, `workflow dangerous` records one entry of `project.json` `dangerous_actions` (category,
 action, one evidence pointer, undo, the opt-in it stands on in lightweight mode). Lightweight `cancel` names a

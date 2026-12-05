@@ -1,4 +1,4 @@
-"""Policy 7: `options.mode`, the end of `automated`, and `migrate-policy --to 7` (T03, design 4.2).
+"""Policy 7: `options.mode`, the end of `automated`, and `migrate-policy --to 7` (T03).
 
 A new project starts at policy 7 in `normal` mode. `mode` is the one string option; `automated` ends at
 policy 6. `migrate-policy --to 7` moves a policy-6 project to `normal` with the user's words and carries no

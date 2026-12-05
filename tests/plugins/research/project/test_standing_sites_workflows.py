@@ -1,4 +1,4 @@
-"""Standing consent at the workflow sites (T04, design 4.1 sites 1, 2, 5 to 10 and the settings turn-off).
+"""Standing consent at the workflow sites (T04, sites 1, 2, 5 to 10 and the settings turn-off).
 
 Where a workflow action needs the user's words, lightweight mode accepts `{"standing": "<opt-in id>"}`: the
 normalizer stores it as the ordinary `{source, response}` with `source == "standing:<id>"`, and normal mode refuses

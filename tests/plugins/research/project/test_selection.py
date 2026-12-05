@@ -1,4 +1,4 @@
-"""Changed-scope test selection (design 6.1): name tokens, non-hub importers, and the cases that mean `full`."""
+"""Changed-scope test selection: name tokens, non-hub importers, and the cases that mean `full`."""
 
 from __future__ import annotations
 

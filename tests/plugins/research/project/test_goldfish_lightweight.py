@@ -1,4 +1,4 @@
-"""Lightweight reviews and the residual follow-up (T06, design 4.7).
+"""Lightweight reviews and the residual follow-up (T06).
 
 Under standing consent the goldfish close takes only FIX on a Blocker or Major (R-GF2), a waiver of spec,
 planning or diff is refused (R-GF1), a diff gets three rounds and a re-audit cap of 2, and the residual

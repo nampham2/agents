@@ -1,4 +1,4 @@
-"""The lightweight opt-in and standing consent (T03, design 4.3 and 4.4).
+"""The lightweight opt-in and standing consent (T03).
 
 One prompt turns lightweight on, through `start --mode lightweight --opt-in-text` or `workflow settings` with
 `opt_in_text`. The prompt is stored verbatim as `opt_in` with its sha256; a policy-6 project migrates to policy 7
@@ -214,6 +214,25 @@ def test_a_stale_second_prompt_after_the_opt_in_is_the_usual_conflict(six: Path)
     assert _files(six) == before and _stored(six)["opt_in"]["id"] == "optin-1"
 
 
+def test_a_second_prompt_after_the_migration_alone_is_a_conflict_and_writes_nothing(six: Path) -> None:
+    """The migration of prompt A is journaled but no opt-in is written: prompt B must not finish it."""
+    revision = _stored(six)["revision"]
+    wf.migrate_policy_seven(six, apply=True, expected_revision=revision, confirm=PROMPT, source="standing:optin-1")
+    before = _files(six)
+    with pytest.raises(WorkspaceConflict, match=r"the migration journaled for revision \d+ came from another prompt"):
+        opt_in(six, "Another prompt, written before the first one finished.", expected_revision=revision)
+    assert _files(six) == before and "opt_in" not in _stored(six)
+    assert opt_in(six, expected_revision=revision)["opt_in"] == "optin-1"
+    assert _stored(six)["opt_in"]["text"] == PROMPT
+
+
+def test_a_migration_journal_without_a_revision_is_a_clear_refusal(six: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(wf, "migrate_policy_seven", lambda *args, **kwargs: {"applied": True})
+    with pytest.raises(WorkspaceError, match="the migration to policy 7 returned no revision") as caught:
+        opt_in(six)
+    assert not isinstance(caught.value, (KeyError, AssertionError))
+
+
 def test_the_same_prompt_with_the_old_revision_after_a_turn_off_is_stale_too(six: Path) -> None:
     revision = _stored(six)["revision"]
     opt_in(six)
@@ -351,14 +370,15 @@ def test_standing_consent_refusals(light: Path) -> None:
         standing_confirmation(normal, "optin-1")
 
 
-def test_standing_settings_may_only_turn_lightweight_on(light: Path) -> None:
-    result = settings(light, options={"mode": "lightweight"}, confirmation={"standing": "optin-1"})
-    assert result["options"] == {"mode": "lightweight"}
-    assert "source: standing:optin-1\nresponse: standing consent of opt-in optin-1" in _spec(light)
-    with pytest.raises(WorkspaceError, match=r"standing consent can only turn options\.mode lightweight on"):
-        settings(light, review_risk="high", confirmation={"standing": "optin-1"})
+def test_standing_settings_refuse_every_options_change(light: Path) -> None:
+    before = _files(light)
+    refused = r"standing consent can only turn options\.mode lightweight on.*a settings change with standing consent"
+    for fields in ({"options": {"mode": "lightweight"}}, {"options": {"mode": "normal"}}, {"review_risk": "high"}):
+        with pytest.raises(WorkspaceError, match=refused):
+            settings(light, confirmation={"standing": "optin-1"}, **fields)
     with pytest.raises(WorkspaceError, match="written by the tool"):
         settings(light, options={"reports": True}, confirmation={"source": "standing:optin-1", "response": "x"})
+    assert _files(light) == before
 
 
 def test_the_standing_form_is_refused_in_normal_mode_and_plain_confirmations_keep_their_message(seven: Path) -> None:

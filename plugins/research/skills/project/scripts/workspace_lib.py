@@ -3251,7 +3251,7 @@ def _relative_directory(value: object) -> bool:
 
 
 def _validate_gate_scope_keys(command: dict[str, Any], label: str, report: ValidationReport) -> None:
-    """The optional `scope`, `accepts_paths` and `tests_dir` keys of an approved gate command (design 4.8)."""
+    """The optional `scope`, `accepts_paths` and `tests_dir` keys of an approved gate command."""
     if "scope" in command and command["scope"] not in ("changed", "full"):
         report.errors.append(f"project: {label}: scope must be changed or full")
     if "accepts_paths" in command and type(command["accepts_paths"]) is not bool:

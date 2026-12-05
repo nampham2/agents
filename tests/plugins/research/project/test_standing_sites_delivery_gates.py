@@ -1,4 +1,4 @@
-"""Standing consent at the delivery and gates input sites (T05, design 4.1 sites 12-16 and 21-23, 4.4).
+"""Standing consent at the delivery and gates input sites (T05, sites 12-16 and 21-23).
 
 In a lightweight project each site takes `confirmation: {"standing": "<opt-in id>"}` where the user's words would go,
 and stores an ordinary record whose source is `standing:<id>`. In a normal-mode project the form is refused (R-STD1),
@@ -9,6 +9,7 @@ at every site and without writing anything.
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -152,9 +153,19 @@ def site_16_merge(tmp_path: Path, light: bool) -> Env:
 # --- gates sites --------------------------------------------------------------------------------------------
 
 
+REPOSITORY_FILES = {
+    "README.md": "hello\n",
+    "src/app.py": "def f():\n    return 1\n",
+    "app.py": "x = 1\n",
+    "NOTES.md": "n\n",
+    # The discovery reads the commands the three gate kinds are approved from.
+    "AGENTS.md": f"```bash\nruff check .\nty check .\n{shlex.join(TESTS['argv'])}\n```\n",
+}
+
+
 def _gates(tmp_path: Path, light: bool) -> Path:
     with patch.object(lib, "NEW_PROJECT_POLICY", None):  # a PLANNING project, moved to policy 7 below
-        project = make_project(tmp_path, make_repo(tmp_path))
+        project = make_project(tmp_path, make_repo(tmp_path, REPOSITORY_FILES))
     _rewrite(project, 7)
     for task_id in ("T01", "T02"):
         _set(project, task_id, spec_refs=[HEADING])
@@ -312,3 +323,84 @@ def test_a_standing_waiver_without_a_kinds_list_gets_the_usual_refusal(tmp_path:
     project = _gates(tmp_path, True)
     with pytest.raises(WorkspaceError, match="kinds must be a non-empty list"):
         _gate(project, "waive", kinds="types", reason="no checker")(STANDING)
+
+
+# --- R-GATE6: a standing approval only extends a command the repository names ------------------------------------
+
+STANDING_COMMANDS = (
+    "a standing confirmation can only approve a command that extends one the repository discovery lists for its "
+    "kind, or the command already approved under its id; any other command needs the user's words"
+)
+COVERED = [*TESTS["argv"], "--cov=plugins/research/skills/project/scripts"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        {"id": "lint", "kind": "lint", "argv": ["true"]},
+        {"id": "types", "kind": "types", "argv": ["true"]},
+        {"id": "tests", "kind": "tests", "argv": ["true"]},
+        {"id": "tests", "kind": "tests", "argv": ["true", "pytest"]},
+        {"id": "lint", "kind": "lint", "argv": ["true", "ruff", "check", "."]},
+        {"id": "lint", "kind": "types", "argv": ["ruff", "check", "."]},
+    ],
+    ids=["lint", "types", "tests", "tests-with-pytest-word", "lint-prefixed", "kind-of-another"],
+)
+def test_a_standing_approval_of_a_masking_command_is_refused(tmp_path: Path, command: dict[str, Any]) -> None:
+    project = _gates(tmp_path, True)
+    before = _bytes(project)
+    with pytest.raises(WorkspaceError, match=STANDING_COMMANDS):
+        _gate(project, "approve", commands=[command])(STANDING)
+    assert _bytes(project) == before
+
+
+def test_a_standing_approval_that_extends_a_candidate_is_accepted(tmp_path: Path) -> None:
+    project = _gates(tmp_path, True)
+    extended = {**TESTS, "argv": COVERED}
+    _gate(project, "approve", commands=[LINT, TYPES, extended])(STANDING)
+    stored = {item["id"]: item["argv"] for item in _state(project)["gates"]["commands"]}
+    assert stored == {"lint": LINT["argv"], "types": TYPES["argv"], "tests": COVERED}
+
+
+def test_a_standing_replacement_of_a_real_command_by_true_is_refused(tmp_path: Path) -> None:
+    project = _gates(tmp_path, True)
+    _gate(project, "approve", commands=[LINT, TYPES, TESTS])(STANDING)
+    before = _bytes(project)
+    with pytest.raises(WorkspaceError, match=STANDING_COMMANDS):
+        _gate(project, "approve", commands=[{"id": "lint", "kind": "lint", "argv": ["true"]}])(STANDING)
+    assert _bytes(project) == before
+
+
+def test_a_standing_replacement_extends_the_command_the_user_approved(tmp_path: Path) -> None:
+    project = _gates(tmp_path, True)
+    own = {"id": "lint", "kind": "lint", "argv": ["flake8", "src"]}
+    _gate(project, "approve", commands=[own, TYPES, TESTS])(USER)
+    with pytest.raises(WorkspaceError, match=STANDING_COMMANDS):
+        _gate(project, "approve", commands=[{**own, "argv": ["flake8", "app.py"]}])(STANDING)
+    _gate(project, "approve", commands=[{**own, "argv": ["flake8", "src", "--select", "E"]}])(STANDING)
+    assert _state(project)["gates"]["commands"][0]["argv"] == ["flake8", "src", "--select", "E"]
+
+
+@pytest.mark.parametrize("light", [True, False], ids=["lightweight", "normal"])
+def test_the_users_own_words_approve_any_command(tmp_path: Path, light: bool) -> None:
+    project = _gates(tmp_path, light)
+    mask = {"id": "lint", "kind": "lint", "argv": ["true"]}
+    _gate(project, "approve", commands=[mask, TYPES, TESTS])(USER)
+    assert _state(project)["gates"]["commands"][0]["argv"] == ["true"]
+
+
+@pytest.mark.parametrize("commands", ["lint", [], ["lint"], [{"id": "lint"}]], ids=["text", "empty", "bare", "open"])
+def test_a_standing_approval_of_a_malformed_list_gets_the_usual_refusal(tmp_path: Path, commands: Any) -> None:
+    project = _gates(tmp_path, True)
+    with pytest.raises(WorkspaceError) as caught:
+        _gate(project, "approve", commands=commands)(STANDING)
+    assert STANDING_COMMANDS not in str(caught.value)
+
+
+def test_a_standing_approval_without_a_repository_gets_the_usual_refusal(tmp_path: Path) -> None:
+    project = _gates(tmp_path, True)
+    state = _state(project)
+    state["worktrees"] = [worktree_entry(tmp_path, kind="none", repository=None, branch=None, base_commit=None)]
+    (project / "project.json").write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    with pytest.raises(WorkspaceError, match="gates-no-repository"):
+        _gate(project, "approve", commands=[LINT])(STANDING)

@@ -261,7 +261,7 @@ def _stdin(text: str) -> io.StringIO:
 
 
 class NotedRunAndOperationTests(_Fixture):
-    """`run` and `operation` ride on the line of the call that produced them (design 3.5)."""
+    """`run` and `operation` ride on the line of the call that produced them."""
 
     def _workflow(self, project: Path, action: str, request: dict[str, Any]) -> tuple[int, dict[str, object]]:
         with patch("sys.stdin", new=_stdin(json.dumps(request))):

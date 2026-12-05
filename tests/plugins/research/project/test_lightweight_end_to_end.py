@@ -1,4 +1,4 @@
-"""A lightweight project from `start --create --mode lightweight --opt-in-text` to DONE (T12, design 5 and 10).
+"""A lightweight project from `start --create --mode lightweight --opt-in-text` to DONE (T12).
 
 One prompt opts in. After it the agent records every decision itself: each place that would ask the user takes
 `{"standing": "optin-1"}`, the tool stores an ordinary record whose source is `standing:optin-1`, and no step stops
@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -36,11 +37,11 @@ from workspace_workflows import workflow
 
 from tests.plugins.research.project.test_delivery import fetched
 from tests.plugins.research.project.test_gate_scope import FILES as CODE_FILES
-from tests.plugins.research.project.test_gate_scope import LINT, MARKED, TYPES
+from tests.plugins.research.project.test_gate_scope import MARKED
 from tests.plugins.research.project.test_lifecycle_commands import request
 from tests.plugins.research.project.test_lightweight_opt_in import PROMPT
 from tests.plugins.research.project.test_workflow_automation import fill_spec
-from tests.plugins.research.project.test_workspace_gates import make_repo
+from tests.plugins.research.project.test_workspace_gates import OK, PYTEST, make_repo
 from tests.plugins.research.project.test_worktrees import REFLECTION, add_worktree, git
 
 STANDING = {"standing": "optin-1"}
@@ -86,6 +87,13 @@ def sources(project: Path) -> dict[str, bytes]:
             if (project / name).exists()}
 
 
+# Under standing consent a gate command must extend one the repository names, so the stub commands (which run and
+# pass) end in the tool name that makes the discovery classify them.
+LINT = {"id": "lint", "kind": "lint", "argv": [*OK, "flake8"]}
+TYPES = {"id": "types", "kind": "types", "argv": [*OK, "mypy"]}
+AGENTS = "```bash\n" + "\n".join(shlex.join(command) for command in (LINT["argv"], TYPES["argv"], PYTEST)) + "\n```\n"
+
+
 class World:
     """One scratch repository with a bare `origin`, stub `gh` and `glab` first on PATH, and one project.
 
@@ -107,7 +115,7 @@ class World:
         for name, text in (("gh", GH), ("glab", GLAB)):
             (self.bin / name).write_text(text, encoding="utf-8")
             (self.bin / name).chmod(stat.S_IRWXU)
-        self.repo = make_repo(root, CODE_FILES)
+        self.repo = make_repo(root, {**CODE_FILES, "AGENTS.md": AGENTS})
         self.bare = root / "origin.git"
         git(root, "init", "-q", "--bare", "-b", "main", str(self.bare))
         git(self.repo, "remote", "add", "origin", "https://github.com/o/r.git")

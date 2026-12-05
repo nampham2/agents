@@ -593,7 +593,7 @@ def _capped_outcome(
     changed: bool,
     outcome: str,
 ) -> str:
-    """The lightweight diff cap, applied after `_close_outcome` has validated the close (design 4.7).
+    """The lightweight diff cap, applied after `_close_outcome` has validated the close.
 
     A diff gets three rounds: a second round that still moves the diff, with an accepted residual, asks for a
     third, and the third closes as the residual it is. Normal mode, other targets and other depths pass through.
@@ -689,7 +689,7 @@ def _no_waiver_rule(project: Path, state: "dict[str, Any]", request: "dict[str, 
     return request
 
 
-# The `goldfish` rules of lightweight mode, run before the operation on the locked state (design 4.4 and 4.7).
+# The `goldfish` rules of lightweight mode, run before the operation on the locked state.
 # `workspace_workflows` composes this table into its own.
 GOLDFISH_PRE_RULES: dict[str, tuple[PreRule, ...]] = {"goldfish": (_no_waiver_rule, _fix_only_rule)}
 
