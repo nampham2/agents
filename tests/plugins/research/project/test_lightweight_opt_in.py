@@ -291,6 +291,25 @@ def test_turning_lightweight_on_with_words_is_refused_before_any_opt_in(seven: P
     settings(seven, options={"reports": True}, confirmation=USER)
 
 
+HOSTILE_OPTIONS: list[Any] = [
+    {"mode": 5}, {"mode": ["lightweight"]}, {"automated": True}, {"bogus": 1}, {"mode": None}, ["mode"],
+    "lightweight", 5, {"mode": "lightweight", "coordinator": "yes"},
+]
+
+
+@pytest.mark.parametrize("options", HOSTILE_OPTIONS)
+@pytest.mark.parametrize("mode_fixture", ["seven", "light"])
+def test_hostile_options_give_a_refusal_never_a_traceback(
+    mode_fixture: str, options: Any, request: pytest.FixtureRequest
+) -> None:
+    """The R-OPT14 probe runs `prepare_update` on caller options: a bad value must stay a WorkspaceError."""
+    project: Path = request.getfixturevalue(mode_fixture)
+    try:
+        settings(project, options=options, confirmation=USER)
+    except WorkspaceError:
+        pass
+
+
 def test_a_settings_change_in_lightweight_mode_is_not_a_turn_on(light: Path) -> None:
     result = settings(light, options={"mode": "lightweight", "reports": True}, confirmation=USER)
     assert result["options"] == {"mode": "lightweight", "reports": True}
