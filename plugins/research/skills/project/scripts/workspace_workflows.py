@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,7 @@ from workspace_evidence import evidence_rows_by_id, selectable_evidence_row
 from workspace_fields import (
     ACTION_NESTED,
     CONSEQUENTIAL_KINDS,
+    DANGEROUS_CATEGORIES,
     DECIDE_AGENT_REQUIRED,
     DECIDE_FIELDS,
     DECIDE_REQUIRED,
@@ -77,8 +79,9 @@ from workspace_fields import (
     NESTED_INPUTS,
     NESTED_REQUIRED,
 )
-from workspace_gates import gates_change, gates_discover, gates_run
+from workspace_gates import GATE_PRE_RULES, gates_change, gates_discover, gates_run
 from workspace_goldfish import (
+    GOLDFISH_PRE_RULES,
     OPERATION_FIELDS,
     OPERATION_REQUIRED,
     OPERATIONS,
@@ -114,6 +117,7 @@ from workspace_lib import (
     automated_enabled,
     check_state_candidate,
     confirmation_marker,
+    decision_mode_enabled,
     delivery_rules,
     document_conflict_message,
     document_sha256,
@@ -129,6 +133,7 @@ from workspace_lib import (
     now_iso,
     options_errors,
     planning_path,
+    project_mode,
     project_options,
     proposal_digest,
     proposal_marker,
@@ -143,7 +148,23 @@ from workspace_lib import (
 )
 from workspace_occupancy import _query
 from workspace_operations import _task, migration_plan, research_task_conflicts, rules_diff, target_conflicts
+from workspace_optin import (
+    DANGEROUS_ACTION_LIMIT,
+    DANGEROUS_UNDO_LIMIT,
+    STANDING_PREFIX,
+    Builder,
+    Built,
+    PostRule,
+    PreRule,
+    marker_safe_errors,
+    next_opt_in_id,
+    normalize_standing_forms,
+    opt_in_record,
+    standing_confirmation,
+    text_sha256,
+)
 from workspace_session import (
+    DELETE,
     EXHAUSTED_DETAIL,
     _headings,
     _load_state,
@@ -162,10 +183,10 @@ FIELDS = {
     "round": {"sections", "decisions", "planning", "architecture", "continuation"},
     "confirm": {
         "kind", "proposal_sha256", "requirements_sha256", "planning_sha256", "architecture_sha256", "review_id",
-        "response", "source", "scope", "continuation", "delivery_target",
+        "response", "source", "scope", "continuation", "delivery_target", "standing",
     },
     "retarget": {"delivery_target", "reason", "confirmation"},
-    "settings": {"review_risk", "review_fallback", "options", "confirmation"},
+    "settings": {"review_risk", "review_fallback", "options", "confirmation", "opt_in_text"},
     "gates": {"operation", "commands", "remove", "confirmation", "reason", "kinds"},
     "correct": {"task", "replacement", "reason", "continuation"},
     "reconcile": {"patch", "decision", "continuation"},
@@ -179,8 +200,9 @@ FIELDS = {
     "finalize": {"reflection", "continuation"},
     "report": {"sections", "graph"},
     "maintenance": {"tasks", "reason", "continuation", "confirmation"},
-    "cancel": {"tasks", "reason", "continuation", "confirmation"},
+    "cancel": {"tasks", "reason", "continuation", "confirmation", "dangerous_id"},
     "decide": set(DECIDE_FIELDS),
+    "dangerous": {"category", "action", "evidence", "undo"},
     "assess": {"topic", "disposition", "reason", "application"},
     "worktree": {
         "operation", "kind", "role", "repository", "path", "branch", "confirmation", "decision", "continuation",
@@ -258,13 +280,15 @@ DECIDE_REQUIRED_BY = {
     "by=user": frozenset({"confirmation", "options"}),
     **{f"by=user,kind={kind}": frozenset({"confirmation"}) for kind in DECISION_CHOICES},
 }
+# The ledger of dangerous actions (policy 7): every key of a `workflow dangerous` request is needed.
+DANGEROUS_REQUIRED = frozenset({"category", "action", "evidence", "undo"})
 # P5: what a BLOCKED task waits for; no operation, no variants and no clear (leaving BLOCKED ends it).
 WAIT_REQUIRED = frozenset({"task", "on"})
 ALWAYS_REQUIRED = {
     "confirm": CONFIRM_REQUIRED, "worktree": WORKTREE_REQUIRED, "goldfish": GOLDFISH_REQUIRED,
     "retarget": RETARGET_REQUIRED, "settings": SETTINGS_REQUIRED, "gates": GATES_REQUIRED,
     "worker-event": WORKER_EVENT_REQUIRED, "effect": EFFECT_REQUIRED, "wait": WAIT_REQUIRED,
-    "decide": DECIDE_REQUIRED,
+    "decide": DECIDE_REQUIRED, "dangerous": DANGEROUS_REQUIRED,
 }
 REQUIRED_BY = {
     "confirm": CONFIRM_REQUIRED_BY, "worktree": WORKTREE_REQUIRED_BY, "goldfish": GOLDFISH_REQUIRED_BY,
@@ -626,6 +650,19 @@ REMOVE_REFUSED = (
 )
 
 
+REMOVE_REFUSED_LIGHTWEIGHT = (
+    "worktree close: recording remove is refused in lightweight mode. Removing a worktree is the user's own step: "
+    "the tool does not run `git worktree remove`, it only refuses this record. Record keep with "
+    '{"standing": "<opt-in id>"}, or stop for the user: turn lightweight off with \'workflow settings\' and the '
+    "user's words, then record remove with their confirmation"
+)
+
+
+def _remove_refusal(state: dict[str, Any]) -> str:
+    """The refusal text of a `remove` record: the lightweight one at policy 7, else the policy-6 text."""
+    return REMOVE_REFUSED_LIGHTWEIGHT if project_mode(state) == "lightweight" else REMOVE_REFUSED
+
+
 def _below(base: str, directory: str) -> "Path | None":
     """`directory` relative to `base` when it is `base` or lies below it (by path parts, not by prefix)."""
     try:
@@ -815,8 +852,8 @@ def _close_worktree(
     decision = request.get("decision")
     if decision not in ("keep", "accept_dirty", "remove"):
         raise WorkspaceError("worktree decision must be keep, accept_dirty or remove")
-    if decision == "remove" and automated_enabled(state):
-        raise WorkspaceError(REMOVE_REFUSED)
+    if decision == "remove" and decision_mode_enabled(state):
+        raise WorkspaceError(_remove_refusal(state))
     entry = _closing_entry(state, worktrees, path, decision, gate)
     superseded = copy.deepcopy(entry["closure"]) if entry["status"] == "kept" else None
     seen = worktree_observation(Path(path))
@@ -1055,6 +1092,57 @@ def _settings(state: dict[str, Any], request: dict[str, Any]) -> "tuple[dict[str
     return patch, body, outcome
 
 
+MIGRATE_SOURCE = "migrate-policy --confirm"
+LIGHTWEIGHT_ON = {"mode": "lightweight"}
+STANDING_SETTINGS = (
+    "a settings change with standing consent is refused; turning lightweight on needs opt_in_text, anything else "
+    "needs the user's words"
+)
+
+
+def _standing_settings(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """Refuse every settings change under standing consent. The standing form needs lightweight on already, so a
+    turn-on can only come with `opt_in_text`, and any other change needs the user's words."""
+    confirmation = request.get("confirmation")
+    source = confirmation.get("source") if isinstance(confirmation, dict) else None
+    if isinstance(source, str) and source.startswith(STANDING_PREFIX):
+        raise WorkspaceError(STANDING_SETTINGS)
+    return request
+
+
+OPT_IN_AGAIN = (
+    "turning options.mode lightweight on needs a new opt-in prompt: send workflow settings with opt_in_text, the "
+    "prompt that opted in; the words of an earlier opt-in do not carry over"
+)
+
+
+def _lightweight_turn_on(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-OPT14: a settings request that turns lightweight on from another mode needs `opt_in_text`."""
+    options = request.get("options")
+    if "opt_in_text" in request or not isinstance(options, dict) or project_mode(state) == "lightweight":
+        return request
+    if project_mode(prepare_update(state, {"options": options}, internal=True)) == "lightweight":
+        raise WorkspaceError(OPT_IN_AGAIN)
+    return request
+
+
+def _opt_in_settings(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """A routed opt-in: risk `standard`, and the prompt as the user's words, cited under the next opt-in id."""
+    if "opt_in_text" not in request:
+        return request
+    confirmation = {"source": f"{STANDING_PREFIX}{next_opt_in_id(state)}", "response": request["opt_in_text"]}
+    return {**request, "review_risk": "standard", "confirmation": confirmation}
+
+
+def _opt_in_record(project: Path, state: dict[str, Any], request: dict[str, Any], built: Built) -> Built:
+    """A routed opt-in also writes the `opt_in` record and names it in the result."""
+    if "opt_in_text" not in request:
+        return built
+    documents, patch, result = built
+    record = opt_in_record(state, request["opt_in_text"], now_iso())
+    return documents, {**(patch or {}), "opt_in": record}, {**result, "opt_in": record["id"]}
+
+
 DECIDE_KIND = re.compile(r"[a-z][a-z0-9-]{0,39}")
 AGENT_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 EVIDENCE_RECORD = re.compile(r"ev-[0-9a-f]{32}")
@@ -1063,7 +1151,7 @@ DECIDE_EVIDENCE_RULE = (
     "evidence must be a list of 1 to 20 pointers: an evidence record ID (ev-<32 hex>) or a file of this project, "
     "optionally with #<anchor>; every agent round needs at least one"
 )
-# The caps of a stored record (design section 4.5, Growth); `decide` alone applies them to a confirmation.
+# The caps of a stored record, so a record cannot grow without bound; `decide` alone applies them to a confirmation.
 DECIDE_CONFIRMATION_CAPS = {"source": 200, "response": 2000}
 
 
@@ -1264,6 +1352,182 @@ def _decide(
             rounds=MAX_EVIDENCE_ROUNDS, items=f"{kind} for {subject}: {listed}"
         )
     return documents, patch, result
+
+
+LIGHTWEIGHT_KINDS = ("task-change", "replan", "task-accept", "project-close")
+DECIDE_NORMAL_MODE = (
+    "decide at policy 7 records the agent's judgment in lightweight mode only; this project is in normal mode, "
+    "where the choice is the user's: ask them, or turn lightweight on with an opt-in"
+)
+DECIDE_BY_AGENT = (
+    "lightweight decide records the agent's own judgment: by must be agent; the user's words go through the "
+    "confirmation sites, never through decide"
+)
+DECIDE_KINDS = (
+    "lightweight decide takes kind " + ", ".join(LIGHTWEIGHT_KINDS[:-1]) + " or " + LIGHTWEIGHT_KINDS[-1]
+)
+DECIDE_NO_ASSESSOR = "lightweight decide takes no assessor; the agent rates its own confidence"
+DECIDE_NO_CONFIRMATION = "an agent record carries no confirmation; the user's words go in a by user answer"
+
+
+def _decision_subject(state: dict[str, Any], request: dict[str, Any]) -> "tuple[Any, dict[str, Any]]":
+    """The subject of a decision and the tasks by id; refused when it is unknown or already finished."""
+    subject = request.get("subject")
+    tasks = {task["id"]: task for task in state["tasks"]}
+    if subject != "project" and (not isinstance(subject, str) or subject not in tasks):
+        raise WorkspaceError("subject must be a task ID of this project or 'project'")
+    if subject != "project" and tasks[subject]["status"] in ("DONE", "SKIPPED"):
+        raise WorkspaceError(
+            f"subject {subject} is {tasks[subject]['status']}; a decision about a finished or skipped task has "
+            "nothing left to decide"
+        )
+    return subject, tasks
+
+
+def _decision_options(kind: str, subject: Any, request: dict[str, Any]) -> list[str]:
+    """The options of a decision: the closed pair of a gate kind, else 2 to 8 distinct one-line strings."""
+    pair = DECISION_CHOICES.get(kind)
+    if pair is None:
+        given = request.get("options")
+        if not (
+            isinstance(given, list) and 2 <= len(given) <= 8 and all(_one_line(item, 80) for item in given)
+            and len(set(given)) == len(given)
+        ):
+            raise WorkspaceError("options must be a list of 2 to 8 distinct one-line strings of at most 80 characters")
+        return list(given)
+    if (kind == "project-close") != (subject == "project"):
+        expected = "'project'" if kind == "project-close" else "a task ID"
+        raise WorkspaceError(f"kind {kind} takes {expected} as subject")
+    given = request.get("options", list(pair))
+    if not isinstance(given, list) or len(given) != 2 or set(given) != set(pair):
+        raise WorkspaceError(f"kind {kind} takes the options {pair[0]} and {pair[1]}; a gate reads no other choice")
+    return list(pair)
+
+
+def _decision_choice(
+    state: dict[str, Any], request: dict[str, Any]
+) -> "tuple[str, Any, list[str], Any, dict[str, Any]]":
+    """The kind, subject, options and choice of an agent decision, and the tasks by id, with `_decide`'s refusals.
+
+    A copy of the checks in `_decide` (which is too complex to split), in the same order and with the same texts; a
+    parity test runs both on the same malformed requests.
+    """
+    kind = request.get("kind")
+    if not isinstance(kind, str) or DECIDE_KIND.fullmatch(kind) is None:
+        raise WorkspaceError("kind must be lowercase letters, digits and hyphens, at most 40 characters")
+    subject, tasks = _decision_subject(state, request)
+    options = _decision_options(kind, subject, request)
+    choice = request.get("choice")
+    if choice not in options:
+        raise WorkspaceError("choice must be one of options")
+    unfinished = [task for task in state["tasks"] if task["status"] not in ("DONE", "SKIPPED")]
+    if kind == "project-close" and unfinished:
+        raise WorkspaceError(
+            "project-close is refused while a task is not terminal: "
+            + ", ".join(f"{task['id']} {task['status']}" for task in unfinished)
+        )
+    return kind, subject, options, choice, tasks
+
+
+def _lightweight_request(request: dict[str, Any]) -> None:
+    """R-DEC2 to R-DEC4: the shape of a lightweight decide request, before any state is read."""
+    if request.get("by") != "agent":
+        raise WorkspaceError(DECIDE_BY_AGENT)
+    if request.get("kind") not in LIGHTWEIGHT_KINDS:
+        raise WorkspaceError(DECIDE_KINDS)
+    if "assessor" in request:
+        raise WorkspaceError(DECIDE_NO_ASSESSOR)
+    if "confirmation" in request:
+        raise WorkspaceError(DECIDE_NO_CONFIRMATION)
+
+
+def _agent_judgment(project: Path, request: dict[str, Any]) -> "tuple[list[str], Any, str]":
+    """The evidence pointers, the self-rated confidence and the proposer of an agent record."""
+    evidence = _evidence_pointers(project, request.get("evidence"))
+    rated = request.get("confidence")
+    if isinstance(rated, bool) or not isinstance(rated, int | float) or not 0 <= rated <= 1:
+        raise WorkspaceError("confidence must be a number from 0 to 1")
+    return evidence, rated, _agent_label(request, "proposer")
+
+
+def _standing_id(state: dict[str, Any]) -> str:
+    """The opt-in id a lightweight record cites, after the standing check (a malformed opt-in refuses here)."""
+    record = state.get("opt_in")
+    identity = record.get("id") if isinstance(record, dict) else None
+    standing_confirmation(state, identity)
+    return str(identity)
+
+
+def _lightweight_judged(state: dict[str, Any], subject: Any, tasks: dict[str, Any]) -> dict[str, Any]:
+    """What a lightweight record judged: the project's size and reopens, or the task's assignment, and the opt-in."""
+    standing = _standing_id(state)
+    if subject == "project":
+        return {"task_count": len(state["tasks"]), "reopens": mode_counter_values(state)[1], "standing": standing}
+    return {"assignment_counter": tasks[subject].get("assignment_counter"), "standing": standing}
+
+
+def _decide_by_mode(project: Path, action: str, request: dict[str, Any], state: dict[str, Any]) -> "Built | None":
+    """`decide` at policy 7: refused in normal mode, the agent's own record in lightweight mode.
+
+    Below policy 7 it returns None and the shared build keeps the automated path.
+    """
+    if delivery_rules(state).policy < 7:
+        return None
+    if project_mode(state) != "lightweight":
+        raise WorkspaceError(DECIDE_NORMAL_MODE)
+    _lightweight_request(request)
+    kind, subject, options, choice, tasks = _decision_choice(state, request)
+    evidence, confidence, proposer = _agent_judgment(project, request)
+    record = {
+        "id": request["id"], "kind": kind, "subject": subject, "options": options, "choice": choice,
+        "evidence": evidence, "confidence": confidence, "proposer": proposer, "assessor": None, "round": None,
+        "outcome": "decision", "recorded": now_iso(), "confirmation": None, "revision": state["revision"],
+        "judged": _lightweight_judged(state, subject, tasks), "automated_off": mode_counter_values(state)[0],
+    }
+    patch = {"automated_decisions": [*state.get("automated_decisions", []), record]}
+    return {}, patch, {"decision": record, "outcome": "decision", "round": None}
+
+
+DANGEROUS_POLICY = (
+    "workflow dangerous needs policy_version 7; this project is at policy {policy}. Run migrate-policy --to 7"
+)
+DANGEROUS_CATEGORY = "category must be one of: " + ", ".join(DANGEROUS_CATEGORIES)
+DANGEROUS_UNDO = "undo must say how to reverse the action; send the steps that undo it, not blank text"
+
+
+def _dangerous_text(value: object, key: str, limit: int) -> str:
+    """R-DNG3 and R-DNG4: the `action` or `undo` text of a ledger entry: not blank, no marker, no heading, in limit."""
+    if key == "undo" and not (isinstance(value, str) and value.strip()):
+        raise WorkspaceError(DANGEROUS_UNDO)
+    errors = marker_safe_errors(value, key)
+    if errors:
+        raise WorkspaceError(errors[0])
+    text = str(value)
+    if len(text) > limit:
+        raise WorkspaceError(f"{key} must be at most {limit} characters")
+    return text
+
+
+def _dangerous(project: Path, action: str, request: dict[str, Any], state: dict[str, Any]) -> "Built | None":
+    """`workflow dangerous`: one entry of the `dangerous_actions` ledger, in both modes at policy 7.
+
+    Refused below policy 7 (R-DNG1), for an unknown category (R-DNG2), a blank undo (R-DNG3), text that could forge
+    a marker or a heading (R-DNG4) and an evidence pointer that does not resolve.
+    """
+    policy = delivery_rules(state).policy
+    if policy < 7:
+        raise WorkspaceError(DANGEROUS_POLICY.format(policy=policy))
+    if request["category"] not in DANGEROUS_CATEGORIES:
+        raise WorkspaceError(DANGEROUS_CATEGORY)
+    entry = {
+        "id": request["id"], "category": request["category"],
+        "action": _dangerous_text(request["action"], "action", DANGEROUS_ACTION_LIMIT),
+        "evidence": "", "undo": _dangerous_text(request["undo"], "undo", DANGEROUS_UNDO_LIMIT),
+        "recorded_at": now_iso(), "revision": state["revision"],
+        "standing": _standing_id(state) if project_mode(state) == "lightweight" else None,
+    }
+    entry["evidence"] = _evidence_pointers(project, [request["evidence"]])[0]
+    return {}, {"dangerous_actions": [*state.get("dangerous_actions", []), entry]}, {"dangerous": entry}
 
 
 def _round_texts(project: Path) -> dict[str, str]:
@@ -1690,40 +1954,22 @@ def _migrate_policy(
     project: Path, target: object, apply: bool, expected_revision: "int | None", confirm: "str | None"
 ) -> dict[str, Any]:
     state = _load_state(project)
+    words, revision = _apply_words(apply, expected_revision, confirm)
     if not apply:
-        if expected_revision is not None or confirm is not None:
-            raise WorkspaceError("--expected-revision and --confirm are read only with --apply; add --apply to write")
         return {**migration_plan(state, target), "applied": False, "revision": state["revision"]}
-    words = confirm.strip() if isinstance(confirm, str) else ""
-    if not words:
-        raise WorkspaceError("apply needs --confirm with the user's words approving the migration")
-    if expected_revision is None:
-        raise WorkspaceError("apply needs --expected-revision, the revision the preview was read at")
     if not isinstance(target, str) or target not in DELIVERY_TARGETS:
         raise WorkspaceError(f"target must be one of: {', '.join(DELIVERY_TARGETS)}")
-    operation_id = f"migrate-policy-r{expected_revision}-{target}"
-    stored = journal_path(project, operation_id)
-    # A retry has the journal's own spec token: the first run changed spec.md, and the journal's signature
-    # covers the request, so a fresh token would read as different input.
-    token = snapshot(document_path(project, "spec"))[1]
-    if stored.exists():
-        token = load_json(stored).get("documents", {}).get("spec", {}).get("before", token)
-    plan = None if stored.exists() else migration_plan(state, target)
-    request: dict[str, Any] = {
-        "id": operation_id,
-        "expected_revision": expected_revision,
-        "tokens": {"spec": token},
-        "delivery_target": target,
-        "confirmation": {"source": "migrate-policy --confirm", "response": words},
-    }
+    operation_id = f"migrate-policy-r{revision}-{target}"
+    # A retry finishes or replays its journal, so the plan is checked only when no journal exists yet.
+    plan = None if journal_path(project, operation_id).exists() else migration_plan(state, target)
 
-    def build(current: dict[str, Any]) -> tuple[dict[str, str], dict[str, Any], dict[str, Any]]:
+    def build(request: dict[str, Any], current: dict[str, Any]) -> Built:
         fresh = plan if plan is not None else migration_plan(current, target)
         body = _policy_body(
             f"kind: migrate-policy\nfrom: policy {fresh['from_policy']}\nto: policy 2\n"
             f"delivery_target: {fresh['delivery_target']}",
             words,
-            "migrate-policy --confirm",
+            MIGRATE_SOURCE,
             fresh,
             "unsatisfied: " + ("; ".join(fresh["unsatisfied"]) or "none"),
         )
@@ -1731,12 +1977,351 @@ def _migrate_policy(
         documents = {"spec": _entry(spec, operation_id, body, decision=True)}
         return documents, {"policy_version": 2, "delivery_target": fresh["delivery_target"]}, {**fresh, "applied": True}
 
-    return run_operation(project, "migrate_policy", request, build)
+    fields = {"delivery_target": target, "confirmation": {"source": MIGRATE_SOURCE, "response": words}}
+    return _journaled_write(project, "migrate_policy", operation_id, revision, fields, build)
+
+
+def _compose(*tables: "dict[str, tuple[Any, ...]]") -> "dict[str, tuple[Any, ...]]":
+    """One rule table from the tables of the modules that own the rules, in order, per action."""
+    composed: dict[str, tuple[Any, ...]] = {}
+    for table in tables:
+        for action, rules in table.items():
+            composed[action] = (*composed.get(action, ()), *rules)
+    return composed
+
+
+LIGHTWEIGHT_WORDS = (
+    "workflow cancel and maintenance need the user's consent in lightweight mode: send confirmation with "
+    '{"standing": "<opt-in id>"} (the standing consent) or the user\'s words'
+)
+
+
+def _lightweight_confirmation(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-LW1: `cancel` and `maintenance` in lightweight mode carry a confirmation (the standing form is normalized)."""
+    if project_mode(state) == "lightweight" and "confirmation" not in request:
+        raise WorkspaceError(LIGHTWEIGHT_WORDS)
+    return request
+
+
+def _turn_off_counter(project: Path, state: dict[str, Any], request: dict[str, Any], built: Built) -> Built:
+    """Turning lightweight off ends the decision window: `mode_counters.automated_off` + 1."""
+    documents, patch, result = built
+    if patch is None or "options" not in patch or project_mode(state) != "lightweight":
+        return built
+    if project_mode(prepare_update(state, {"options": patch["options"]}, internal=True)) == "lightweight":
+        return built
+    off, reopens = mode_counter_values(state)
+    return documents, {**patch, "mode_counters": {"automated_off": off + 1, "reopens": reopens}}, result
+
+
+DANGEROUS_CANCEL = (
+    "workflow cancel needs dangerous_id naming a 'scope' entry of the dangerous-action ledger: record the "
+    "cancellation with workflow dangerous (category scope) first, then send its id as dangerous_id"
+)
+DANGEROUS_CALLER = (
+    "the ledger is written by the tool: remove continuation.dangerous_actions; record each dangerous action with "
+    "workflow dangerous and finalize renders them"
+)
+
+
+def _cancel_dangerous(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-DNG5: lightweight `cancel` needs `dangerous_id` naming a `scope` ledger entry; one given elsewhere must too."""
+    if "dangerous_id" not in request and project_mode(state) != "lightweight":
+        return request
+    named = request.get("dangerous_id")
+    if not any(entry["id"] == named and entry["category"] == "scope" for entry in state.get("dangerous_actions", [])):
+        raise WorkspaceError(DANGEROUS_CANCEL)
+    return request
+
+
+def _ledger_bullet(entry: dict[str, Any]) -> str:
+    """One handover line of a ledger entry: what was done, its evidence, how to undo it, and what it stood on."""
+    standing = f", standing {entry['standing']}" if entry["standing"] else ""
+    words = {key: " ".join(str(entry[key]).split()) for key in ("action", "undo")}
+    return (
+        f"- {entry['id']} [{entry['category']}] {words['action']} Evidence: {entry['evidence']}. "
+        f"Undo: {words['undo']} (recorded {entry['recorded_at']}, revision {entry['revision']}{standing})"
+    )
+
+
+def _finalize_ledger(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """`finalize` writes the ledger into the handover itself: a caller-written one is refused, and each entry is a
+    bullet (lightweight with none says so; normal mode without entries writes no section)."""
+    continuation = request.get("continuation", {})
+    if "dangerous_actions" in continuation:
+        raise WorkspaceError(DANGEROUS_CALLER)
+    entries = state.get("dangerous_actions", [])
+    if entries:
+        text = "\n".join(_ledger_bullet(entry) for entry in entries)
+    elif project_mode(state) == "lightweight":
+        text = "None recorded."
+    else:
+        return request
+    return {**request, "continuation": {**continuation, "dangerous_actions": text}}
+
+
+def _finalize_result(project: Path, state: dict[str, Any], request: dict[str, Any], built: Built) -> Built:
+    """The closure report: the ledger, as a list, in the `finalize` result."""
+    documents, patch, result = built
+    return documents, patch, {**result, "dangerous_actions": copy.deepcopy(state.get("dangerous_actions", []))}
+
+
+# The per-action rules around the shared build. Each module owns its own table and later tasks fill
+# their entries: this module's, `GOLDFISH_PRE_RULES` and `GATE_PRE_RULES`.
+WORKFLOW_PRE_RULES: dict[str, tuple[PreRule, ...]] = {
+    "settings": (_standing_settings, _opt_in_settings, _lightweight_turn_on),
+    "cancel": (_lightweight_confirmation, _cancel_dangerous),
+    "maintenance": (_lightweight_confirmation,),
+    "finalize": (_finalize_ledger,),
+}
+WORKFLOW_POST_RULES: dict[str, tuple[PostRule, ...]] = {
+    "settings": (_opt_in_record, _turn_off_counter),
+    "finalize": (_finalize_result,),
+}
+ACTION_PRE_RULES: dict[str, tuple[PreRule, ...]] = _compose(WORKFLOW_PRE_RULES, GOLDFISH_PRE_RULES, GATE_PRE_RULES)
+ACTION_BUILDERS: dict[str, Builder] = {"decide": _decide_by_mode, "dangerous": _dangerous}
+ACTION_POST_RULES: dict[str, tuple[PostRule, ...]] = _compose(WORKFLOW_POST_RULES)
+
+
+def _dispatch(project: Path, action: str, request: dict[str, Any], state: dict[str, Any]) -> Built:
+    """Normalize the standing forms, run the action's pre-rules, its builder or the shared build, and its post-rules.
+
+    A builder returns None to defer to `_build`. Runs inside the journaled operation on the locked state; the
+    journal signature stays on the raw request.
+    """
+    request = normalize_standing_forms(state, action, request)
+    for rule in ACTION_PRE_RULES.get(action, ()):
+        request = rule(project, state, request)
+    builder = ACTION_BUILDERS.get(action)
+    built = builder(project, action, request, state) if builder is not None else None
+    built = built if built is not None else _build(project, action, request, state)
+    for post in ACTION_POST_RULES.get(action, ()):
+        built = post(project, state, request, built)
+    return built
+
+
+def _journaled_write(
+    project: Path,
+    action: str,
+    operation_id: str,
+    expected_revision: int,
+    fields: dict[str, Any],
+    build: "Callable[[dict[str, Any], dict[str, Any]], Built]",
+) -> dict[str, Any]:
+    """Assemble a tool-built request with the spec token and run it as one journaled operation.
+
+    A retry takes the journal's own spec token: the first run changed spec.md, and the journal's signature covers
+    the request, so a fresh token would read as different input.
+    """
+    stored = journal_path(project, operation_id)
+    token = snapshot(document_path(project, "spec"))[1]
+    if stored.exists():
+        token = load_json(stored).get("documents", {}).get("spec", {}).get("before", token)
+    request = {"id": operation_id, "expected_revision": expected_revision, "tokens": {"spec": token}, **fields}
+    return run_operation(project, action, request, lambda state: build(request, state))
+
+
+def _apply_words(apply: bool, expected_revision: "int | None", confirm: "str | None") -> "tuple[str, int]":
+    """The user's words and the expected revision of an apply; a preview takes neither."""
+    if not apply:
+        if expected_revision is not None or confirm is not None:
+            raise WorkspaceError("--expected-revision and --confirm are read only with --apply; add --apply to write")
+        return "", 0
+    words = confirm.strip() if isinstance(confirm, str) else ""
+    if not words:
+        raise WorkspaceError("apply needs --confirm with the user's words approving the migration")
+    if expected_revision is None:
+        raise WorkspaceError("apply needs --expected-revision, the revision the preview was read at")
+    return words, expected_revision
+
+
+def migrate_policy_seven(
+    project: Path,
+    *,
+    apply: bool = False,
+    expected_revision: "int | None" = None,
+    confirm: "str | None" = None,
+    source: str = MIGRATE_SOURCE,
+) -> dict[str, Any]:
+    """Preview, or with `apply` commit, the move of a policy-6 project to policy 7 in `normal` mode.
+
+    `automated` is removed and `mode` becomes `normal`; turning automated off counts in `mode_counters`. No consent
+    is carried: authorizations, receipts and pending states stay as they are. Apply is one journaled operation
+    named `migrate_policy_seven`; `source` is `migrate-policy --confirm`, or `standing:<id>` under an opt-in.
+    """
+    try:
+        return _migrate_policy_seven(project.resolve(), apply, expected_revision, confirm, source)
+    except OSError as error:
+        raise WorkspaceError(f"migrate-policy filesystem failure: {error}") from error
+
+
+def _seven_plan(state: dict[str, Any]) -> dict[str, Any]:
+    """What moving `state` to policy 7 changes, or the refusal: policy 6 only, and a closed project keeps its policy."""
+    policy = delivery_rules(state).policy
+    if policy != 6:
+        raise WorkspaceError(f"migrate-policy --to 7 needs policy_version 6; this project is at policy {policy}")
+    if state.get("status") in ("DONE", "CANCELLED"):
+        raise WorkspaceError(f"a {state['status']} project keeps its policy")
+    options = state.get("options")
+    automated = isinstance(options, dict) and options.get("automated") is True
+    return {"from_policy": 6, "to_policy": 7, "automated": automated, "mode": "normal", "consent": "none carried"}
+
+
+def _seven_patch(state: dict[str, Any], automated: bool) -> dict[str, Any]:
+    """Policy 7, `automated` deleted and `mode: normal`; a turned-off automated mode bumps its counter."""
+    stored = isinstance(state.get("options"), dict)
+    patch: dict[str, Any] = {
+        "policy_version": 7, "options": {"automated": DELETE, "mode": "normal"} if stored else {"mode": "normal"},
+    }
+    if automated:
+        off, reopens = mode_counter_values(state)
+        patch["mode_counters"] = {"automated_off": off + 1, "reopens": reopens}
+    return patch
+
+
+def _migrate_policy_seven(
+    project: Path, apply: bool, expected_revision: "int | None", confirm: "str | None", source: str
+) -> dict[str, Any]:
+    state = _load_state(project)
+    words, revision = _apply_words(apply, expected_revision, confirm)
+    if not apply:
+        return {**_seven_plan(state), "applied": False, "revision": state["revision"]}
+    operation_id = f"migrate-policy-r{revision}-7"
+
+    def build(request: dict[str, Any], current: dict[str, Any]) -> Built:
+        plan = _seven_plan(current)
+        body = (
+            f"kind: migrate-policy\nfrom: policy 6\nto: policy 7\nautomated: {plan['automated']} -> mode: normal\n"
+            f"consent: none carried\nresponse: {words}\nsource: {source}"
+        )
+        documents = {"spec": _entry(snapshot(document_path(project, "spec"))[0], operation_id, body, decision=True)}
+        return documents, _seven_patch(current, plan["automated"]), {**plan, "applied": True}
+
+    fields = {"confirmation": {"source": source, "response": words}}
+    return _journaled_write(project, "migrate_policy_seven", operation_id, revision, fields, build)
+
+
+OPT_IN_KEYS = COMMON | {"options", "opt_in_text"}
+
+
+def _opt_in_request(request: dict[str, Any]) -> "tuple[str, int]":
+    """The prompt and the expected revision of a routed opt-in, after its refusals."""
+    extra = sorted(set(request) - OPT_IN_KEYS)
+    if extra:
+        raise WorkspaceError(
+            "an opt-in request takes only id, expected_revision, tokens, options and opt_in_text; remove "
+            + ", ".join(extra)
+        )
+    if request.get("options") != LIGHTWEIGHT_ON:
+        raise WorkspaceError('an opt-in request sets options exactly to {"mode": "lightweight"}')
+    expected = request.get("expected_revision")
+    if type(expected) is not int:
+        raise WorkspaceError("an opt-in request needs expected_revision, the revision it was read at (an integer)")
+    problems = marker_safe_errors(request.get("opt_in_text"))
+    if problems:
+        raise WorkspaceError(problems[0])
+    return request["opt_in_text"], expected
+
+
+def _migration_entry(journal: dict[str, Any], expected: int) -> str:
+    """The text of the migration's own entry in the spec a journal holds; "" when the journal has another shape
+    or no such entry. The entry runs from its marker to the next entry marker or `## ` heading."""
+    node: object = journal
+    for key in ("documents", "spec", "text"):
+        node = node.get(key) if isinstance(node, dict) else None
+    marker = f"<!-- research-entry: migrate-policy-r{expected}-7 -->"
+    if not isinstance(node, str) or marker not in node:
+        return ""
+    entry = node.split(marker, 1)[1]
+    stops = [entry.find(stop) for stop in ("<!-- research-entry: ", "\n## ")]
+    return entry[: min((index for index in stops if index >= 0), default=len(entry))]
+
+
+def _stale_second_prompt(project: Path, state: dict[str, Any], text: str, expected: int) -> None:
+    """The migration of `expected` is journaled and the project is at policy 7: refuse a caller that is stale.
+
+    A recorded `opt_in` means an opt-in finished (the same prompt while lightweight is on replays before this),
+    whether another prompt or the same one after a turn-off. Without a record, only the prompt the migration was
+    journaled with may finish it: another prompt would cite words the migration never carried.
+    """
+    if isinstance(state.get("opt_in"), dict):
+        raise WorkspaceConflict(
+            f"expected_revision must match current state: expected {expected}, found {state['revision']}"
+        )
+    entry = _migration_entry(load_json(journal_path(project, f"migrate-policy-r{expected}-7")), expected)
+    # Format coupling: `_migrate_policy_seven` writes the words as `response: <words>` then `source: ` in the body
+    # of this entry (`_apply_words` strips them), so the prompt is compared inside that entry and nowhere else.
+    if f"\nresponse: {text.strip()}\nsource: " not in entry:
+        raise WorkspaceConflict(
+            f"the migration journaled for revision {expected} came from another prompt; send that prompt to "
+            "finish the opt-in, or read the project again"
+        )
+
+
+def _migration_revision(migrated: dict[str, Any]) -> int:
+    """The revision a migration result carries; a journal written by an older tool may lack it."""
+    revision = migrated.get("revision")
+    if type(revision) is not int:
+        raise WorkspaceError(
+            "the opt-in stopped: the migration to policy 7 returned no revision (its journal is from an older "
+            "tool); read the project again and send the opt-in at its current revision"
+        )
+    return revision
+
+
+def _opt_in_migration(project: Path, state: dict[str, Any], text: str, expected: int) -> int:
+    """The revision the settings write expects: the migration's own result when the opt-in moved the project from
+    policy 6 to 7 (now, or on an earlier try), else `expected`."""
+    started = journal_path(project, f"migrate-policy-r{expected}-7").exists()
+    if not started and state["revision"] != expected:
+        raise WorkspaceConflict(
+            f"expected_revision must match current state: expected {expected}, found {state['revision']}"
+        )
+    policy = delivery_rules(state).policy
+    if not started and policy == 7:
+        return expected
+    if not started and policy != 6:
+        raise WorkspaceError(f"an opt-in needs policy_version 6 or 7; this project is at policy {policy}")
+    if started and policy == 7:
+        _stale_second_prompt(project, state, text, expected)
+    try:
+        migrated = migrate_policy_seven(
+            project, apply=True, expected_revision=expected, confirm=text,
+            source=f"{STANDING_PREFIX}{next_opt_in_id(state)}",
+        )
+    except WorkspaceError as error:
+        raise WorkspaceError(f"the opt-in stopped: the migration to policy 7 was refused: {error}") from error
+    return _migration_revision(migrated)
+
+
+def apply_opt_in(project: Path, request: dict[str, Any]) -> dict[str, Any]:
+    """Turn lightweight on with the prompt that opted in: the one writer of `opt_in`.
+
+    The same prompt again replays and writes nothing. A policy-6 project migrates to policy 7 first, with the
+    prompt as its words; then a settings write records the mode, risk `standard` and the opt-in. Both writes are
+    named from the caller's revision and the prompt, so a retry finishes what an earlier try started.
+    """
+    project = project.resolve()
+    text, expected = _opt_in_request(request)
+    state = _load_state(project)
+    digest = text_sha256(text)
+    stored = state.get("opt_in")
+    if isinstance(stored, dict) and stored.get("sha256") == digest and project_mode(state) == "lightweight":
+        return {"replayed": True, "opt_in": stored.get("id")}
+    revision = _opt_in_migration(project, state, text, expected)
+    result = _journaled_write(
+        project, "settings", f"opt-in-r{expected}-{digest[:12]}", revision,
+        {"options": LIGHTWEIGHT_ON, "opt_in_text": text},
+        lambda built, current: _dispatch(project, "settings", built, current),
+    )
+    return {**result, "replayed": False}
 
 
 def workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:
     """Dispatch a closed vocabulary of operations; never evaluate workspace instructions."""
     try:
+        if action == "settings" and isinstance(request, dict) and "opt_in_text" in request:
+            return apply_opt_in(project, request)
         before = _round_texts(project) if action == "round" else {}
         result = _workflow(project, action, request)
         # Computed at first application only: a journal replay returns the stored result without it.
@@ -1785,15 +2370,45 @@ def _variant_required(project: Path, action: str, request: Any) -> frozenset[str
     return required_for(request.get("operation"), request, entry)
 
 
+def _adjusted_required(project: Path, action: str, request: Any, required: frozenset[str]) -> frozenset[str]:
+    """`required` without the keys a policy-7 form replaces: a `confirm` with `standing` sends no source or response,
+    and `decide` at policy 7 has no assessor; `dangerous` needs all four of its keys."""
+    if action == "confirm" and isinstance(request, dict) and "standing" in request:
+        return required - NESTED_INPUTS["confirmation"][1]
+    if action == "decide" and _stored_policy(project) >= 7:
+        return required - {"assessor"}
+    if action == "dangerous":
+        return required | DANGEROUS_REQUIRED
+    return required
+
+
+def _stored_policy(project: Path) -> int:
+    """The project's policy, or 0 when its state cannot be read (the write then refuses on its own)."""
+    try:
+        return delivery_rules(_load_state(project)).policy
+    except WorkspaceError:
+        return 0
+
+
+def _nested_shapes(action: str, request: Any) -> "tuple[tuple[str, str], ...] | None":
+    """The nested shapes to check: a confirmation without `standing` is checked against the stored shape."""
+    shapes = ACTION_NESTED.get(action)
+    confirmation = request.get("confirmation") if isinstance(request, dict) else None
+    if shapes is None or (isinstance(confirmation, dict) and "standing" in confirmation):
+        return shapes
+    return tuple((key, "confirmation" if shape == "confirmation_input" else shape) for key, shape in shapes)
+
+
 def _write_workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:
     """A write action: validate the request's shape, note it, and run the journaled operation."""
     required = WRITE_REQUIRED | _variant_required(project, action, request)
+    required = _adjusted_required(project, action, request, frozenset(required))
     object_input(
         request,
         COMMON | FIELDS[action],
         required,
         where=f"workflow {action}",
-        nested=ACTION_NESTED.get(action),
+        nested=_nested_shapes(action, request),
         nested_required=NESTED_REQUIRED.get(action, frozenset()),
         hints=KEY_HINTS if action == "worktree" else CONFIRM_HINTS if action == "confirm"
         else RETARGET_HINTS if action == "retarget" else None,
@@ -1802,7 +2417,7 @@ def _write_workflow(project: Path, action: str, request: dict[str, Any]) -> dict
         note(task=request["task"])
     if action == "goldfish" and request.get("operation") in OPERATIONS:
         note(operation=request["operation"])
-    return run_operation(project, action, request, lambda state: _build(project, action, request, state))
+    return run_operation(project, action, request, lambda state: _dispatch(project, action, request, state))
 
 
 def _resume_workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:

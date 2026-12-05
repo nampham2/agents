@@ -12,10 +12,32 @@ Send each with `research-project workflow <project-dir> <action> -`. Add `--sche
 | Action | Input | Result |
 | --- | --- | --- |
 | `gate-discover` | `{}` | Candidate commands and source files from the target repository. Writes nothing. |
-| `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format`, and `remove`, a list of command ids to drop; one of the two is needed. `waive` adds `kinds` and `reason`. |
-| `gate-run` | `task` | Runs the approved commands, the diff scan, diff coverage and complexity. Writes `observability/<task>.json` and a finding. |
+| `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format` and the optional keys of [Scope](#scope), and `remove`, a list of command ids to drop; one of the two is needed. `waive` adds `kinds` and `reason`. |
+| `gate-run` | `task`, optional `scope` | Runs the approved commands, the diff scan, diff coverage and complexity. Writes `observability/<task>.json` and a finding. |
 
-`gate-run` needs no `expected_revision`; `gates` does.
+`gate-run` needs no `expected_revision`; `gates` does. `gate-run` takes `task` and an optional
+`scope` that overrides the command's scope for one run.
+
+## Scope
+
+Each approved command may carry three optional keys. `scope` (`changed` or `full`) defaults to
+`changed`. `accepts_paths` (boolean) defaults to `false`: it marks a command that takes file paths.
+`tests_dir` (a relative directory, no `..`) defaults to `tests/`. An approval from before these
+keys has none, so each command runs `full`.
+
+At `changed` the tool appends the changed files to a marked lint, types or format command, and the
+selected test files to a marked tests command. It adds the no-coverage flag to that tests command.
+Selected tests mirror a changed source by name or import it directly. A command without
+`accepts_paths`, an empty selection, a changed config file or `conftest.py`, a changed hub module
+(one that more than half of the tests import) or a non-Python file all run `full`. Diff coverage
+and the `coverage-missing` refusal apply only to a `full` run. Where the repository demands more,
+leave the command unmarked.
+
+Policy 7 adds two rules in both modes, with the cause `gate-scope`. The last open code task cannot
+finish on a `changed` run. A merge record, and the move to `DONE`, need a passing `full` run on the
+current tree. A fix after the last code task needs a new code task whose run is `full`. An approved
+command with a bad key is refused with `scope must be changed or full`, `accepts_paths must be true
+or false` or `tests_dir must be a relative directory`.
 
 ## Workflow
 
@@ -28,6 +50,33 @@ Send each with `research-project workflow <project-dir> <action> -`. Add `--sche
 Approval needs a `lint`, a `types` and a `tests` command, or a waiver for each missing kind. The
 base is the repository head at the first approval; every run covers all changes since it.
 
+Under standing consent, the agent approves a command only when its argv is a `gate-discover`
+command, or the command already approved under its id, plus a few extra arguments: `-q`, `-qq`,
+`-v`, `-vv`, `-x`, `--cov=<directory>` and `--cov-report=...` options that the gate run does not
+forbid, and paths that exist inside the repository (R-GATE6 in [refusals.md](refusals.md)). A path
+is allowed after a `lint`, `types` or `format` command, where it adds to what runs, or after a base
+that already ends in an existing path. After any other base, a `tests` command such as
+`uv run pytest -q`, it is refused, because it would select what runs. The refusal names the option
+or argument that caused it.
+
+Weakening options are refused in the argv, base included: `--exit-zero`, `--exclude`,
+`--extend-exclude`, `--select`, `--ignore`, `--ignore-glob`, `--extend-ignore`,
+`--per-file-ignores`, `--ignore-missing-imports`, `--deselect`, `--collect-only`, `--co`,
+`--maxfail`, `--override-ini`, `--config-file`, `--config`, `--isolated`, `--no-cov`,
+`--cov-fail-under`, `-k`, `-m`, `-p`, `-c` and `-o`. A `--` option that is a shorter spelling of one
+of them, which argparse would expand (`--ignor`, `--deselec`, `--exit-z`), is refused too; `--cov`
+and `--cov-report` are not. Short options are screened by prefix: any argument that is not a `--`
+option and starts with `-k`, `-m`, `-p`, `-c` or `-o` is refused, `-kexpr` included. So an honest
+base that holds one of them, such as `mypy -p pkg`, `pytest -m "not slow"` or
+`pytest -p no:cacheprovider` from CI, is refused under standing consent: approve it with the user's
+words.
+
+A `remove` under standing consent is refused unless the same call approves a replacement of the
+same kind that passes the same check (R-GATE8); removing a command otherwise needs the user's
+words. This check guards only an agent that does not edit the repository: one that does can still
+edit the tool it runs. The agent waives no gate except `no-repository` (R-GATE5). The codes are row
+ids of that file.
+
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
 neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A `target`
 worktree may be recorded from a repository subdirectory.
@@ -37,7 +86,7 @@ worktree may be recorded from a repository subdirectory.
 `task finish` is refused on every path that could mark the task DONE (`update`, `reconcile`,
 `correct`, backfill). The message names the cause: `gates-not-approved`,
 `gate-not-run`, `gate-failed`, `gates-stale`, `gates-source-changed`, `bypass-added`,
-`floor-lowered`, `coverage-missing`, `gates-subdirectory`, `gates-no-repository`,
+`floor-lowered`, `gate-scope`, `coverage-missing`, `gates-subdirectory`, `gates-no-repository`,
 `gates-snapshot`, `gates-not-code-task`, `gates-missing-worktree` or `gates-no-base`. A change to
 the tree after a run makes it stale. Floors: diff coverage 90%, complexity 10 per touched function.
 
@@ -77,6 +126,13 @@ finished before approval and a `no-repository` project are exempt.
   `sources`. An empty `commands` list is refused, also beside `remove`: to only remove, leave
   `commands` out.
 - An approved `--no-cov`, `-p no:cov` or own `--cov-report=json` is refused.
+- A `tests` command must have `pytest` (or `py.test`) as its program, directly or behind a
+  launcher: `uv`, `poetry`, `pipenv`, `pdm`, `hatch` or `rye` followed by `run` and its options,
+  `uvx` and its options, or `python -m` (any `python3.N`). A word `pytest` elsewhere on the line
+  (`echo pytest`) does not count. The launcher options that take a value are `--with`,
+  `--with-editable`, `--with-requirements`, `--python`, `-p`, `--project`, `--directory`, `--group`,
+  `--extra`, `--package`, `--env-file`, `--index-url`, `--index`, `--config-file` and `--cache-dir`;
+  any other option is taken to have no value. `gate-discover` classifies a command by the same rule.
 - The runner measures branches and adds its own `--cov-fail-under=0` after the approved arguments,
   so pytest-cov never fails on its branch-inclusive total. It judges the repository's own floor
   afterwards on line coverage: covered lines over statements, branches not counted. No floor
@@ -115,7 +171,7 @@ finished before approval and a `no-repository` project are exempt.
   directory as well as the repository root, and the floor is the higher of the two, so a project
   directory with its own floor is measured and enforced — unless the directory names no base of its
   own, as an absolute or escaping one does. The `cd <dir> &&` form is not read at all, because
-  approval refuses a tests argv with no `pytest` element of its own.
+  approval refuses a tests argv whose program is not `pytest`, directly or behind a launcher.
 - Not read: a pytest config in a child directory chosen by a positional path argument (pytest
   searches upward from that path, this reader opens only the command's directory and the repository
   root); a `-c` or `-o` inside a config file's own `addopts` (pytest has picked its file by then); a

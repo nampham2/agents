@@ -385,7 +385,7 @@ class RetroFollowUpWordingTests(unittest.TestCase):
 
 
 class ReadmeReleaseEntryTests(unittest.TestCase):
-    """The root README carries a 0.44.0 entry above 0.43.0 that names each retro candidate once."""
+    """The root README carries a 0.44.0 entry directly above 0.43.0 that names each retro candidate once."""
 
     def readme(self) -> str:
         return (REPO_ROOT / "README.md").read_text(encoding="utf-8")
@@ -395,7 +395,9 @@ class ReadmeReleaseEntryTests(unittest.TestCase):
         self.assertEqual(text.count("\n## Releases\n"), 1)
         releases = text[text.index("\n## Releases\n"):]
         headings = re.findall(r"^### (\d+\.\d+\.\d+) .+$", releases, re.MULTILINE)
-        self.assertEqual(headings[:2], ["0.44.0", "0.43.0"])
+        # A later release may sit above 0.44.0, so the pin is the neighbour, not the top of the list.
+        self.assertIn("0.44.0", headings)
+        self.assertEqual(headings[headings.index("0.44.0") + 1], "0.43.0")
         self.assertEqual(headings.count("0.44.0"), 1)
         sections = re.findall(r"^## (.+)$", text, re.MULTILINE)
         self.assertEqual(
@@ -412,6 +414,19 @@ class ReadmeReleaseEntryTests(unittest.TestCase):
         self.assertEqual(text[start:end].count("\n### "), 0)
         tags = re.findall(r"\(c(\d+)\)", text[start:end])
         self.assertEqual(sorted(tags, key=int), [str(n) for n in range(1, 13)])
+
+    def test_the_046_compatibility_bullet_states_what_0450_does(self) -> None:
+        text = self.readme()
+        start = text.index("### 0.46.0 ")
+        end = text.index("### 0.44.0 ")
+        entry = " ".join(text[start:end].split())
+        self.assertIn(
+            "project: policy_version must be one of 0, 1, 2, 3, 4, 5, 6 (an integer), found 7", entry
+        )
+        self.assertIn("opt_in", entry)
+        self.assertNotIn("maps an unknown policy to 1", entry)
+        self.assertIn("Update every machine before opening a policy 7 project", entry)
+        self.assertNotIn("0.45.x hint release", entry)
 
 
 if __name__ == "__main__":

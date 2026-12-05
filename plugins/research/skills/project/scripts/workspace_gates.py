@@ -1,4 +1,4 @@
-"""The gate profile: discover, approve, run, scan, waive and the finish check (design section 4).
+"""The gate profile: discover, approve, run, scan, waive and the finish check.
 
 A gated project cannot finish a code task without a passing run of the commands the user approved. Everything
 that touches the target repository runs with the repository's absolute path as its working directory, taken from
@@ -12,7 +12,6 @@ import configparser
 import copy
 import hashlib
 import importlib.util
-import itertools
 import json
 import os
 import re
@@ -36,18 +35,212 @@ from workspace_documents import append_record
 from workspace_fields import GATE_NO_REPOSITORY, GATE_REQUIRED_KINDS, GATE_WAIVER_KINDS
 from workspace_journal import list_input, object_input, schema_input, string_input
 from workspace_lib import (
+    GATE_COMMAND_FIELDS,
     DirectoryLock,
     ValidationReport,
     WorkspaceError,
     _validate_gate_commands,
     atomic_write_json,
+    delivery_rules,
     is_code_task,
     load_json,
     now_iso,
 )
+from workspace_optin import STANDING_PREFIX, PreRule
+from workspace_selection import Change, select
 from workspace_session import _load_state
 
 GIT_TIMEOUT = 120
+
+
+def _merge_needs_full_run(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-GATE3: a merge record needs a passing `full` gate run on the current tree (policy 7)."""
+    if request.get("operation") == "merge" and request.get("merge_state") == "merged":
+        errors = full_run_errors(project, state)
+        if errors:
+            raise WorkspaceError(" | ".join(errors))
+    return request
+
+
+STANDING_WAIVER = (
+    "a standing confirmation can only waive no-repository; waiving any other check needs the user's words"
+)
+
+
+def _is_standing(request: dict[str, Any]) -> bool:
+    confirmation = request.get("confirmation")
+    source = confirmation.get("source") if isinstance(confirmation, dict) else None
+    return isinstance(source, str) and source.startswith(STANDING_PREFIX)
+
+
+def _standing_waiver(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-GATE5: under standing consent a `gates waive` may waive only `no-repository`, never a check."""
+    if request.get("operation") != "waive" or not _is_standing(request):
+        return request
+    kinds = request.get("kinds")
+    if isinstance(kinds, list) and any(item != GATE_NO_REPOSITORY for item in kinds):
+        raise WorkspaceError(STANDING_WAIVER)
+    return request
+
+
+STANDING_COMMANDS = (
+    "a standing confirmation can only approve a command that is one the repository discovery lists for its "
+    "kind, or the command already approved under its id, plus only quiet or verbose switches, -x, coverage "
+    "options and existing repository paths; any other command needs the user's words"
+)
+STANDING_REMOVAL = (
+    "a standing confirmation cannot remove an approved command without approving a replacement of its kind that "
+    "passes the same check; removing a command needs the user's words"
+)
+# The only arguments an approved argv may add to its base: they cannot make a gate pass without running its check.
+SAFE_SWITCHES = frozenset({"-q", "-qq", "-v", "-vv", "-x"})
+STANDING_DISCOVERY = (
+    "approval-invalid: the repository discovery could not be read ({error}); read the project again and send "
+    "the approval again"
+)
+# The kinds whose path argument adds to what runs; a path after a tests command can narrow it to one file.
+PATH_KINDS = frozenset({"lint", "types", "format"})
+
+
+def _weak_item(item: str) -> bool:
+    """Whether one argument is a weakening option: a long one by name, as `name=value` or as an abbreviation that
+    argparse would expand (a proper prefix of one, unless it is an allowed name), or a short option by its first two
+    characters, so a value attached to it (`-kexpr`, `-pno:cov`) is caught as well."""
+    name = item.split("=", 1)[0]
+    if not name.startswith("--"):
+        return item[:2] in WEAKENING_OPTIONS
+    if name in WEAKENING_OPTIONS:
+        return True
+    return len(name) > 2 and name not in ABBREVIABLE_OK and any(option.startswith(name) for option in LONG_WEAKENING)
+
+
+def _weakened(argv: list[str]) -> "str | None":
+    """The first argument of the tool (after any launcher) that is a weakening option, else None."""
+    return next((item for item in _program(argv)[1:] if _weak_item(item)), None)
+
+
+def _inside(repo: Path, text: str) -> "Path | None":
+    """The existing path `text` names under `repo`, or None when it is missing, uses `..` or resolves outside."""
+    if ".." in PurePosixPath(text).parts:
+        return None
+    try:
+        target = (repo / text).resolve(strict=True)
+        target.relative_to(repo.resolve())
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return target
+
+
+def _extra_ok(repo: Path, item: str, paths: bool) -> bool:
+    """Whether one argument beyond the base of a standing approval is allowed: a quiet, verbose or stop-first
+    switch, a coverage option the gate run does not forbid, or, when `paths` is true, a path inside the repository."""
+    if not item:
+        return False
+    if item in SAFE_SWITCHES:
+        return True
+    if item.startswith("--cov="):
+        target = _inside(repo, item.removeprefix("--cov="))
+        return target is not None and target.is_dir()
+    if item.startswith("--cov-report="):
+        return item != "--cov-report=" and not any(flag in item for flag in WEAKENING_FLAGS)
+    return paths and not item.startswith("-") and _inside(repo, item) is not None
+
+
+def _ends_in_path(repo: Path, base: list[str]) -> bool:
+    """Whether the tool's own arguments in `base` end in a path that exists in the repository: such a base already
+    names what it runs, so another path adds to it."""
+    program = _program(base)
+    return len(program) > 1 and not program[-1].startswith("-") and _inside(repo, program[-1]) is not None
+
+
+def _bad_extra(repo: Path, kind: object, base: list[str], extras: list[str]) -> "str | None":
+    """The first argument of `extras` that a standing approval may not add to `base`, else None. A path is allowed
+    after a lint, types or format command, or after a base that already ends in a path, never after a bare tests
+    command, where it would select what runs."""
+    paths = kind in PATH_KINDS or _ends_in_path(repo, base)
+    return next((item for item in extras if not _extra_ok(repo, item, paths)), None)
+
+
+def _refusal_cause(
+    command: object, candidates: "list[dict[str, Any]]", stored: "list[dict[str, Any]]", repo: Path
+) -> "str | None":
+    """Why a command to approve is not a base argv plus allowed extras, or None when it is. A base is the argv of a
+    discovered candidate of its kind, or of the command already approved under its id. A malformed command is left
+    to the usual refusals."""
+    if not isinstance(command, dict) or not isinstance(command.get("argv"), list):
+        return None
+    argv = command["argv"]
+    if not all(isinstance(item, str) for item in argv):
+        return "an argument is not text"
+    weak = _weakened(argv)
+    if weak is not None:
+        return f"{weak} weakens the check"
+    kind, identity = command.get("kind"), command.get("id")
+    bases = [item["argv"] for item in candidates if item["kind"] == kind]
+    bases += [item["argv"] for item in stored if item.get("id") == identity and item.get("kind") == kind]
+    matching = [base for base in bases if isinstance(base, list) and base and argv[: len(base)] == base]
+    if not matching:
+        return "the command is no discovered or approved command of its kind"
+    bad = [_bad_extra(repo, kind, base, argv[len(base) :]) for base in matching]
+    return None if None in bad else f"{bad[0]!r} is not an allowed extra of this command"
+
+
+def _stored_commands(state: dict[str, Any]) -> "list[dict[str, Any]]":
+    """The commands stored under `gates`, whatever the shape of the stored value: only objects count."""
+    gates = state.get("gates")
+    stored = gates.get("commands") if isinstance(gates, dict) else None
+    return [item for item in stored if isinstance(item, dict)] if isinstance(stored, list) else []
+
+
+def _standing_commands(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-GATE6: under standing consent a `gates approve` cannot mask a gate (`true`, `--exit-zero`, `-k nothing`).
+
+    Each approved argv must be a base (a discovered candidate of its kind, or the argv already approved under its
+    id) plus only the extras of `_extra_ok`; this holds for a `remove` call's replacements too. A removal needs a
+    replacement of its kind in the same call (R-GATE8). It guards an agent that does not edit the repository: one
+    that does can still edit the tool it runs.
+    """
+    commands = request.get("commands")
+    repo = target_repository(state)
+    # Approval needs a target repository, so with none the usual `gates-no-repository` refusal comes first.
+    if request.get("operation") != "approve" or not _is_standing(request) or repo is None:
+        return request
+    if isinstance(commands, list):
+        candidates = _discovery(repo)["candidates"]
+        stored = _stored_commands(state)
+        causes = [_refusal_cause(command, candidates, stored, repo) for command in commands]
+        refused = [cause for cause in causes if cause is not None]
+        if refused:
+            raise WorkspaceError(f"{STANDING_COMMANDS}; refused: {refused[0]}")
+    if _removal_unreplaced(state, request):
+        raise WorkspaceError(STANDING_REMOVAL)
+    return request
+
+
+def _removal_unreplaced(state: dict[str, Any], request: dict[str, Any]) -> bool:
+    """R-GATE8: whether a `remove` names a stored command whose kind no command of the same call replaces. An
+    unknown id or a `remove` of the wrong shape is left to the usual refusals."""
+    remove, commands = request.get("remove"), request.get("commands")
+    if not isinstance(remove, list):
+        return False
+    replaced = (
+        {item.get("kind") for item in commands if isinstance(item, dict)} if isinstance(commands, list) else set()
+    )
+    kinds = {item["id"]: item.get("kind") for item in _stored_commands(state) if isinstance(item.get("id"), str)}
+    return any(kinds[item] not in replaced for item in remove if isinstance(item, str) and item in kinds)
+
+
+# The gate rules of other actions (the `worktree` merge record's full-run rule), run before the operation on the
+# locked state (the standing and merge rules). `workspace_workflows` composes this table into its own.
+GATE_PRE_RULES: dict[str, tuple[PreRule, ...]] = {
+    "worktree": (_merge_needs_full_run,),
+    "gates": (_standing_waiver, _standing_commands),
+}
+# The policy from which a passing `full` run is demanded before a merge record and before the project closes.
+FULL_RUN_POLICY = 7
+SCOPES = observe.SCOPES
+# The diff-coverage note of a run that selected tests: coverage is measured only after a `full` run.
+CHANGED_NOT_MEASURED = "not measured: changed scope"
 # Config of every Git call: the same text whatever the user's config and attributes say. `diff.noprefix` and
 # `diff.mnemonicPrefix` change the header paths; an attributes file can mark a path `-diff`.
 GIT_CONFIG = (
@@ -447,6 +640,17 @@ def _need_repository(state: dict[str, Any]) -> Path:
 TEXT_SOURCES = ("AGENTS.md", "CLAUDE.md")
 SHELL_MARKERS = ("|", "&&", "||", ";", ">", "<", "$(", "`", "$", "...", "<project", "\\")
 WEAKENING_FLAGS = ("--no-cov", "--cov-branch", "--cov-report=json")
+# Options that narrow, skip or switch off what a gate checks; no standing approval may carry one, base included.
+# The coverage-off name is read from WEAKENING_FLAGS so that the name is written once.
+WEAKENING_OPTIONS = frozenset(
+    {"--exit-zero", "--exclude", "--extend-exclude", "--select", "--ignore", "--deselect", "-k", "-m"}
+    | {"--collect-only", "--co", "-p", "-c", "-o", WEAKENING_FLAGS[0], "--cov-fail-under"}
+    | {"--override-ini", "--config-file", "--config", "--isolated", "--ignore-glob", "--maxfail"}
+    | {"--extend-ignore", "--per-file-ignores", "--ignore-missing-imports"}
+)
+LONG_WEAKENING = tuple(sorted(option for option in WEAKENING_OPTIONS if option.startswith("--")))
+# Names a long option may be abbreviated to although they prefix a weakening one: they are coverage options.
+ABBREVIABLE_OK = frozenset({"--cov", "--cov-report"})
 RUN_LINE = re.compile(r"^(?P<indent>\s*)(?:-\s+)?(?:\w[\w-]*:\s+)*run:\s*(?P<rest>.*)$")
 INLINE_COMMAND = re.compile(r"`([^`\n]+)`")
 TOOL_KINDS = {
@@ -465,22 +669,57 @@ PYPROJECT_TABLES = (
 )
 
 
+# Launchers a documented command may run a tool behind: `<runner> run [options] <tool>`, `uvx <tool>`, `python -m`.
+RUN_LAUNCHERS = frozenset({"uv", "poetry", "pipenv", "pdm", "hatch", "rye"})
+PYTHON_NAME = re.compile(r"python[\d.]*")
+# The launcher options that take their value as the next argument.
+LAUNCHER_VALUE_OPTIONS = frozenset(
+    {"--with", "--with-editable", "--with-requirements", "--python", "-p", "--project", "--directory", "--group"}
+    | {"--extra", "--package", "--env-file", "--index-url", "--index", "--config-file", "--cache-dir"}
+)
+
+
+def _after_options(args: list[str]) -> list[str]:
+    """`args` without its leading options, and the value of an option that takes one."""
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        index += 2 if args[index] in LAUNCHER_VALUE_OPTIONS else 1
+    return args[index:]
+
+
+def _program(argv: list[str]) -> list[str]:
+    """The command a launcher runs: `argv` with `uv run [options]`, `uvx [options]` and `python -m` peeled off, so
+    its first element is the tool. A tool named anywhere else in a command (`echo ruff`) is not the program."""
+    args = list(argv)
+    while args:
+        name = os.path.basename(args[0])
+        if name in RUN_LAUNCHERS and args[1:2] == ["run"]:
+            args = _after_options(args[2:])
+        elif name == "uvx":
+            args = _after_options(args[1:])
+        elif PYTHON_NAME.fullmatch(name) and args[1:2] == ["-m"]:
+            args = args[2:]
+        else:
+            break
+    return args
+
+
 def classify_command(argv: list[str]) -> "str | None":
-    """The gate kind of a command line, or None when it is not a check this profile runs."""
-    names = [os.path.basename(item) for item in argv]
-    for position, name in enumerate(names):
-        rest = argv[position + 1 :]
-        if name == "ruff":
-            if "check" in rest:
-                return None if "--fix" in rest else "lint"
-            if "format" in rest:
-                return "format" if "--check" in rest or "--diff" in rest else None
-            return None
-        if name == "ty":
-            return "types" if "check" in rest else None
-        if name in TOOL_KINDS:
-            return TOOL_KINDS[name]
-    return None
+    """The gate kind of a command line, or None when it does not run a check this profile runs: the tool must be
+    the program (or sit behind a launcher), not a word elsewhere on the line."""
+    program = _program(argv)
+    if not program:
+        return None
+    name, rest = os.path.basename(program[0]), program[1:]
+    if name == "ruff":
+        if "check" in rest:
+            return None if "--fix" in rest else "lint"
+        if "format" in rest:
+            return "format" if "--check" in rest or "--diff" in rest else None
+        return None
+    if name == "ty":
+        return "types" if "check" in rest else None
+    return TOOL_KINDS.get(name)
 
 
 def _split(text: str) -> "list[str] | None":
@@ -568,7 +807,24 @@ def _pyproject_candidates(repo: Path) -> "list[dict[str, Any]]":
 
 
 def discover_in(repo: Path) -> dict[str, Any]:
-    """Candidate commands and the source files they came from, read from `repo`; nothing is written."""
+    """Candidate commands and the source files they came from, read from `repo`; nothing is written. A file that
+    cannot be read gives no candidate and a `findings` entry, not an exception."""
+    try:
+        return _discover(repo)
+    except OSError as error:
+        return {"candidates": [], "sources": [], "findings": [STANDING_DISCOVERY.format(error=error)]}
+
+
+def _discovery(repo: Path) -> dict[str, Any]:
+    """`discover_in` for an approval: a discovery with a finding is a refusal, so no approval records sources it
+    could not read."""
+    found = discover_in(repo)
+    if found.get("findings"):
+        raise WorkspaceError(found["findings"][0])
+    return found
+
+
+def _discover(repo: Path) -> dict[str, Any]:
     candidates: list[dict[str, Any]] = []
     sources: list[dict[str, str]] = []
     files = [(name, _lines_of_commands) for name in TEXT_SOURCES]
@@ -648,10 +904,9 @@ GATE_STATUSES = ("PLANNING", "EXECUTING", "REVIEW")
 
 
 def is_pytest(argv: list[str]) -> bool:
-    """Whether the command is a pytest invocation: an argument named pytest, or the one that follows `-m`."""
-    return any(os.path.basename(item) in ("pytest", "py.test") for item in argv) or any(
-        left == "-m" and right == "pytest" for left, right in itertools.pairwise(argv)
-    )
+    """Whether the command is a pytest invocation: pytest is the program, or sits behind a launcher."""
+    program = _program(argv)
+    return bool(program) and os.path.basename(program[0]) in ("pytest", "py.test")
 
 
 def _coverage_conflict(argv: list[str]) -> "str | None":
@@ -672,7 +927,7 @@ def _approved_commands(value: object) -> "list[dict[str, Any]]":
         )
     checked: list[dict[str, Any]] = []
     for index, command in enumerate(commands):
-        object_input(command, {"id", "kind", "argv"}, {"id", "kind", "argv"}, where=f"commands[{index}]")
+        object_input(command, GATE_COMMAND_FIELDS, {"id", "kind", "argv"}, where=f"commands[{index}]")
         report = ValidationReport()
         _validate_gate_commands([command], report)
         if report.errors:
@@ -683,7 +938,7 @@ def _approved_commands(value: object) -> "list[dict[str, Any]]":
             if not is_pytest(command["argv"]):
                 raise WorkspaceError(
                     f"approval-invalid: the tests command {command['id']!r} must be a pytest invocation "
-                    "(an argument named pytest, or `-m pytest`), so the run can measure coverage"
+                    "(pytest as the program, or behind `uv run` or `python -m`), so the run can measure coverage"
                 )
             conflict = _coverage_conflict(command["argv"])
             if conflict:
@@ -749,7 +1004,7 @@ def _approve(
     merged = {item["id"]: item for item in new["commands"]}
     for command in commands:
         merged[command["id"]] = command
-    found = discover_in(repo)
+    found = _discovery(repo)
     new.update(
         enabled=True,
         commands=list(merged.values()),
@@ -814,7 +1069,7 @@ def _approve_with_removal(
     if commands:
         repo = _need_repository(state)
         head = current_head(repo)
-        new.update(sources=discover_in(repo)["sources"], base_commit=new.get("base_commit") or head)
+        new.update(sources=_discovery(repo)["sources"], base_commit=new.get("base_commit") or head)
     new.update(
         enabled=True,
         commands=list(merged.values()),
@@ -1665,7 +1920,7 @@ def diff_coverage(
         if entry is None:
             try:
                 statements = _statement_lines((repo / change.path).read_text(encoding="utf-8"))
-            except OSError:
+            except (OSError, UnicodeDecodeError):
                 statements = None
             if statements is None or statements & added:
                 unmeasured.append(change.path)
@@ -1773,7 +2028,7 @@ def touched_complexity(repo: Path, changes: list[FileChange]) -> dict[str, Any]:
             continue
         try:
             source = (repo / change.path).read_text(encoding="utf-8")
-        except OSError as error:
+        except (OSError, UnicodeDecodeError) as error:
             failures.append(f"{change.path}: cannot be read: {error}")
             continue
         found = function_extents(source)
@@ -1833,6 +2088,11 @@ def _pytest_position(argv: list[str]) -> int:
     return 0
 
 
+def _separator(argv: list[str]) -> int:
+    """The index of the first `--` after the pytest token, else `len(argv)`: where options stop and paths begin."""
+    return next((index for index in range(_pytest_position(argv) + 1, len(argv)) if argv[index] == "--"), len(argv))
+
+
 def tests_argv(argv: list[str], scratch: Path) -> list[str]:
     """The approved pytest argv plus the options the run needs: branch coverage to a JSON report and a junit file.
 
@@ -1841,7 +2101,6 @@ def tests_argv(argv: list[str], scratch: Path) -> list[str]:
     `--cov-fail-under=0` comes after the approved args, so pytest-cov never fails on its branch-inclusive total;
     the repository floor is judged afterwards on lines (`repo_fail_under`, `line_floor_failures`).
     """
-    position = _pytest_position(argv)
     extra = [] if any(item == "--cov" or item.startswith("--cov=") for item in argv) else ["--cov=."]
     extra += [
         "--cov-branch",
@@ -1849,7 +2108,7 @@ def tests_argv(argv: list[str], scratch: Path) -> list[str]:
         f"--cov-report=json:{scratch}/coverage.json",
         f"--junitxml={scratch}/junit.xml",
     ]
-    separator = next((index for index in range(position + 1, len(argv)) if argv[index] == "--"), len(argv))
+    separator = _separator(argv)
     return [*argv[:separator], *extra, *argv[separator:]]
 
 
@@ -1910,18 +2169,34 @@ def _next_run_number(project: Path, task_id: str) -> int:
     return max(numbers) + 1
 
 
+def _junit_count(suite: ElementTree.Element, name: str) -> "int | None":
+    """One count attribute of a testsuite: absent is 0, anything that is not decimal digits is None (unreadable)."""
+    value = suite.get(name, "0")
+    return int(value) if value.isdecimal() else None
+
+
+def _junit_root(path: Path) -> "ElementTree.Element | None":
+    """The root of a junit report, or None when the file is missing or is not XML."""
+    try:
+        return ElementTree.parse(path).getroot()
+    except (OSError, ElementTree.ParseError):
+        return None
+
+
 def _junit(path: Path) -> "tuple[int, int, int] | None":
     """(test cases run, test files, cases skipped) of a junit report, or None when it is missing or unreadable.
 
     A skipped case (an xfail included) is not a case that ran: pytest counts it in `tests`.
     """
-    try:
-        root = ElementTree.parse(path).getroot()
-    except (OSError, ElementTree.ParseError):
+    root = _junit_root(path)
+    if root is None:
         return None
     suites = list(root.iter("testsuite"))
-    total = sum(int(suite.get("tests", "0")) for suite in suites if suite.get("tests", "0").isdigit())
-    skipped = sum(int(suite.get("skipped", "0")) for suite in suites if suite.get("skipped", "0").isdigit())
+    counts = [(_junit_count(suite, "tests"), _junit_count(suite, "skipped")) for suite in suites]
+    if any(total is None or skipped is None for total, skipped in counts):
+        return None
+    total = sum(item[0] or 0 for item in counts)
+    skipped = sum(item[1] or 0 for item in counts)
     files = {case.get("file") or str(case.get("classname", "")).rsplit(".", 1)[0] for case in root.iter("testcase")}
     return max(total - skipped, 0), len(files), skipped
 
@@ -2243,25 +2518,78 @@ def _command_floor_failures(repo: Path, command: dict[str, Any], scratch: Path, 
     return line_floor_failures(report, floor, label, floor_label)
 
 
-def _floor_failures(repo: Path, commands: list[dict[str, Any]], outcomes: list[bool], scratch: Path) -> list[str]:
-    """The line-floor failures of every tests command that passed. The first command's unreadable report is
-    already reported by `_measure_tests`."""
+def _floor_failures(
+    repo: Path,
+    commands: list[dict[str, Any]],
+    outcomes: list[bool],
+    scratch: Path,
+    scopes: "dict[str, str] | None" = None,
+) -> list[str]:
+    """The line-floor failures of every tests command that passed and ran `full` (a command with no entry in
+    `scopes` did). The first command's unreadable report is already reported by `_measure_tests`."""
+    ran = scopes or {}
     tests = [index for index, command in enumerate(commands) if command["kind"] == "tests"]
     return [
         failure
-        for position, index in enumerate(tests)
-        if outcomes[index]
-        for failure in _command_floor_failures(repo, commands[index], scratch, position == 0)
+        for index in tests
+        if outcomes[index] and ran.get(commands[index]["id"], "full") == "full"
+        for failure in _command_floor_failures(repo, commands[index], scratch, index == tests[0])
     ]
 
 
+def _junit_outcome(command: dict[str, Any], scratch: Path) -> "tuple[int, int, list[str]]":
+    """The test cases and files one tests command's junit report counts, and the failures it implies."""
+    path = scratch / command["id"] / "junit.xml"
+    counts = _junit(path)
+    if counts is None:
+        cause = (
+            "left a junit report that is missing or not XML"
+            if _junit_root(path) is None
+            else "wrote a junit report whose tests or skipped attribute is not a whole number"
+        )
+        return 0, 0, [f"gate-failed: tests {command['id']} {cause}, so no test case was counted"]
+    failures = []
+    if counts[0] == 0:
+        skipped = f" ({counts[2]} skipped)" if counts[2] else ""
+        failures.append(f"gate-failed: tests {command['id']} ran 0 test cases{skipped}")
+    return counts[0], counts[1], failures
+
+
+def _coverage_block(
+    repo: Path, command: dict[str, Any], scratch: Path, changes: list[FileChange]
+) -> "tuple[int, int, list[str]]":
+    """Diff coverage from the report one `full` tests command wrote: covered lines, total lines, failures."""
+    try:
+        report = json.loads((scratch / command["id"] / "coverage.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0, 0, [f"coverage-format: tests {command['id']} wrote no readable coverage report"]
+    measured = diff_coverage(repo, changes, report, coverage_prefix(command["argv"]))
+    covered, total = measured["covered"], measured["total"]
+    failures = list(measured["failures"])
+    if not failures and total and 100.0 * covered / total < DIFF_COVERAGE_FLOOR:
+        failures.append(
+            f"gate-failed: diff coverage {100.0 * covered / total:.1f}% ({covered} of {total}) is below "
+            f"{DIFF_COVERAGE_FLOOR:g}%"
+        )
+    return covered, total, failures
+
+
 def _measure_tests(
-    repo: Path, commands: list[dict[str, Any]], outcomes: list[bool], scratch: Path, changes: list[FileChange]
+    repo: Path,
+    commands: list[dict[str, Any]],
+    outcomes: list[bool],
+    scratch: Path,
+    changes: list[FileChange],
+    scopes: "dict[str, str] | None" = None,
 ) -> "tuple[dict[str, int], int, int, str | None, list[str]]":
-    """Test counts and diff coverage from the reports the tests commands wrote; the failures they imply."""
+    """Test counts and diff coverage from the reports the tests commands wrote; the failures they imply.
+
+    `scopes` maps a command id to the scope it ran at (no entry means `full`). Coverage and the line floor are
+    measured only for a command that ran `full`; when the first tests command ran `changed` the note says so.
+    """
     failures: list[str] = []
     cases = files = covered = total = 0
-    note: "str | None" = None
+    ran = scopes or {}
     indexes = [index for index, command in enumerate(commands) if command["kind"] == "tests"]
     if not indexes:
         return {"files": 0, "cases": 0}, 0, 0, "waived", failures
@@ -2269,41 +2597,163 @@ def _measure_tests(
         command = commands[index]
         if not outcomes[index]:
             continue
-        counts = _junit(scratch / command["id"] / "junit.xml")
-        if counts is None:
-            failures.append(f"gate-failed: tests {command['id']} wrote no junit report, so no test case was counted")
-        else:
-            cases += counts[0]
-            files += counts[1]
-            if counts[0] == 0:
-                skipped = f" ({counts[2]} skipped)" if counts[2] else ""
-                failures.append(f"gate-failed: tests {command['id']} ran 0 test cases{skipped}")
-        if position:
-            continue
-        try:
-            report = json.loads((scratch / command["id"] / "coverage.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            failures.append(f"coverage-format: tests {command['id']} wrote no readable coverage report")
-            continue
-        measured = diff_coverage(repo, changes, report, coverage_prefix(command["argv"]))
-        covered, total = measured["covered"], measured["total"]
-        failures.extend(measured["failures"])
-        if not measured["failures"] and total and 100.0 * covered / total < DIFF_COVERAGE_FLOOR:
-            failures.append(
-                f"gate-failed: diff coverage {100.0 * covered / total:.1f}% ({covered} of {total}) is below "
-                f"{DIFF_COVERAGE_FLOOR:g}%"
-            )
+        counted, counted_files, problems = _junit_outcome(command, scratch)
+        cases += counted
+        files += counted_files
+        failures += problems
+        if position == 0 and ran.get(command["id"], "full") == "full":
+            covered, total, problems = _coverage_block(repo, command, scratch, changes)
+            failures += problems
+    note = CHANGED_NOT_MEASURED if ran.get(commands[indexes[0]]["id"], "full") == "changed" else None
     return (
         {"files": files, "cases": cases},
         covered,
         total,
         note,
-        [*failures, *_floor_failures(repo, commands, outcomes, scratch)],
+        [*failures, *_floor_failures(repo, commands, outcomes, scratch, scopes)],
     )
 
 
+class _ScopePlan(NamedTuple):
+    """Where each approved command runs: its scope by id, the tests chosen for each marked tests command, and
+    the changed Python files a marked lint, types or format command receives."""
+
+    scopes: dict[str, str]
+    selected: dict[str, list[str]]
+    changed_py: list[str]
+
+
+def _path_argument(path: str) -> str:
+    """A path as an argument: one that starts with `-` would read as an option, so it goes as `./<path>`."""
+    return f"./{path}" if path.startswith("-") else path
+
+
+def _command_scope(command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str]) -> str:
+    """The scope `command` runs at, given the requested `scope`: `full` unless it accepts paths, the request is
+    not `full`, and it has something to receive (the selected tests, or the changed Python files)."""
+    if scope == "full" or command.get("accepts_paths") is not True:
+        return "full"
+    return "changed" if (selected if command["kind"] == "tests" else changed_py) else "full"
+
+
+def _command_argv(
+    command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str], where: Path
+) -> list[str]:
+    """The argv of one run. `full` is the approved argv, a tests command with the coverage options.
+    `changed` adds the tool's coverage-off option and the junit file before any `--` after the pytest token, then the
+    selected tests; a marked lint, types or format command gets the changed Python files."""
+    argv = command["argv"]
+    if _command_scope(command, scope, selected, changed_py) == "full":
+        return tests_argv(argv, where) if command["kind"] == "tests" else argv
+    if command["kind"] == "tests":
+        cut = _separator(argv)
+        options = [WEAKENING_FLAGS[0], f"--junitxml={where}/junit.xml"]
+        return [*argv[:cut], *options, *argv[cut:], *map(_path_argument, selected)]
+    return [*argv, *map(_path_argument, changed_py)]
+
+
+def _start_commit(repo: Path, started: object) -> str:
+    """The newest commit on HEAD at or before `started` (a task's `started_at`); empty when it cannot be found."""
+    if not isinstance(started, str):
+        return ""
+    try:
+        moment = datetime.fromisoformat(started.replace("Z", "+00:00"))
+        return _git(repo, "rev-list", "-1", f"--before={moment.isoformat()}", "HEAD")
+    except (ValueError, WorkspaceError):
+        return ""
+
+
+def _existing_python(repo: Path, changes: list[FileChange]) -> list[str]:
+    return sorted(item.path for item in changes if item.path.endswith(".py") and (repo / item.path).is_file())
+
+
+def _selections(
+    repo: Path, commands: list[dict[str, Any]], wanted: dict[str, str], changes: list[FileChange]
+) -> dict[str, list[str]]:
+    """The tests chosen for each marked tests command that is to run `changed`, by command id."""
+    classified = [Change(item.path, classify_file(item.path), item.status == "deleted") for item in changes]
+    return {
+        command["id"]: select(repo, classified, command.get("tests_dir", "tests/"))
+        for command in commands
+        if command["kind"] == "tests" and command.get("accepts_paths") is True and wanted[command["id"]] == "changed"
+    }
+
+
+def _plan_scopes(
+    state: dict[str, Any],
+    gates: dict[str, Any],
+    task_id: str,
+    repo: Path,
+    commands: list[dict[str, Any]],
+    requested: "str | None",
+) -> _ScopePlan:
+    """The scope of every command: the request's, else the command's, else `changed`, then the rules of
+    `_command_scope`. The changes are read, from the task's start commit, only when a command could run `changed`."""
+    wanted = {command["id"]: requested or command.get("scope", "changed") for command in commands}
+    selected: dict[str, list[str]] = {}
+    changed_py: list[str] = []
+    if any(command.get("accepts_paths") is True and wanted[command["id"]] == "changed" for command in commands):
+        task = next(item for item in state["tasks"] if item.get("id") == task_id)
+        changes = changed_files(repo, _start_commit(repo, task.get("started_at")) or gates["base_commit"])
+        changed_py = _existing_python(repo, [item for item in changes if item.status != "deleted"])
+        selected = _selections(repo, commands, wanted, changes)
+    scopes = {
+        command["id"]: _command_scope(command, wanted[command["id"]], selected.get(command["id"], []), changed_py)
+        for command in commands
+    }
+    return _ScopePlan(scopes, selected, changed_py)
+
+
+def _gate_checks(
+    commands: list[dict[str, Any]], plan: _ScopePlan, scratch: Path, task_id: str, repo: Path
+) -> list[dict[str, Any]]:
+    """The `verify` checks of a run, one per command, each with its own scratch directory."""
+    checks = []
+    for command in commands:
+        where = scratch / command["id"]
+        where.mkdir()
+        checks.append(
+            {
+                "task": task_id,
+                "cwd": str(repo),
+                "timeout": TESTS_TIMEOUT if command["kind"] == "tests" else GATE_TIMEOUT,
+                "argv": _command_argv(
+                    command,
+                    plan.scopes[command["id"]],
+                    plan.selected.get(command["id"], []),
+                    plan.changed_py,
+                    where,
+                ),
+            }
+        )
+    return checks
+
+
+def _record_scope(commands: list[dict[str, Any]], plan: _ScopePlan) -> "tuple[str, list[str]]":
+    """The scope of the whole run (`changed` when any command ran `changed`) and the tests it selected."""
+    chosen = {
+        path
+        for command in commands
+        if plan.scopes[command["id"]] == "changed"
+        for path in plan.selected.get(command["id"], [])
+    }
+    return ("changed" if "changed" in plan.scopes.values() else "full"), sorted(chosen)
+
+
+def record_scope(record: dict[str, Any]) -> str:
+    """The scope a gate record was made at; a record from before this field reads `full`."""
+    return str(record.get("scope", "full"))
+
+
+def _with_selection(result: dict[str, Any], selected: list[str]) -> dict[str, Any]:
+    """`result` with the selected tests when the run chose some."""
+    if selected:
+        result["selected"] = selected
+    return result
+
+
 def _run_locked(
-    project: Path, state: dict[str, Any], gates: dict[str, Any], task_id: str, repo: Path
+    project: Path, state: dict[str, Any], gates: dict[str, Any], task_id: str, repo: Path, scope: "str | None" = None
 ) -> dict[str, Any]:
     number = _next_run_number(project, task_id)
     run = f"gates-{task_id.lower()}-{number}"
@@ -2312,20 +2762,9 @@ def _run_locked(
     commands: list[dict[str, Any]] = gates["commands"]
     try:
         attempts: list[dict[str, Any]] = []
+        plan = _plan_scopes(state, gates, task_id, repo, commands, scope)
         if commands:
-            checks = []
-            for command in commands:
-                where = scratch / command["id"]
-                where.mkdir()
-                tests = command["kind"] == "tests"
-                checks.append(
-                    {
-                        "task": task_id,
-                        "cwd": str(repo),
-                        "timeout": TESTS_TIMEOUT if tests else GATE_TIMEOUT,
-                        "argv": tests_argv(command["argv"], where) if tests else command["argv"],
-                    }
-                )
+            checks = _gate_checks(commands, plan, scratch, task_id, repo)
             attempts = verify(project, {"id": run, "checks": checks, "continue_on_failure": True})["attempts"]
         else:
             atomic_write_json(
@@ -2339,7 +2778,9 @@ def _run_locked(
             if message:
                 failures.append(message)
         changes = changed_files(repo, gates["base_commit"])
-        tests, covered, total, note, test_failures = _measure_tests(repo, commands, outcomes, scratch, changes)
+        tests, covered, total, note, test_failures = _measure_tests(
+            repo, commands, outcomes, scratch, changes, plan.scopes
+        )
         findings, info = scan_changes(repo, changes)
         findings += scan_config(repo, gates["base_commit"], changes)
         measured = not test_failures and all(
@@ -2362,6 +2803,7 @@ def _run_locked(
             for item in complexity["over_limit"]
         ]
         tree = head_tree(repo, gates["base_commit"])
+        ran_scope, selected = _record_scope(commands, plan)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
         try:
@@ -2397,6 +2839,8 @@ def _run_locked(
         failures=failures,
         note=note,
         durations_ms=timed or None,
+        scope=ran_scope,
+        selected=selected or None,
     )
     problems = observe.validate_record(record)
     if problems:
@@ -2412,24 +2856,37 @@ def _run_locked(
         task_id=task_id,
         entry_id=run,
     )
-    return {
-        "task": task_id,
-        "run": run,
-        "passed": not failures,
-        "failures": failures,
-        "gates": [
-            {"id": command["id"], "kind": command["kind"], "passed": outcomes[index]}
-            for index, command in enumerate(commands)
-        ],
-        "evidence": [item["result"]["record_id"] for item in attempts if item.get("status") == "recorded"],
-        "tests": tests,
-        "diff_coverage": record["diff_coverage"],
-        "complexity": complexity,
-        "scan": record["scan"],
-        "head_tree": tree,
-        "record": f"{OBSERVABILITY}/{task_id}.json",
-        "record_sha256": digest,
-    }
+    return _with_selection(
+        {
+            "task": task_id,
+            "run": run,
+            "scope": ran_scope,
+            "passed": not failures,
+            "failures": failures,
+            "gates": [
+                {"id": command["id"], "kind": command["kind"], "passed": outcomes[index]}
+                for index, command in enumerate(commands)
+            ],
+            "evidence": [item["result"]["record_id"] for item in attempts if item.get("status") == "recorded"],
+            "tests": tests,
+            "diff_coverage": record["diff_coverage"],
+            "complexity": complexity,
+            "scan": record["scan"],
+            "head_tree": tree,
+            "record": f"{OBSERVABILITY}/{task_id}.json",
+            "record_sha256": digest,
+        },
+        selected,
+    )
+
+
+def _scope_input(request: dict[str, Any]) -> "str | None":
+    """The `scope` of a `gate-run` request: `changed` or `full`, or None when the request names none."""
+    if "scope" not in request:
+        return None
+    if request["scope"] not in SCOPES:
+        raise WorkspaceError("gate-run scope must be changed or full: `full` runs every test with coverage")
+    return str(request["scope"])
 
 
 def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float = 5.0) -> dict[str, Any]:
@@ -2440,6 +2897,7 @@ def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float
     """
     project = project_dir.resolve()
     schema_input(request, "gate-run")
+    scope = _scope_input(request)
     task_id = string_input(request["task"], "task")
     state = _load_state(project)
     task = next((item for item in state["tasks"] if item.get("id") == task_id), None)
@@ -2472,7 +2930,7 @@ def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float
     assert repo is not None  # no problem means a worktree was chosen
     (project / ".operations").mkdir(exist_ok=True)
     with DirectoryLock(project / ".operations" / f"gates-{task_id.lower()}.lock", timeout=lock_timeout):
-        return _run_locked(project, state, gates, task_id, repo)
+        return _run_locked(project, state, gates, task_id, repo, scope)
 
 
 # --- the finish check -------------------------------------------------------------------------------------------
@@ -2563,6 +3021,23 @@ def _no_repository_waived(gates: dict[str, Any]) -> bool:
     return GATE_NO_REPOSITORY in _waiver_of(gates).get("kinds", [])
 
 
+def _scope_problems(project: Path, state: dict[str, Any], task: dict[str, Any]) -> list[str]:
+    """R-GATE1: the last open code task of the candidate cannot finish on a `changed` run."""
+    record, _ = _record_of(project, task["id"])
+    if record is None or record_scope(record) != "changed":
+        return []
+    tasks = state.get("tasks", [])
+    if any(
+        item.get("id") != task["id"] and is_code_task(item) and item.get("status") not in ("DONE", "SKIPPED")
+        for item in tasks
+    ):
+        return []
+    return [
+        f"gate-scope: the newest gate run of {task['id']} is scope changed and no other code task is open, so "
+        'this is the last code task; run gate-run with {"task": "' + task["id"] + '", "scope": "full"}, then finish'
+    ]
+
+
 def gate_findings(project_dir: Path, state: dict[str, Any], task: dict[str, Any]) -> list[str]:
     """Why a gated project refuses `task` becoming DONE; empty when it may.
 
@@ -2580,7 +3055,8 @@ def gate_findings(project_dir: Path, state: dict[str, Any], task: dict[str, Any]
         return problems
     assert repo is not None  # no problem means a worktree was chosen
     try:
-        return _run_problems(project_dir.resolve(), task["id"], gates, repo)
+        project = project_dir.resolve()
+        return _run_problems(project, task["id"], gates, repo) or _scope_problems(project, state, task)
     except WorkspaceError as error:
         return [f"gates-stale: the tree cannot be read ({error}); {REMEDY}"]
 
@@ -2674,3 +3150,39 @@ def record_warnings(project_dir: Path, state: dict[str, Any]) -> list[str]:
             "the gates and the record cover Python only, so coverage and complexity say nothing here"
         )
     return warnings
+
+
+FULL_RUN_NEEDED = (
+    "gate-scope: a policy 7 project needs a passing gate run with scope full on the current tree before a merge "
+    'record and before it closes; run gate-run with {"task": "<code task>", "scope": "full"}; a change after the '
+    "last code task needs a new code task whose run is full"
+)
+
+
+def _has_full_run(project: Path, state: dict[str, Any], gates: dict[str, Any], task: dict[str, Any]) -> bool:
+    """Whether the newest run of `task` passes on the current tree, matches the approval and ran `full`."""
+    problems, repo = _setup_problems(state, gates, task)
+    if problems or repo is None or _run_problems(project, task["id"], gates, repo):
+        return False
+    record, _ = _record_of(project, task["id"])
+    return record is not None and record_scope(record) == "full"
+
+
+def full_run_errors(project: Path, state: dict[str, Any]) -> list[str]:
+    """The full-run rule of a policy-7 project (R-GATE3 before a merge record, R-GATE4 as it becomes DONE).
+
+    With gates enabled and a code task present, some code task's newest record must be `scope: full`, passing, and
+    describe the target's tree as it is now. `transition_gate_errors` and the `worktree` pre-rule read it.
+    """
+    gates = state.get("gates")
+    tasks = [task for task in state.get("tasks", []) if is_code_task(task)]
+    if delivery_rules(state).policy < FULL_RUN_POLICY or not tasks:
+        return []
+    if not isinstance(gates, dict) or gates.get("enabled") is not True or _no_repository_waived(gates):
+        return []
+    try:
+        if any(_has_full_run(project.resolve(), state, gates, task) for task in tasks):
+            return []
+    except WorkspaceError as error:
+        return [f"gates-stale: the tree cannot be read ({error}); {REMEDY}"]
+    return [FULL_RUN_NEEDED]

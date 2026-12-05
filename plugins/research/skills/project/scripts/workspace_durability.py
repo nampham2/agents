@@ -25,7 +25,9 @@ from workspace_lib import (
     WorkspaceError,
     automated_enabled,
     coordinator_enabled,
+    decision_mode_enabled,
     modes_enabled,
+    project_mode,
     read_text,
     stamp_transitions,
     task_durable_enabled,
@@ -501,7 +503,7 @@ def task_attempts(
     return lines, attempts(lines), damage
 
 
-# The findings of the mode gate (design section 4.3). From `task finish` each has the prefix
+# The findings of the mode gate. From `task finish` each has the prefix
 # `task <id> cannot finish: `; from the shared gate, `task <id>: `.
 G0 = "coordinator mode cannot read the worker attempts: {damage}; repair or remove that line in tasks/{task}.md by hand"
 G1 = (
@@ -564,7 +566,7 @@ def task_finish_findings(project: Path, state: dict[str, Any], task: dict[str, A
     if _effect_kind(task) not in SIDE_EFFECT_KINDS:
         findings.extend(_attempt_findings(project, state, task))
     replan = task.get("replan")
-    if automated_enabled(state) and isinstance(replan, dict) and replan.get("statement") == "changed":
+    if decision_mode_enabled(state) and isinstance(replan, dict) and replan.get("statement") == "changed":
         text = decision_gate(state, "replan", task["id"], "changed")
         if text is not None:
             findings.append(text)
@@ -581,6 +583,46 @@ def _stamped_counter(before: "dict[str, Any] | None", task: dict[str, Any]) -> "
 
 def _authorization_status(value: Any) -> Any:
     return value.get("status") if isinstance(value, dict) else value
+
+
+def _newly_skipped(previous: dict[str, Any], tasks: list[Any]) -> list[str]:
+    """The ids of the tasks `tasks` holds SKIPPED that `previous` did not."""
+    stored = previous.get("tasks")
+    before = {
+        task["id"]: task for task in (stored if isinstance(stored, list) else [])
+        if isinstance(task, dict) and isinstance(task.get("id"), str)
+    }
+    return [
+        task["id"] for task in tasks
+        if isinstance(task, dict) and isinstance(task.get("id"), str) and task.get("status") == "SKIPPED"
+        and (task["id"] not in before or before[task["id"]].get("status") != "SKIPPED")
+    ]
+
+
+def decision_mode_gate_errors(
+    project: Path, previous: dict[str, Any], candidate: dict[str, Any], action: "str | None" = None,
+) -> list[str]:
+    """The decision gates of a lightweight commit at policy 7: a task newly SKIPPED and the project newly DONE.
+
+    The sibling of `mode_gate_errors`, which stays the policy-6 path, with the rules of its skip and close checks: a
+    skip needs a valid `task-change` decision for `skip` read from the state before (except under `cancel` and
+    `maintenance`, which carry the standing consent), and the project newly DONE a valid `project-close` decision for
+    `close` read from the candidate. `transition_gate_errors` and the `close_project` preflight call it.
+    """
+    tasks = candidate.get("tasks") if isinstance(candidate, dict) else None
+    if project_mode(candidate) != "lightweight" or not isinstance(tasks, list):
+        return []
+    errors: list[str] = []
+    if action not in ("cancel", "maintenance"):
+        for task_id in _newly_skipped(previous, tasks):
+            text = decision_gate(previous, "task-change", task_id, "skip")
+            if text is not None:
+                errors.append(f"task {task_id}: {text}")
+    if candidate.get("status") == "DONE" and previous.get("status") != "DONE":
+        text = decision_gate(candidate, "project-close", "project", "close")
+        if text is not None:
+            errors.append(f"project: {text}")
+    return errors
 
 
 def mode_gate_errors(

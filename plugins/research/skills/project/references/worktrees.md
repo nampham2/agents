@@ -27,12 +27,15 @@ migrate-policy <project-dir> --to 2 --target <target>` previews the move and wri
 
 ## Before the first write
 
+The user's confirmation of steps 2-6 is the batched alignment reply ([grill.md](grill.md)). The
+agent asks again only when the proposal changes (a different path, branch, remote or target) or the
+reply did not cover a step.
+
 1. `task ... start` and `workflow ... resume` return `worktree`; a warning means an unrecorded
    target repository or linked worktree.
 2. Propose, do not assume. Path: `<repo-parent>/<repo-name>.worktrees/<project-id>`. Branch:
    `<prefix>/<project-id>-<slug>` (prefix: what local branches use, else `project/`; `<slug>`
-   from the title). Also propose the empty seed commit, the push, the
-   draft MR and one approval to post replies and resolve threads on it. Keep the user's words.
+   from the title). Keep the user's words.
 3. Create it with `git -C <repo> worktree add -b <branch> <path>`. `git status --short --branch` in
    the main checkout must read the same before and after.
 4. Run `git commit --allow-empty`, `git push -u origin <branch>`, then `gh pr create --draft`
@@ -73,5 +76,6 @@ exists; target `local` does not need step 6.
 
 ## Never
 
-Create, commit, push, merge or remove without the user's words for it. The
+Create, commit, push, merge or remove without the user's words for it. Destructive and external
+effects need explicit authorization; a batched reply covers only what it names. The
 research workspace root is no project repository: no worktree, no MR.

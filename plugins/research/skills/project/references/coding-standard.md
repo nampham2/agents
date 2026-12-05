@@ -39,8 +39,11 @@ killed, survived and equivalent.
 
 ## Gates
 
-- Before handing back, run the repository's own lint, type check and test commands over the whole
-  repository, tests included. A run of one file does not predict the full run.
+- Before handing back, run the repository's own commands. Run the tests for what changed: the
+  tests that mirror or name a changed module, the tests that import it, and the tests that name a
+  changed value. Run lint and type checks on the changed files, or over the whole repository where
+  the repository demands it. The full suite runs at the final gate and in CI, or when the task
+  asks for it.
 - Run one command per gate. Do not pipe it into a filter or hide its exit code. Read the output
   even when the exit code is 0.
 - Never pass a gate with casts, ignore comments, skipped tests, weakened assertions or lowered

@@ -14,7 +14,10 @@ from typing import Any
 
 # Checkpoint continuation. A request may also carry `import_legacy`; checkpoint metadata may not.
 CONTINUATION_FIELDS = frozenset(
-    {"next", "questions", "pointers", "partial", "ownership", "effects", "lessons", "do_not", "session", "stop_reason"}
+    {
+        "next", "questions", "pointers", "partial", "ownership", "effects", "lessons", "do_not", "session",
+        "stop_reason", "dangerous_actions",
+    }
 )
 
 FINDING_FIELDS = frozenset(
@@ -82,9 +85,24 @@ GATE_WAIVER_KINDS = (*GATE_KINDS, GATE_NO_REPOSITORY)
 GATES_FIELDS = frozenset({"enabled", "commands", "approval", "waiver", "base_commit", "sources"})
 GATES_REQUIRED = frozenset({"enabled", "commands", "approval", "waiver"})
 
+# Lightweight mode (policy 7): the keys of the stored opt-in record and of one dangerous-action ledger entry, and
+# the ledger's closed categories. `workspace_lib` validates them; the writers build them.
+OPT_IN_FIELDS = frozenset({"id", "text", "sha256", "recorded_at", "revision"})
+DANGEROUS_ENTRY_FIELDS = frozenset(
+    {"id", "category", "action", "evidence", "undo", "recorded_at", "revision", "standing"}
+)
+DANGEROUS_CATEGORIES = (
+    "delete-outside-worktree", "history-rewrite", "worktree-remove", "production-write", "publish-external",
+    "money-or-credentials", "scope",
+)
+
 # A shape name maps to (allowed, required).
 NESTED_INPUTS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "confirmation": (frozenset({"source", "response"}), frozenset({"source", "response"})),
+    # The input form where the user's words go: the stored shape, or `{"standing": "<opt-in id>"}` alone, which
+    # the normalizer turns into the stored shape before any site reads it. Without `standing` the request is
+    # checked against the stored shape, so its refusals are unchanged.
+    "confirmation_input": (frozenset({"source", "response", "standing"}), frozenset()),
     "authorization": (_AUTHORIZATION, _AUTHORIZATION),
     "receipt": (
         frozenset({"kind", "value", "destination", "timestamp"}),
@@ -102,21 +120,21 @@ NESTED_INPUTS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 # An action maps to its request keys that hold a nested object, in the order they are checked. A key
 # ending in `[]` is a list of that shape.
 ACTION_NESTED: dict[str, tuple[tuple[str, str], ...]] = {
-    "worktree": (("confirmation", "confirmation"), ("continuation", "continuation")),
+    "worktree": (("confirmation", "confirmation_input"), ("continuation", "continuation")),
     "authorize": (("authorization", "authorization"), ("continuation", "continuation")),
     "receipt": (("receipt", "receipt"),),
     "checkpoint": (("continuation", "continuation"),),
     "round": (("continuation", "continuation"),),
     "confirm": (("continuation", "continuation"),),
-    "retarget": (("confirmation", "confirmation"),),
-    "settings": (("confirmation", "confirmation"),),
+    "retarget": (("confirmation", "confirmation_input"),),
+    "settings": (("confirmation", "confirmation_input"),),
     "correct": (("continuation", "continuation"),),
     "reconcile": (("continuation", "continuation"),),
     "finalize": (("continuation", "continuation"),),
-    "maintenance": (("continuation", "continuation"), ("confirmation", "confirmation")),
-    "cancel": (("continuation", "continuation"), ("confirmation", "confirmation")),
+    "maintenance": (("continuation", "continuation"), ("confirmation", "confirmation_input")),
+    "cancel": (("continuation", "continuation"), ("confirmation", "confirmation_input")),
     "decide": (("confirmation", "confirmation"),),
-    "gates": (("confirmation", "confirmation"),),
+    "gates": (("confirmation", "confirmation_input"),),
 }
 
 # Nested objects an action cannot do without: absent, they are refused as `key: expected a JSON object`.

@@ -22,7 +22,8 @@ RECORD_FIELDS = (
     "scan",
     "failures",
 )
-OPTIONAL_FIELDS = ("durations_ms",)
+OPTIONAL_FIELDS = ("durations_ms", "scope", "selected")
+SCOPES = ("changed", "full")
 FILE_KINDS = ("source", "test", "config", "doc", "other")
 _BASE = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -44,8 +45,12 @@ def build_record(
     failures: list[str],
     note: "str | None" = None,
     durations_ms: "dict[str, int] | None" = None,
+    scope: "str | None" = None,
+    selected: "list[str] | None" = None,
 ) -> dict[str, Any]:
-    """Assemble the record. No changed executable lines is 100 percent and reads `none`; a `note` replaces it."""
+    """Assemble the record. No changed executable lines is 100 percent and reads `none`; a `note` replaces it.
+
+    `scope` is `changed` or `full` (absent reads `full`); `selected` lists the test files a `changed` run chose."""
     percent = 100.0 if total == 0 else round(100.0 * covered / total, 2)
     coverage: dict[str, Any] = {"covered": covered, "total": total, "percent": percent}
     if note is not None:
@@ -67,6 +72,10 @@ def build_record(
     }
     if durations_ms is not None:
         record["durations_ms"] = durations_ms
+    if scope is not None:
+        record["scope"] = scope
+    if selected is not None:
+        record["selected"] = selected
     return record
 
 
@@ -206,6 +215,14 @@ def _validate_durations(record: dict[str, Any], errors: list[str]) -> None:
             errors.append(f"durations_ms.{key} must be a non-negative integer")
 
 
+def _validate_scope(record: dict[str, Any], errors: list[str]) -> None:
+    if "scope" in record and record["scope"] not in SCOPES:
+        errors.append("scope must be changed or full")
+    selected = record.get("selected")
+    if "selected" in record and not (isinstance(selected, list) and all(_text(item) for item in selected)):
+        errors.append("selected must be a list of non-empty text")
+
+
 def validate_record(record: object) -> list[str]:
     """Every way `record` departs from the shape; empty when it is sound. Never raises."""
     if not isinstance(record, dict):
@@ -228,6 +245,7 @@ def validate_record(record: object) -> list[str]:
     _validate_complexity(record, errors)
     _validate_scan(record, errors)
     _validate_durations(record, errors)
+    _validate_scope(record, errors)
     failures = record.get("failures")
     if "failures" in record and not (isinstance(failures, list) and all(isinstance(item, str) for item in failures)):
         errors.append("failures must be a list of text")

@@ -105,7 +105,9 @@ directory placement. Keep these surfaces aligned:
 
 - Repository work happens in a recorded git worktree. Only `workflow ... worktree` writes the
   `worktrees` field, and only from what Git reports; the tools never create, commit or remove a
-  worktree. Closure needs the user's keep/remove decision for every recorded repository worktree.
+  worktree. Closure needs the user's keep/remove decision for every recorded repository worktree,
+  except in lightweight mode, which keeps every worktree and never records a removal: the standing
+  consent of its opt-in records each `keep`, and the tool refuses a `remove`.
 - Migration must not manufacture consent. Only a legacy `DONE` task carries authorization forward;
   migrate a `RUNNING` external task to `BLOCKED` with pending authorization.
 - Validation sees arbitrary JSON before `validate_v3_state`; malformed input must produce findings,

@@ -1,7 +1,7 @@
 # When work may stop
 
 Use this when deciding whether to stop after a task. The default is to continue. `task finish`,
-`task skip`, `task block`, `resume` and, at policy 6, `task start` return `continue` (a task ID,
+`task skip`, `task block`, `resume` and, from policy 6, `task start` return `continue` (a task ID,
 `plan` or `finalize`) or one `stop_reason`, derived from the records. Both are advice and grant no
 authorization.
 
@@ -13,7 +13,9 @@ these in `stop_reason`. A `working` session carries none.
   at policy 6.
 - `authorization`: the next task has a destructive or external effect with no recorded
   authorization.
-- `blocked`: no task is ready after a real attempt to unblock the work. Name the blocker.
+- `blocked`: no task is ready after a real attempt to unblock the work. Name the blocker. In
+  lightweight mode a host with no fresh agents is `blocked`, not `user-decision`
+  ([lightweight.md](lightweight.md)).
 - `context-pressure`: host telemetry or observed loss of relevant context makes reliable
   continuation difficult. A phase change, a tool count or a compaction alone is not enough. Do not
   invent token thresholds.
@@ -21,8 +23,8 @@ these in `stop_reason`. A `working` session carries none.
   commit needs the user's words.
 - `closed`: the project is `DONE` or `CANCELLED`.
 
-A pending automated-mode offer is in `move_detail` and is asked once ([modes.md](modes.md)); it is
-not a stop.
+A pending automated-mode offer (policy 6 only) is in `move_detail` and is asked once
+([modes.md](modes.md)); it is not a stop.
 
 These are not reasons: a task finished, a phase changed, a summary is ready, or a wish for
 reassurance. Do not ask whether to continue. Report the result and start the next task in the same

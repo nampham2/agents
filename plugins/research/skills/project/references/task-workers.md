@@ -44,8 +44,9 @@ Use a fresh native agent. Preserve the configured model.
 
 At policy 6 with coordinator on, a host that cannot start a fresh agent stops the work: checkpoint
 with `stop_reason` `user-decision` and ask the user to turn `coordinator` off with `workflow
-settings`. Do not continue inline. At policy 5 and below, if fresh context, observation, or stopping
-is unavailable or delegation is prohibited, continue inline; do not launch a detached CLI
+settings`. Do not continue inline. In lightweight mode the run ends `blocked` instead
+([lightweight.md](lightweight.md)). At policy 5 and below, if fresh context, observation, or
+stopping is unavailable or delegation is prohibited, continue inline; do not launch a detached CLI
 workaround. At policy 6 the coordinator also follows [modes.md](modes.md): each task needs a
 completed worker attempt.
 
@@ -119,6 +120,6 @@ the full reference check; the commit checks only tasks it touches, and a spec ed
 references it leaves dangling. `workflow packet` and `--task-only` are unchanged.
 
 At policy 6 the packet also has `persona`: for a code task (`local_write` with a `target` output
-that is not `.md`, `.rst` or `.txt`) the absolute path of
-[worker-personas.md](worker-personas.md), else null. The coordinator passes the path and the
-worker reads the file.
+that is not `.md`, `.rst` or `.txt`) the absolute path of the Coding worker section of
+[worker-personas.md](worker-personas.md), else null. The coordinator passes the path and the worker
+reads the file.

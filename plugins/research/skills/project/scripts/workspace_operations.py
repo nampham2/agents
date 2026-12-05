@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import workspace_durability
 from workspace_documents import append_record, edit_document, follow_up_items
 from workspace_durability import mode_gate_errors, task_finish_findings
 from workspace_evidence import evidence_entries, evidence_findings, selected_evidence_references
@@ -273,7 +274,7 @@ def _replan_statement(
     state: dict[str, Any], action: str, task_id: str, *, replan: "str | None", replan_reason: "str | None",
     backfill: bool, start_next: "str | None",
 ) -> "dict[str, str] | None":
-    """The command-line checks of the mode flags, in the order of design section 4.3; the statement to store."""
+    """The command-line checks of the mode flags, in the order they are checked; the statement to store."""
     given = replan is not None or replan_reason is not None
     if given and action != "finish":
         raise WorkspaceError(REPLAN_ONLY_FINISH)
@@ -561,8 +562,11 @@ def close_project(
         )
     if modes_enabled(initial):
         # The commit runs the whole gate under the lock, but only after the reflection was saved; the mode rules
-        # are checked here first so a refused close writes nothing (policy 6 only).
-        errors = mode_gate_errors(project_dir, initial, {**initial, "status": "DONE"})
+        # are checked here first so a refused close writes nothing (policy 6, and the decision gate of policy 7).
+        candidate = {**initial, "status": "DONE"}
+        errors = mode_gate_errors(project_dir, initial, candidate) + workspace_durability.decision_mode_gate_errors(
+            project_dir, initial, candidate
+        )
         if errors:
             raise WorkspaceError("; ".join(errors))
     reflection_result = None

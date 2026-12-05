@@ -46,7 +46,8 @@ Objects merge; lists/scalars replace. Tasks merge by ID. Project fields: `title`
 
 ## Delivery target
 
-`delivery_target`, `retarget` and `migrate-policy`: [worktrees.md](worktrees.md).
+`delivery_target`, `retarget` and `migrate-policy`: [worktrees.md](worktrees.md). Lightweight
+`start` and `follow-up`: [lightweight.md](lightweight.md).
 
 ## Documents and records
 

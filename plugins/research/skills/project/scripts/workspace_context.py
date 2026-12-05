@@ -46,7 +46,7 @@ from workspace_similar import find_similar
 
 CHECKPOINT = re.compile(r"\A<!-- research-checkpoint-v1\n(.*?)\n-->\n", re.DOTALL)
 # `key.title()` would print "Do_Not"; the one field whose heading is not its name.
-CONTINUATION_HEADINGS = {"do_not": "Do not", "stop_reason": "Stop reason"}
+CONTINUATION_HEADINGS = {"do_not": "Do not", "stop_reason": "Stop reason", "dangerous_actions": "Dangerous actions"}
 SESSION_FIELDS = {"host", "id", "cwd"}
 # A resume request carrying any of these is a worker packet: it never counts toward a crash loop.
 WORKER_KEYS = ("worker", "scope", "lessons")

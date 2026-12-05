@@ -60,7 +60,8 @@ def test_policy_five_is_valid() -> None:
 def test_task_packets_enabled_only_at_a_valid_policy_five() -> None:
     assert task_packets_enabled({"policy_version": 5}) is True
     assert task_packets_enabled({"policy_version": 6}) is True  # policy 6 keeps the packet fields
-    assert not any(task_packets_enabled({"policy_version": p}) for p in (0, 1, 2, 3, 4, 7, True, "5", None))
+    assert task_packets_enabled({"policy_version": 7}) is True  # so does policy 7 (lightweight mode)
+    assert not any(task_packets_enabled({"policy_version": p}) for p in (0, 1, 2, 3, 4, 8, True, "5", None))
     assert task_packets_enabled({}) is False
     assert task_packets_enabled([]) is False  # ty: ignore[invalid-argument-type]
 
@@ -69,11 +70,11 @@ def test_policy_five_keeps_the_durable_fields() -> None:
     assert task_durable_enabled({"policy_version": 5}) is True
 
 
-def test_a_policy_above_six_is_not_a_valid_value(tmp_path: Path) -> None:
+def test_a_policy_above_seven_is_not_a_valid_value(tmp_path: Path) -> None:
     project = _project(tmp_path, 5)
     state = _load_state(project)
-    state["policy_version"] = 7  # what a tool older than this one sees in a newer project
-    assert any("policy_version must be one of 0, 1, 2, 3, 4, 5, 6 " in e for e in _errors(project, state))
+    state["policy_version"] = 8  # what a tool older than this one sees in a newer project (7 is lightweight mode)
+    assert any("policy_version must be one of 0, 1, 2, 3, 4, 5, 6, 7 " in e for e in _errors(project, state))
 
 
 # --- the fields ----------------------------------------------------------------------------------

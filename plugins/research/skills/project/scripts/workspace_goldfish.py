@@ -34,6 +34,7 @@ from workspace_lib import (
     writes_target_code,
 )
 from workspace_occupancy import _query
+from workspace_optin import STANDING_PREFIX, PreRule
 
 TARGETS = ("spec", "planning", "design", "diff")
 STAGES = ("comprehension", "design-critic", "zoom-out", "readiness", "combined")
@@ -353,13 +354,21 @@ def head_advisory(entry: "dict[str, Any]", commit: str) -> "list[str]":
 ROUND_ADVICE_LIMITS = {"spec": 5, "planning": 5, "design": 5, "diff": 8}
 
 
-def round_count_advisory(rounds: "list[Round]", target: str, worktree: "str | None") -> "list[str]":
-    """Advise from the fifth round on a document target and the eighth on a diff; never refuses."""
+def round_count_advisory(
+    rounds: "list[Round]", target: str, worktree: "str | None", lightweight: bool = False
+) -> "list[str]":
+    """Advise from the fifth round on a document target and the eighth on a diff; never refuses.
+
+    In lightweight mode the standing consent answers the question the advice would put to the user.
+    """
     number = 1 + len([item for item in rounds if item.key == (target, worktree)])
     limit = ROUND_ADVICE_LIMITS[target]
     if number < limit:
         return []
     where = f", worktree {worktree}" if worktree else ""
+    if lightweight:
+        answer = "the standing consent answers it: stop at accepted-residual and record why; no question to the user"
+        return [f"round {number} on {target}{where}: from round {limit} {answer} is needed"]
     return [f"round {number} on {target}{where}: from round {limit} ask the user whether to stop at accepted-residual"]
 
 
@@ -378,7 +387,7 @@ def open_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]"
     stages = _stages(request.get("stages"))
     reviewed = version_for(project, state, target, worktree, commit)
     rounds = round_documents(project)
-    advice = round_count_advisory(rounds, target, worktree)
+    advice = round_count_advisory(rounds, target, worktree, workspace_lib.project_mode(state) == "lightweight")
     closed = [item for item in rounds if item.key == (target, worktree) and item.outcome != "open"]
     reaudit_of = delta_of = None
     if closed and closed[-1].outcome == "reaudit-required":
@@ -491,7 +500,9 @@ def close_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]
         resolved = current.reviewed
     else:
         resolved = version_for(project, state, current.target, current.worktree)
-    outcome = _close_outcome(current, findings, confirmation, resolved != current.reviewed, _risk_of(state))
+    changed = resolved != current.reviewed
+    outcome = _close_outcome(current, findings, confirmation, changed, _risk_of(state))
+    outcome = _capped_outcome(project, state, current, findings, changed, outcome)
     lines = [f"# Goldfish round {number:02d}: {current.target}", "", f"Outcome: {outcome}", "", "## Reports", ""]
     lines += [f"- **{report['stage']}**: {_flat(report['summary'])}" for report in reports]
     lines += ["", "## Findings", ""]
@@ -551,6 +562,49 @@ def _close_outcome(
     return outcome
 
 
+def reaudit_depth(project: Path, current: Round) -> int:
+    """How many re-audits stand behind `current`, following `reaudit_of`; a broken chain (a missing or
+    looping link) counts as 1, so the diff cap still applies to it."""
+    by_number = {item.number: item for item in round_documents(project)}
+    depth, seen, link = 0, set(), current.reaudit_of
+    while link is not None:
+        depth += 1
+        if link in seen or link not in by_number:
+            return 1
+        if depth > 2:
+            return 2
+        seen.add(link)
+        link = by_number[link].reaudit_of
+    return depth
+
+
+def _decisive_move(findings: "list[dict[str, Any]]", changed: bool, risk: "str | None") -> bool:
+    """Whether a re-audit still moves the diff: the target changed, or a Blocker or Major was fixed."""
+    severities = ("Blocker",) if risk == "low" else ("Blocker", "Major")
+    fixed = [item for item in findings if item["severity"] in severities and item["triage"] == "FIX"]
+    return changed or bool(fixed)
+
+
+def _capped_outcome(
+    project: Path,
+    state: "dict[str, Any]",
+    current: Round,
+    findings: "list[dict[str, Any]]",
+    changed: bool,
+    outcome: str,
+) -> str:
+    """The lightweight diff cap, applied after `_close_outcome` has validated the close.
+
+    A diff gets three rounds: a second round that still moves the diff, with an accepted residual, asks for a
+    third, and the third closes as the residual it is. Normal mode, other targets and other depths pass through.
+    """
+    if outcome != "accepted-residual" or current.target != "diff":
+        return outcome
+    if workspace_lib.project_mode(state) != "lightweight" or reaudit_depth(project, current) != 1:
+        return outcome
+    return "reaudit-required" if _decisive_move(findings, changed, _risk_of(state)) else outcome
+
+
 def waive_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> Written:
     target, worktree, commit = _target_fields(state, request)
     standing = _standing_applies(state, request)
@@ -591,6 +645,53 @@ def _standing_applies(state: "dict[str, Any]", request: "dict[str, Any]") -> boo
         and workspace_lib.review_fallback(state)["mode"] == "waive-recorded"
         and workspace_lib.review_risk(state) != "high"
     )
+
+
+def _standing_close(request: "dict[str, Any]") -> bool:
+    """Whether the close carries standing consent: the normalizer's `standing:` source, never a caller's."""
+    confirmation = request.get("confirmation")
+    source = confirmation.get("source") if isinstance(confirmation, dict) else None
+    return isinstance(source, str) and source.startswith(STANDING_PREFIX)
+
+
+def _not_fixed(request: "dict[str, Any]") -> "list[str]":
+    """The ids of the Blockers and Majors the request contests or escalates; malformed findings are left alone."""
+    findings = request.get("findings")
+    items = [item for item in findings if isinstance(item, dict)] if isinstance(findings, list) else []
+    return [
+        f"{item.get('id')} ({item['triage']})" for item in items
+        if item.get("severity") in ("Blocker", "Major") and item.get("triage") in ("CONTEST", "ESCALATE")
+    ]
+
+
+def _fix_only_rule(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> "dict[str, Any]":
+    """R-GF2: under standing consent every Blocker and Major is FIX; one the agent cannot fix waits for the cap."""
+    if request.get("operation") != "close" or workspace_lib.project_mode(state) != "lightweight":
+        return request
+    refused = _not_fixed(request) if _standing_close(request) else []
+    if refused:
+        raise WorkspaceError(
+            "standing consent allows only FIX on a Blocker or Major; finding " + ", ".join(refused)
+            + " must be fixed, or closed with the user's own words"
+        )
+    return request
+
+
+def _no_waiver_rule(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> "dict[str, Any]":
+    """R-GF1: lightweight mode never waives a spec, planning or diff review, with words or without."""
+    target = request.get("target")
+    if request.get("operation") == "waive" and workspace_lib.project_mode(state) == "lightweight":
+        if target in ("spec", "planning", "diff"):
+            raise WorkspaceError(
+                f"lightweight mode refuses a waiver of the {target}; run the review, and let the cap close a "
+                "Blocker that stays as accepted-residual"
+            )
+    return request
+
+
+# The `goldfish` rules of lightweight mode, run before the operation on the locked state.
+# `workspace_workflows` composes this table into its own.
+GOLDFISH_PRE_RULES: dict[str, tuple[PreRule, ...]] = {"goldfish": (_no_waiver_rule, _fix_only_rule)}
 
 
 def amend_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> Written:
@@ -1051,24 +1152,34 @@ FINDING_SEVERITY = re.compile(r", (Blocker|Major|Nit), ")
 FINDING_TRIAGE = re.compile(r" Triage: (FIX|CONTEST|ESCALATE|DECLINE)\.")
 
 
-def residual_findings(project: Path) -> "list[dict[str, str]]":
-    """Findings a finished project leaves standing, one item each, for a follow-up to carry over.
+def _standing_closed(text: str) -> bool:
+    """Whether a round file's `## Confirmation` section names the standing consent as its source."""
+    in_confirmation = False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            in_confirmation = line.strip() == "## Confirmation"
+        elif in_confirmation and line.startswith(f"Source: {STANDING_PREFIX}"):
+            return True
+    return False
 
-    For each series (target and worktree) the latest round whose outcome is `accepted-residual` counts, even
-    when a later round passed: a delta round can pass without listing the residual, so this errs toward
-    carrying an item. An item is a Blocker or Major whose triage is not FIX, so a finding the user accepted as
-    residual risk and not one that was fixed. Finding lines are free text (`_finding_line`), so the parser
-    fails closed: a line with several severity or triage tokens reads as a Major with no triage, and is carried.
+
+def _carries_residual(severity: str, triage: str, text: str) -> bool:
+    """Whether a finding line is a residual: a Blocker or Major that was not fixed.
+
+    A round closed with the standing consent carries every Blocker and Major whatever its triage: R-GF2 forces
+    them all to FIX, so a Blocker the cap leaves open still reads FIX (decision r3-open-blocker).
     """
-    latest: "dict[tuple[str, str | None], Round]" = {}
-    rounds = round_documents(project)
-    for item in rounds:
-        if item.outcome == "accepted-residual":
-            latest[item.key] = item
-    items: "list[dict[str, str]]" = []
+    if severity not in ("Blocker", "Major"):
+        return False
+    return triage != "FIX" or _standing_closed(text)
+
+
+def _unreadable_residuals(project: Path, rounds: "list[Round]") -> "list[dict[str, str]]":
+    """Items for round files that `round_documents` skipped and that may be a damaged accepted-residual round."""
     # `round_documents` skips a round file it cannot read or whose marker does not parse. That may be a damaged
     # accepted-residual round, so a file that is unreadable, or that starts like a round marker, is carried as an
     # item that says so. A file that never was a round (a stub, a legacy review) is left out.
+    items: "list[dict[str, str]]" = []
     parsed = {found.number for found in rounds}
     for number in round_numbers(project):
         if number in parsed:
@@ -1082,36 +1193,62 @@ def residual_findings(project: Path) -> "list[dict[str, str]]":
             note = f"{document} could not be read; open it for the findings it holds"
         if damaged:
             items.append({"kind": "residual", "text": note, "pointer": document})
-    for round_ in sorted(latest.values(), key=lambda found: found.number):
-        document = f"{round_name(round_.number)}.md"
-        try:
-            text = read_text(project / document)
-        except WorkspaceError:
-            note = f"{document} could not be read; open it for the findings it holds"
-            items.append({"kind": "residual", "text": note, "pointer": document})
+    return items
+
+
+def _round_residuals(project: Path, round_: "Round") -> "list[dict[str, str]]":
+    """The residual items of one accepted-residual round document, in the order its findings are listed."""
+    document = f"{round_name(round_.number)}.md"
+    try:
+        text = read_text(project / document)
+    except WorkspaceError:
+        note = f"{document} could not be read; open it for the findings it holds"
+        return [{"kind": "residual", "text": note, "pointer": document}]
+    items: "list[dict[str, str]]" = []
+    in_findings = False
+    unread = 0  # lines of the findings section that are not finding lines: fail closed, say so once
+    for line in text.splitlines():
+        if line.startswith("## "):
+            in_findings = line.strip() == "## Findings"
             continue
-        in_findings = False
-        unread = 0  # lines of the findings section that are not finding lines: fail closed, say so once
-        for line in text.splitlines():
-            if line.startswith("## "):
-                in_findings = line.strip() == "## Findings"
-                continue
-            if not in_findings or not line.strip() or line.strip() == "None.":
-                continue
-            if not line.startswith("- ") or " (" not in line:
-                unread += 1
-                continue
-            identifier, rest = line[2:].split(" (", 1)
-            severities = FINDING_SEVERITY.findall(rest)
-            severity = severities[0] if len(severities) == 1 else "Major"
-            triages = FINDING_TRIAGE.findall(line)
-            triage = triages[0] if len(triages) == 1 else ""
-            if severity in ("Blocker", "Major") and triage != "FIX":
-                items.append({"kind": "residual", "text": line[2:], "pointer": f"{document}#{identifier}"})
-        if unread:
-            plural = "s" if unread != 1 else ""
-            note = f"{unread} line{plural} of {document} could not be read as findings; open it"
-            items.append({"kind": "residual", "text": note, "pointer": document})
+        if not in_findings or not line.strip() or line.strip() == "None.":
+            continue
+        if not line.startswith("- ") or " (" not in line:
+            unread += 1
+            continue
+        identifier, rest = line[2:].split(" (", 1)
+        severities = FINDING_SEVERITY.findall(rest)
+        severity = severities[0] if len(severities) == 1 else "Major"
+        triages = FINDING_TRIAGE.findall(line)
+        triage = triages[0] if len(triages) == 1 else ""
+        if _carries_residual(severity, triage, text):
+            items.append({"kind": "residual", "text": line[2:], "pointer": f"{document}#{identifier}"})
+    if unread:
+        plural = "s" if unread != 1 else ""
+        note = f"{unread} line{plural} of {document} could not be read as findings; open it"
+        items.append({"kind": "residual", "text": note, "pointer": document})
+    return items
+
+
+def residual_findings(project: Path) -> "list[dict[str, str]]":
+    """Findings a finished project leaves standing, one item each, for a follow-up to carry over.
+
+    For each series (target and worktree) the latest round whose outcome is `accepted-residual` counts, even
+    when a later round passed: a delta round can pass without listing the residual, so this errs toward
+    carrying an item. An item is a Blocker or Major whose triage is not FIX, so a finding the user accepted as
+    residual risk and not one that was fixed. In a round closed with the standing consent every Blocker and
+    Major is an item whatever its triage (`_carries_residual`). Finding lines are free text
+    (`_finding_line`), so the parser fails closed: a line with several severity or triage tokens reads as a
+    Major with no triage, and is carried.
+    """
+    latest: "dict[tuple[str, str | None], Round]" = {}
+    rounds = round_documents(project)
+    for item in rounds:
+        if item.outcome == "accepted-residual":
+            latest[item.key] = item
+    items = _unreadable_residuals(project, rounds)
+    for round_ in sorted(latest.values(), key=lambda found: found.number):
+        items.extend(_round_residuals(project, round_))
     return items
 
 

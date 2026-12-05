@@ -21,13 +21,23 @@ ROOT = Path(__file__).resolve().parents[4]
 PERSONA = ROOT / "plugins" / "research" / "skills" / "project" / "references" / "worker-personas.md"
 CODE_OUTPUTS = [{"root": "target", "path": "src/tool.py", "required": True}]
 EFFECT = {"kind": "local_write", "description": "edit files in the target"}
+# T09 (policy 7) turned the one-persona file into the shared persona file of both modes: the Coding
+# worker's four sections moved one level down under its own heading, beside the new Coordinator and
+# Verifier and the link to the Reviewer.
 HEADINGS = (
-    "# Coding worker",
-    "## Before you edit",
-    "## While you edit",
-    "## Before you hand back",
-    "## Your report",
+    "# Worker personas",
+    "## Coordinator",
+    "## Coding worker",
+    "### Before you edit",
+    "### While you edit",
+    "### Before you hand back",
+    "### Your report",
+    "## Verifier",
+    "## Reviewer",
 )
+REFERENCES = PERSONA.parent
+BRIEF = REFERENCES / "worker-brief.md"
+STANDARD = REFERENCES / "coding-standard.md"
 
 
 def _text() -> str:
@@ -55,7 +65,7 @@ def test_the_persona_file_exists_and_names_the_worker_contract() -> None:
     assert "task-workers.md" in flat
 
 
-def test_the_persona_has_the_five_sections() -> None:
+def test_the_persona_file_has_its_sections() -> None:
     lines = _text().splitlines()
     found = [line for line in lines if line.startswith("#")]
     assert found == list(HEADINGS)
@@ -79,6 +89,65 @@ def test_the_persona_states_test_first_with_its_two_exceptions() -> None:
     assert "fails for the right reason" in flat
     assert "pure deletion or refactor" in flat
     assert "deliberately wrong input" in flat
+
+
+def _section(heading: str) -> str:
+    """The flat text of one `## ` section, up to the next `## ` heading."""
+    text = _text()
+    start = text.index(f"\n{heading}\n")
+    end = text.find("\n## ", start + 1)
+    return " ".join(text[start : end if end != -1 else len(text)].split())
+
+
+def test_each_persona_states_purpose_inputs_permissions_and_report() -> None:
+    for heading in ("## Coordinator", "## Coding worker", "## Verifier"):
+        section = _section(heading)
+        for label in ("Purpose.", "Inputs.", "May.", "May not.", "Report."):
+            assert label in section, (heading, label)
+
+
+def test_the_coordinator_owns_state_checks_claims_and_does_not_wait_for_ci() -> None:
+    section = _section("## Coordinator")
+    assert "canonical state" in section
+    assert "re-measure" in section
+    assert "`gh pr checks`" in section
+    assert "next ready task" in section
+    assert "Only the merge waits for green CI." in section
+    assert "`lightweight`" in section and "record a decision instead of asking" in section
+
+
+def test_the_coding_worker_runs_changed_scope_tests_and_not_the_full_suite() -> None:
+    section = _section("## Coding worker")
+    assert "Never run the full suite unless the brief says so." in section
+    assert "last code task" in section
+    assert "git grep" in section
+    assert "Targeted runs are for iterating; they do not predict the full run." not in section
+
+
+def test_the_verifier_writes_no_record_and_returns_a_triage() -> None:
+    section = _section("## Verifier")
+    assert "writes no record" in section
+    assert "triage" in section
+    assert "`gate-run`" in section
+
+
+def test_the_reviewer_is_a_link_to_the_goldfish_personas() -> None:
+    assert "[goldfish-personas.md](goldfish-personas.md)" in _section("## Reviewer")
+
+
+def test_the_brief_names_the_role_and_keeps_the_full_suite_for_the_last_code_task() -> None:
+    text = BRIEF.read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    assert "Role: <" in text
+    assert "Before reporting, run the full `uv run pytest -q`." not in flat
+    assert "full suite only on the last code task" in flat
+
+
+def test_the_standard_runs_changed_tests_and_the_full_suite_at_the_final_gate() -> None:
+    flat = " ".join(STANDARD.read_text(encoding="utf-8").split())
+    assert "A run of one file does not predict the full run." not in flat
+    assert "the tests for what changed" in flat
+    assert "the final gate and in CI" in flat
 
 
 # --- the packet key ---------------------------------------------------------------------------------

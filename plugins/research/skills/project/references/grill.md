@@ -82,12 +82,19 @@ An empty frontier is not the end. Finish like this:
 2. Name what you would do next and what needs further authorization.
 3. Ask the user to confirm, and wait. A correction is a settled decision: restate and ask again.
 
+The one alignment message presents, with the requirements and design, the delivery target, the
+proposed worktree path and branch, the empty seed commit, the push, the draft MR and the one
+approval to post replies and resolve threads, and the merge method (`squash`, `merge` or `rebase`;
+recommend the repository's recent merge method). One reply confirms all. The agent does not ask
+where a decision already belongs to it. Record it with `workflow confirm` kind `alignment`.
+Lightweight mode asks none of this ([lightweight.md](lightweight.md)).
+
 Do not begin work on the strength of the interview or treat "no objection" as confirmation.
 
 Compact path: with zero question rounds and low effort, present requirements and design in one
 message and ask one confirmation of both. Record it with `workflow confirm` kind `alignment`, giving
-each document's current token; it writes what two confirmations would. Ask any worktree question
-in that message. Otherwise confirm separately.
+each document's current token; it writes what two confirmations would. Otherwise confirm
+separately.
 
 Confirmed requirements go to [planning review](planning-review.md), not to task planning or
 implementation. That review can reopen requirement or design decisions: grill the affected

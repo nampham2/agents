@@ -74,6 +74,7 @@ from workspace_operations import (
     require_new_tags,
     task_operation,
 )
+from workspace_optin import STANDING_PREFIX, marker_safe_errors, standing_confirmation
 from workspace_retro import record_run, record_schema, retro_batch
 from workspace_session import (
     _load_state,
@@ -85,7 +86,16 @@ from workspace_session import (
     validated_project_context,
 )
 from workspace_similar import find_similar, suggest_tags
-from workspace_workflows import FIELDS, READ_ACTIONS, input_schema, migrate_policy, preview, workflow
+from workspace_workflows import (
+    FIELDS,
+    READ_ACTIONS,
+    apply_opt_in,
+    input_schema,
+    migrate_policy,
+    migrate_policy_seven,
+    preview,
+    workflow,
+)
 
 
 def split_id_list(values: list[str], flag: str) -> list[str]:
@@ -187,6 +197,13 @@ def _build_parser() -> argparse.ArgumentParser:
     start.add_argument(
         "--tag", action="append", default=[],
         help="with --create: project tag, 1 to 5 times; ignored when start resumes a project",
+    )
+    start.add_argument(
+        "--mode", choices=("lightweight",),
+        help="with --opt-in-text: turn lightweight mode on for the created or resumed project",
+    )
+    start.add_argument(
+        "--opt-in-text", help="with --mode lightweight: the prompt that opted in, verbatim; it is stored as the opt-in"
     )
     start.add_argument("--lock-timeout", type=float, default=5.0)
 
@@ -659,18 +676,19 @@ def _build_parser() -> argparse.ArgumentParser:
 
     migrate_policy_parser = subparsers.add_parser(
         "migrate-policy",
-        help="Preview or apply the move of a project to delivery policy 2 with a delivery target",
+        help="Preview or apply the move of a project to delivery policy 2 with a delivery target, or to policy 7",
         description=(
             "Preview (the default, writes nothing) or apply moving a project to policy 2. The preview lists the "
             "obligations gained and dropped, records the target would not require, and obligations that existing "
             "worktrees do not yet satisfy. Apply writes policy_version and delivery_target together and records "
-            "the user's words; there is no revert command. Distinct from `migrate`, which upgrades the schema."
+            "the user's words; there is no revert command. `--to 7` moves a policy-6 project to policy 7 in normal "
+            "mode, with no consent carried. Distinct from `migrate`, which upgrades the schema."
         ),
     )
     migrate_policy_parser.add_argument("project_directory", type=Path)
-    migrate_policy_parser.add_argument("--to", type=int, choices=[2], required=True, help="the policy to move to")
+    migrate_policy_parser.add_argument("--to", type=int, choices=[2, 7], required=True, help="the policy to move to")
     migrate_policy_parser.add_argument(
-        "--target", choices=DELIVERY_TARGETS, required=True, help="the delivery target to record"
+        "--target", choices=DELIVERY_TARGETS, help="with --to 2: the delivery target to record"
     )
     migrate_policy_parser.add_argument("--apply", action="store_true", help="write it; default is a preview")
     migrate_policy_parser.add_argument("--expected-revision", type=int, help="the revision the preview was read at")
@@ -1285,6 +1303,106 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, command_argv
     return 2  # pragma: no cover
 
 
+def _start_with_mode(args: argparse.Namespace) -> "int | None":
+    """`start --mode lightweight --opt-in-text`: find, create or resume the project, then opt it in.
+
+    A look-alike on the same repository is resumed; several, or one elsewhere, mean a new project that names them
+    as acknowledged. Without the two flags, `start` runs as before.
+    """
+    if args.mode is None and args.opt_in_text is None:
+        return None
+    if args.mode is None or args.opt_in_text is None:
+        raise WorkspaceError("start --mode lightweight and --opt-in-text go together; give both or neither")
+    problems = marker_safe_errors(args.opt_in_text)
+    if problems:
+        raise WorkspaceError(problems[0])
+    found, extras = _lightweight_project(args)
+    if found is None:
+        print(json.dumps(extras, indent=2))
+        return 1 if extras["candidates"] else 0
+    state = load_json(found / "project.json")
+    request = {
+        "expected_revision": state["revision"], "options": {"mode": "lightweight"}, "opt_in_text": args.opt_in_text,
+    }
+    opted = apply_opt_in(found, request)
+    result, code = start_project(None, project_dir=found, lock_timeout=args.lock_timeout)
+    result.update(extras)
+    result["opt_in"] = {"opt_in": opted["opt_in"], "replayed": opted["replayed"]}
+    for warning in result.get("warnings", []):
+        print(f"WARNING: {warning}", file=sys.stderr)
+    print(json.dumps(result, indent=2))
+    return code
+
+
+def _lightweight_project(args: argparse.Namespace) -> "tuple[Path | None, dict[str, Any]]":
+    """The project a lightweight start opts in, with what the result adds; None with the candidates when none."""
+    if args.project_dir is not None:
+        return args.project_dir.resolve(), {}
+    found, _ = start_project(
+        args.workspace_root, title=args.title, working_directory=args.working_directory, create=args.create,
+        create_root=args.create_root, briefing=args.briefing, lock_timeout=args.lock_timeout, tags=args.tag or None,
+    )
+    if "project_dir" in found:
+        return Path(found["project_dir"]), {key: found[key] for key in ("matched", "warnings") if key in found}
+    if not (found["candidates"] and args.create):
+        return None, found
+    acknowledged = [candidate["project"] for candidate in found["candidates"]]
+    created, warnings = init_project(
+        resolve_workspace_root(args.workspace_root), args.title, args.working_directory, acknowledged=acknowledged,
+        lock_timeout=args.lock_timeout, briefing=args.briefing, tags=require_new_tags(args.tag),
+    )
+    return created, {"acknowledged": acknowledged, **({"warnings": warnings} if warnings else {})}
+
+
+def _migrate_policy_command(args: argparse.Namespace) -> "int | None":
+    """`migrate-policy --to 7`; `--to 2` needs its target and falls through to the policy-2 path."""
+    if args.to == 2:
+        if args.target is None:
+            raise WorkspaceError("migrate-policy --to 2 needs --target, the delivery target to record")
+        return None
+    if args.target is not None:
+        raise WorkspaceError("--target is read only with --to 2; policy 7 keeps the delivery target")
+    outcome = migrate_policy_seven(
+        args.project_directory, apply=args.apply, expected_revision=args.expected_revision, confirm=args.confirm
+    )
+    print(json.dumps(outcome, indent=2, ensure_ascii=False))
+    return 0
+
+
+FOLLOW_UP_NO_SOURCE = (
+    "follow-up --agreement standing:<id> needs the source project's project.json to check the opt-in, but {path} "
+    "holds none; send the user's words as the agreement"
+)
+
+
+def _follow_up_command(args: argparse.Namespace) -> "int | None":
+    """`follow-up --agreement standing:<id>`: check the standing consent on the source, then run as usual (R-FU1).
+
+    The agreement the follow-up records becomes the citation of the opt-in, in place of the user's words. A standing
+    form whose source has no project file is refused: there is no opt-in to check. Any other agreement falls through.
+    """
+    agreement = args.agreement
+    if not (isinstance(agreement, str) and agreement.startswith(STANDING_PREFIX)):
+        return None
+    source = args.project_directory / "project.json"
+    if not source.is_file():
+        raise WorkspaceError(FOLLOW_UP_NO_SOURCE.format(path=args.project_directory))
+    confirmation = standing_confirmation(load_json(source), agreement[len(STANDING_PREFIX):].strip())
+    args.agreement = f"{confirmation['source']}: {confirmation['response']}"
+    return None
+
+
+# Commands with a handler of their own, tried before `_run`; a handler returns None to fall through to it.
+REGISTERED = {
+    "start": _start_with_mode, "migrate-policy": _migrate_policy_command, "follow-up": _follow_up_command,
+}
+
+
+def _run_registered(args: argparse.Namespace) -> "int | None":
+    handler = REGISTERED.get(args.command)
+    return handler(args) if handler is not None else None
+
+
 def main() -> int:
     parser = _build_parser()
     options, command_argv = _split_at_separator(list(sys.argv[1:]))
@@ -1301,7 +1419,8 @@ def main() -> int:
     # and a log that could fail a command would be read by nobody.
     invocation = Invocation("research-project", args)
     try:
-        code = _run(parser, args, command_argv)
+        code = _run_registered(args)
+        code = _run(parser, args, command_argv) if code is None else code
     except (CloseOperationError, OperationError) as error:
         print(json.dumps(error.result, indent=2))
         print(f"ERROR: {error}", file=sys.stderr)

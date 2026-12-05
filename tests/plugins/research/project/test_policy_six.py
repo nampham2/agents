@@ -53,9 +53,9 @@ def test_a_new_project_starts_at_policy_six_with_coordinator_on_and_automated_of
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert 6 in POLICY_VERSIONS
-    # tests/conftest.py sets the constant to None for the suite; the shipped value is read from the source.
-    monkeypatch.undo()
-    assert lib.NEW_PROJECT_POLICY == 6
+    # New projects start at policy 7 since lightweight mode (project 2026-12-04-001; the shipped value is checked
+    # in test_policy_seven.py). A project created at policy 6 keeps the policy-6 defaults read here.
+    monkeypatch.setattr(lib, "NEW_PROJECT_POLICY", 6)
     target = tmp_path / "target"
     target.mkdir()
     created = lib.allocate_project(tmp_path / "workspace", title="Fresh", working_directory=target, create_root=True)
@@ -78,7 +78,7 @@ def test_policy_six_keeps_the_durable_and_the_packet_fields() -> None:
 
 def test_the_predicates_tolerate_malformed_state_and_older_policies() -> None:
     not_a_state: Any = []
-    for state in (not_a_state, {}, {"policy_version": 7}, {"policy_version": "6"}, {"policy_version": 5}):
+    for state in (not_a_state, {}, {"policy_version": 8}, {"policy_version": "6"}, {"policy_version": 5}):
         assert lib.modes_enabled(state) is False
         assert lib.coordinator_enabled(state) is False
         assert lib.automated_enabled(state) is False
@@ -93,10 +93,11 @@ def test_the_predicates_tolerate_malformed_state_and_older_policies() -> None:
 
 def test_unlisted_option_keys_are_returned_at_every_policy() -> None:
     not_a_state: Any = "not a state"
-    for state in (not_a_state, {}, {"policy_version": 7}, {"policy_version": "5"}):
+    for state in (not_a_state, {}, {"policy_version": 8}, {"policy_version": "5"}):
         assert lib.option_keys(state) == OLD_KEYS
     assert [lib.option_keys({"policy_version": p}) for p in POLICY_VERSIONS] == [
         *[OLD_KEYS] * 5, (*OLD_KEYS, "delegating"), (*OLD_KEYS, "coordinator", "automated"),
+        (*OLD_KEYS, "coordinator", "mode"),
     ]
 
 

@@ -111,7 +111,7 @@ field, so a project from before tags stays valid; a v3 project is closed to it. 
 [tags-and-follow-up.md](tags-and-follow-up.md). A launcher older than 0.37.0 rejects a project that
 has `tags` and names a newer plugin as the likely cause.
 
-`policy_version` (0 to 6) and `delivery_target` (`research`, `local`, `pr`, `merged` or
+`policy_version` (0 to 7) and `delivery_target` (`research`, `local`, `pr`, `merged` or
 `release`) are optional v4 fields that only `workflow confirm` (kind `alignment`), `workflow
 retarget` and `migrate-policy` write; `update` refuses them. Absent `policy_version` derives from
 `created`: 0 before `DELIVERY_GATES_FROM`, 1 on or after it; a present one wins, and an invalid one
@@ -119,9 +119,11 @@ reads as 1. Policy 2 needs a `delivery_target` once the project leaves `ALIGNING
 and 1 carry none. `delivery_rules(state)` in `workspace_lib.py` is the one function every delivery
 check reads. A launcher older than 0.38.0 rejects a project that has either field. Policy 3 adds
 the review rules, policy 4 the durable task fields below, policy 5 the packet fields
-`spec_refs` and `decision_refs` and policy 6 the mode options and fields below; a new project
-starts at policy 6, and a launcher older than 0.42.0 refuses it, so update both
-hosts together. No command moves a project to policy 4, 5 or 6: they exist only for new projects.
+`spec_refs` and `decision_refs`, policy 6 the mode options and fields below and policy 7 the
+string option `mode`, `opt_in` and `dangerous_actions`. A new project starts at policy 7. A
+launcher that predates policy 7 reads it as invalid, so update both hosts together. No command
+moves a project to policy 4, 5 or 6. `migrate-policy --to 7` moves a policy-6 project to policy 7,
+and the user's words are its consent (a lightweight opt-in supplies them).
 
 `predecessor` names the project this one continues, and nothing checks that it exists. A follow-up
 sets it to its finished source, and its `briefing.md` starts with `Follow-up of: <source-id>`; that
@@ -174,6 +176,16 @@ a list, in record order, of the records `workflow decide` writes: `id`, `kind`, 
 `{"automated_off": n, "reopens": m}`, raised by `settings` and `maintenance`; absent reads as
 zero. The worker packet has the key `persona`: the absolute path of the coding worker persona for
 a code task, else null.
+
+At policy 7 `options` has `coordinator`, and `mode` (`normal` or `lightweight`, default `normal`),
+and refuses `automated` and `delegating`. `migrate-policy --to 7` deletes `automated` and writes
+`mode` `normal`; it carries no consent. `opt_in` is `{id, text, sha256, recorded_at, revision}`
+and `lightweight` needs it and `coordinator`; [lightweight.md](lightweight.md) says how it is
+written. `dangerous_actions` is a list of `{id, category, action, evidence, undo, recorded_at,
+revision, standing}` written by `workflow dangerous`, and `finalize` renders it. A record that
+cites the opt-in has `source` `standing:<id>`. An approved gate command may carry `scope`,
+`accepts_paths` and `tests_dir` ([gates.md](gates.md)); a gate run record may carry `scope` and
+`selected`. `mode_counters.automated_off` counts the turn-offs of lightweight at policy 7.
 
 The optional v4 task `reads` list remains accepted for compatibility and input documentation;
 it no longer controls automatic dispatch. At policy 5 it also names paths whose content a recorded

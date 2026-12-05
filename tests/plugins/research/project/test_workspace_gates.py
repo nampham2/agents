@@ -55,6 +55,7 @@ GIT_ENV = {
     "GIT_CONFIG_SYSTEM": os.devnull,
 }
 USER = {"source": "user reply 2026-11-23", "response": "Yes, run those"}
+JUNIT_MISSING = "gate-failed: tests tests left a junit report that is missing or not XML, so no test case was counted"
 CODE_OUTPUTS = [{"root": "target", "path": "app.py", "required": True}]
 APPROVAL = {"source": "user reply 2026-11-23", "response": "Yes", "approved_at": "2026-11-23T10:00:00+00:00"}
 BASE = "a" * 40
@@ -265,7 +266,7 @@ class TestRegistration:
         assert "gates" in workflows.FIELDS
         assert workflows.FIELDS["gates"] == {"operation", "commands", "remove", "confirmation", "reason", "kinds"}
         assert READ_INPUTS["gate-discover"] == (frozenset(), frozenset())
-        assert READ_INPUTS["gate-run"] == (frozenset({"task"}), frozenset({"task"}))
+        assert READ_INPUTS["gate-run"] == (frozenset({"task", "scope"}), frozenset({"task"}))
         assert {"gate-discover", "gate-run"} <= workflows.READ_ACTIONS
 
     def test_the_schema_prints_the_keys_each_operation_needs(self) -> None:
@@ -277,8 +278,9 @@ class TestRegistration:
         assert schema["required_by"]["operation=waive"] == sorted(
             {"id", "expected_revision", "confirmation", "operation", "kinds", "reason"}
         )
+        # The input shape since lightweight mode (project 2026-12-04-001): the user's words, or the standing form.
         assert schema["nested"] == {
-            "confirmation": {"allowed": ["response", "source"], "required": ["response", "source"]}
+            "confirmation": {"allowed": ["response", "source", "standing"], "required": []}
         }
 
     def test_a_missing_confirmation_or_command_list_is_refused_by_name(self, tmp_path: Path) -> None:
@@ -1455,6 +1457,11 @@ class TestDiffCoverage:
         result = gates.diff_coverage(source_repo, [changed("src/app.py", [1])], coverage_json({}))
         assert result["failures"][0].startswith("coverage-missing")
 
+    def test_an_unmeasured_file_that_is_not_utf8_is_coverage_missing(self, source_repo: Path) -> None:
+        (source_repo / "src/app.py").write_bytes(b"x = '\xff\xfe'\n")
+        result = gates.diff_coverage(source_repo, [changed("src/app.py", [1])], coverage_json({}))
+        assert result["failures"][0].startswith("coverage-missing") and "src/app.py" in result["failures"][0]
+
     def test_absolute_paths_in_the_report_are_matched(self, source_repo: Path) -> None:
         report = coverage_json({str(source_repo / "src/app.py"): measured([4], [])})
         assert gates.diff_coverage(source_repo, [changed("src/app.py", [4])], report)["covered"] == 1
@@ -1653,6 +1660,15 @@ GATE_FILES = {
     "tests/test_app.py": APP_TEST,
     "NOTES.md": "notes\n",
 }
+
+
+def fake_pytest(tmp_path: Path, code: str) -> list[str]:
+    """The argv of an executable named `pytest` (outside the repository) that runs `code` with the run's options."""
+    program = tmp_path / "fakebin" / "pytest"
+    program.parent.mkdir(exist_ok=True)
+    program.write_text(f"#!{sys.executable}\nimport sys, pathlib\n{code}\n", encoding="utf-8")
+    program.chmod(0o755)
+    return [str(program)]
 
 
 def ok_command(identity: str, kind: str) -> dict[str, Any]:
@@ -1873,23 +1889,22 @@ class TestGateRun:
     def test_a_tests_command_that_exits_zero_but_ran_nothing_fails(self, tmp_path: Path) -> None:
         repo = make_repo(tmp_path, GATE_FILES)
         project = make_project(tmp_path, repo)
-        idle = {"id": "tests", "kind": "tests", "argv": [sys.executable, "-c", "pass", "pytest"]}
+        idle = {"id": "tests", "kind": "tests", "argv": fake_pytest(tmp_path, "pass")}
         approve(project, [ok_command("lint", "lint"), ok_command("types", "types"), idle])
         start(project)
         work(repo)
         failures = run_gates(project)["failures"]
-        assert any("wrote no junit report" in item for item in failures), failures
+        assert any("junit report that is missing or not XML" in item for item in failures), failures
         assert any(item.startswith("coverage-format") for item in failures), failures
 
     def test_a_junit_report_with_no_cases_fails(self, tmp_path: Path) -> None:
         repo = make_repo(tmp_path, GATE_FILES)
         project = make_project(tmp_path, repo)
         writer = (
-            "import sys, pathlib; "
             "[(pathlib.Path(a.split('=', 1)[1]).write_text('<testsuites><testsuite tests=\"0\"/></testsuites>') "
             "if a.startswith('--junitxml=') else None) for a in sys.argv]"
         )
-        empty = {"id": "tests", "kind": "tests", "argv": [sys.executable, "-c", writer, "pytest"]}
+        empty = {"id": "tests", "kind": "tests", "argv": fake_pytest(tmp_path, writer)}
         approve(project, [ok_command("lint", "lint"), ok_command("types", "types"), empty])
         start(project)
         failures = run_gates(project)["failures"]
@@ -2136,7 +2151,8 @@ def uv_directory_shim(tmp_path: Path) -> Path:
     """A `uv` stand-in on the scratch root, so an approved `--directory` command runs without a real uv project."""
     shim = tmp_path / "bin" / "uv"
     shim.parent.mkdir()
-    shim.write_text(UV_DIRECTORY_SHIM, encoding="utf-8")
+    shim.write_text(f"#!{sys.executable}\n{UV_DIRECTORY_SHIM}", encoding="utf-8")
+    shim.chmod(0o755)
     return shim
 
 
@@ -2282,7 +2298,7 @@ class TestGateRunLineFloor:
         self, tmp_path: Path, member_floor: "dict[str, str]"
     ) -> None:
         shim = uv_directory_shim(tmp_path)
-        command = [sys.executable, str(shim), "run", "--directory", "member", "pytest", "-q", "-p", "no:cacheprovider"]
+        command = [str(shim), "run", "--directory", "member", "pytest", "-q", "-p", "no:cacheprovider"]
         project, repo = directory_floor_project(tmp_path, command, member_floor)
         directory_work(repo)
         result = run_gates(project)
@@ -3477,10 +3493,61 @@ class TestEdges:
             (["echo", "hi"], None),
             (["python", "-m", "mypy", "src"], "types"),
             (["flake8"], "lint"),
+            # Discovery trust: the tool must be the program, or sit behind a launcher; a word anywhere else is not.
+            (["echo", "ruff", "check", "."], None),
+            (["true", "pytest"], None),
+            (["true", "ty", "check", "."], None),
+            (["uv", "run", "ruff", "check", "."], "lint"),
+            (["uv", "run", "--python", "3.12", "--with", "x", "pytest", "-q"], "tests"),
+            (["uv", "run", "-q", "ty", "check", "."], "types"),
+            (["uvx", "mypy", "."], "types"),
+            (["python3", "-m", "mypy", "src"], "types"),
+            (["/usr/bin/python3.12", "-m", "pytest"], "tests"),
+            (["uv", "run", "python", "-m", "pytest"], "tests"),
+            (["poetry", "run", "pytest"], "tests"),
+            (["/venv/bin/ruff", "check", "."], "lint"),
+            (["uv", "sync"], None),
+            (["uv", "run"], None),
+            (["uv", "run", "-q"], None),
+            (["python", "-m"], None),
+            (["python", "script.py", "pytest"], None),
+            ([], None),
         ],
     )
     def test_classify_command(self, argv: "list[str]", kind: "str | None") -> None:
         assert gates.classify_command(argv) == kind
+
+    @pytest.mark.parametrize(
+        ("argv", "expected"),
+        [
+            (["pytest"], True),
+            (["py.test", "-q"], True),
+            ([sys.executable, "-m", "pytest", "-q"], True),
+            (["uv", "run", "pytest"], True),
+            (["uvx", "pytest"], True),
+            (["poetry", "run", "pytest"], True),
+            (["true", "pytest"], False),
+            ([sys.executable, "-c", "pass", "pytest"], False),
+            (["python", "-m", "unittest", "pytest"], False),
+            (["make", "test"], False),
+            ([], False),
+        ],
+    )
+    def test_is_pytest_needs_pytest_to_be_the_program(self, argv: "list[str]", expected: bool) -> None:
+        assert gates.is_pytest(argv) is expected
+
+    def test_this_repositorys_own_discovery_is_unchanged(self) -> None:
+        root = Path(__file__).resolve().parents[4]
+        found = [(item["kind"], item["argv"]) for item in gates.discover_in(root)["candidates"]]
+        assert ("lint", ["uv", "run", "ruff", "check", "."]) in found
+        assert ("types", ["uv", "run", "ty", "check", "."]) in found
+        assert ("tests", ["uv", "run", "pytest", "-q"]) in found
+        # The prose line "tests/ pytest suite mirroring plugins/" was a candidate under the loose rule.
+        assert all(argv[0] != "tests/" for _, argv in found)
+
+    def test_a_command_that_only_names_a_tool_is_not_discovered(self, tmp_path: Path) -> None:
+        repo = make_repo(tmp_path, {"AGENTS.md": "```bash\necho ruff check .\ntrue pytest\n```\n"})
+        assert gates.discover_in(repo)["candidates"] == []
 
     def test_an_unbalanced_quote_is_not_a_command(self) -> None:
         assert gates._split("echo 'unterminated") is None
@@ -3588,6 +3655,40 @@ class TestEdges:
         change = gates.FileChange(path="ghost.py", added={1: "x"})
         result = gates.touched_complexity(tmp_path, [change])
         assert len(result["failures"]) == 1 and result["failures"][0].startswith("ghost.py: cannot be read")
+
+    def test_a_changed_file_that_is_not_utf8_fails_the_complexity_check(self, tmp_path: Path) -> None:
+        (tmp_path / "bad.py").write_bytes(b"x = '\xff\xfe'\n")
+        result = gates.touched_complexity(tmp_path, [gates.FileChange(path="bad.py", added={1: "x"})])
+        assert len(result["failures"]) == 1 and result["failures"][0].startswith("bad.py: cannot be read")
+
+    @pytest.mark.parametrize("attributes", ['tests="\u00b2"', 'tests="2" skipped="\u00b2"'])
+    def test_a_junit_count_of_superscript_digits_is_an_unreadable_report(self, tmp_path: Path, attributes: str) -> None:
+        report = tmp_path / "junit.xml"
+        report.write_text(f"<testsuites><testsuite {attributes}/></testsuites>", encoding="utf-8")
+        assert gates._junit(report) is None
+        report.write_text('<testsuites><testsuite tests="3" skipped="1"/></testsuites>', encoding="utf-8")
+        assert gates._junit(report) == (2, 0, 1)
+
+    @pytest.mark.parametrize("attributes", ['tests="3.0"', 'tests="3" skipped="1.5"'])
+    def test_a_junit_count_that_is_not_a_whole_number_names_the_cause(self, tmp_path: Path, attributes: str) -> None:
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "junit.xml").write_text(
+            f"<testsuites><testsuite {attributes}/></testsuites>", encoding="utf-8"
+        )
+        counted, files, failures = gates._junit_outcome({"id": "tests"}, tmp_path)
+        assert (counted, files) == (0, 0)
+        assert len(failures) == 1 and "tests or skipped attribute is not a whole number" in failures[0], failures
+        assert "missing or not XML" not in failures[0]
+
+    def test_a_missing_junit_report_keeps_its_message(self, tmp_path: Path) -> None:
+        failures = gates._junit_outcome({"id": "tests"}, tmp_path)[2]
+        assert failures == [JUNIT_MISSING]
+
+    def test_a_junit_report_that_is_not_xml_gets_the_same_message(self, tmp_path: Path) -> None:
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "junit.xml").write_text("this is not xml", encoding="utf-8")
+        failures = gates._junit_outcome({"id": "tests"}, tmp_path)[2]
+        assert failures == [JUNIT_MISSING]
 
     def test_a_deleted_approved_source_is_reported_as_changed(self, gated: "tuple[Path, Path]") -> None:
         project, repo = gated
@@ -3889,11 +3990,10 @@ class TestScanGaps:
             '<testcase classname="t" name="b"><skipped/></testcase></testsuite></testsuites>'
         )
         writer = (
-            "import sys, pathlib; "
             f"[(pathlib.Path(a.split('=', 1)[1]).write_text({xml!r}) if a.startswith('--junitxml=') else None) "
             "for a in sys.argv]"
         )
-        skipped = {"id": "tests", "kind": "tests", "argv": [sys.executable, "-c", writer, "pytest"]}
+        skipped = {"id": "tests", "kind": "tests", "argv": fake_pytest(tmp_path, writer)}
         approve(project, [ok_command("lint", "lint"), ok_command("types", "types"), skipped])
         start(project)
         result = run_gates(project)
@@ -4542,7 +4642,7 @@ class TestNoExecutableLinesIsNotClaimedWithoutAMeasurement:
     def test_a_failed_tests_command_leaves_no_such_claim(self, tmp_path: Path) -> None:
         repo = make_repo(tmp_path, GATE_FILES)
         project = make_project(tmp_path, repo)
-        failing = {"id": "tests", "kind": "tests", "argv": [sys.executable, "-c", "raise SystemExit(3)", "pytest"]}
+        failing = {"id": "tests", "kind": "tests", "argv": fake_pytest(tmp_path, "raise SystemExit(3)")}
         approve(project, [ok_command("lint", "lint"), ok_command("types", "types"), failing])
         start(project)
         (repo / "tools.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
@@ -4553,7 +4653,7 @@ class TestNoExecutableLinesIsNotClaimedWithoutAMeasurement:
     def test_an_unreadable_coverage_report_leaves_no_such_claim(self, tmp_path: Path) -> None:
         repo = make_repo(tmp_path, GATE_FILES)
         project = make_project(tmp_path, repo)
-        silent = {"id": "tests", "kind": "tests", "argv": [sys.executable, "-c", "pass", "pytest"]}
+        silent = {"id": "tests", "kind": "tests", "argv": fake_pytest(tmp_path, "pass")}
         approve(project, [ok_command("lint", "lint"), ok_command("types", "types"), silent])
         start(project)
         (repo / "tools.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")

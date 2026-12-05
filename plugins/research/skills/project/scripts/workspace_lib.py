@@ -118,8 +118,11 @@ SETTINGS_FIELDS = ("review_risk", "review_fallback", "options")
 # `tags`, `policy_version` and `delivery_target` are v4 only: schema v3 shares PROJECT_FIELDS and stays closed to them.
 # Policy 6: the records of `workflow decide` and the two counters `settings` and `maintenance` write.
 MODE_PROJECT_FIELDS = ("automated_decisions", "mode_counters")
+# Policy 7: the lightweight opt-in record (written by `settings`) and the dangerous-action ledger.
+LIGHTWEIGHT_PROJECT_FIELDS = ("opt_in", "dangerous_actions")
 PROJECT_V4_FIELDS = PROJECT_FIELDS | {
     "execution", "tags", "policy_version", "delivery_target", "gates", *SETTINGS_FIELDS, *MODE_PROJECT_FIELDS,
+    *LIGHTWEIGHT_PROJECT_FIELDS,
 }
 # Fields a valid project may omit: `predecessor` names the project this one continues (a maintenance
 # ancestor, or the finished source of a follow-up, whose briefing starts `Follow-up of: <id>`) and `worktrees` is
@@ -127,7 +130,7 @@ PROJECT_V4_FIELDS = PROJECT_FIELDS | {
 # every project created before tags existed, so validation never requires it.
 OPTIONAL_PROJECT_FIELDS = {
     "predecessor", "worktrees", "tags", "policy_version", "delivery_target", "gates", *SETTINGS_FIELDS,
-    *MODE_PROJECT_FIELDS,
+    *MODE_PROJECT_FIELDS, *LIGHTWEIGHT_PROJECT_FIELDS,
 }
 
 # A project carries 1 to 5 tags. Creation and the `tag` command enforce the minimum; validation checks
@@ -533,26 +536,28 @@ def needs_merge(entry: object) -> bool:
 
 # The policy a new project starts at: target-based delivery. `allocate_project` reads it at call time and
 # writes it to `policy_version`; None starts a project with no policy (derived from `created`). Production
-# starts at 6: policy 3 (policy 2's target rules, the Goldfish gates always on, the optional policies) plus
-# the durable task fields (policy 4), the packet reference fields (policy 5) and the mode options `coordinator`
-# and `automated` (policy 6). The test suite moves it to None because it also moves the date cutoffs, so its
-# projects would otherwise need a delivery target to leave ALIGNING.
-NEW_PROJECT_POLICY: "int | None" = 6
+# starts at 7: policy 3 (policy 2's target rules, the Goldfish gates always on, the optional policies) plus
+# the durable task fields (policy 4), the packet reference fields (policy 5), the mode options `coordinator`
+# and `automated` (policy 6), and `mode` in place of `automated` (policy 7). The test suite moves it to None
+# because it also moves the date cutoffs, so its projects would otherwise need a delivery target to leave ALIGNING.
+NEW_PROJECT_POLICY: "int | None" = 7
 # Whether a new project starts with the gate profile on: `allocate_project` writes `gates` as enabled, with no
 # approved commands, so a code task cannot finish until commands are approved or waived. Read from the environment
 # at import (any value but `0` is true) so a suite that creates projects through a subprocess can opt out as well
 # as one that monkeypatches the constant in process.
 NEW_PROJECT_GATES = os.environ.get("RESEARCH_NEW_PROJECT_GATES") != "0"
 DELIVERY_TARGETS = ("research", "local", "pr", "merged", "release")
-POLICY_VERSIONS = (0, 1, 2, 3, 4, 5, 6)
-DEFAULT_OPTIONS: "dict[str, bool]" = {
+POLICY_VERSIONS = (0, 1, 2, 3, 4, 5, 6, 7)
+# The values of `options.mode`, the one string option (policy 7).
+MODES = ("normal", "lightweight")
+DEFAULT_OPTIONS: "dict[str, bool | str]" = {
     "style_advice": True, "memory_staging": True, "reports": False, "delegating": False,
-    "coordinator": True, "automated": False,
+    "coordinator": True, "automated": False, "mode": "normal",
 }
 # The first and the last policy that has each option; None means no last policy. A key that is
 # not listed is always returned by option_keys.
 OPTION_POLICIES: "dict[str, tuple[int, int | None]]" = {
-    "delegating": (5, 5), "coordinator": (6, None), "automated": (6, None),
+    "delegating": (5, 5), "coordinator": (6, None), "automated": (6, 6), "mode": (7, None),
 }
 AUTOMATED_NEEDS_COORDINATOR = (
     "options.automated needs options.coordinator: automated is on and coordinator is off; "
@@ -597,22 +602,26 @@ def _option_in_range(key: str, policy: int, valid: bool) -> bool:
 def option_keys(state: dict[str, Any]) -> "tuple[str, ...]":
     """The option names valid at the policy of `state`.
 
-    `delegating` only at policy 5; `coordinator` and `automated` from policy 6; the others at every policy.
+    `delegating` only at policy 5; `coordinator` from policy 6; `automated` at policy 6 only; `mode` from policy 7;
+    the others at every policy.
     """
     policy, valid = _policy_value(state) if isinstance(state, dict) else (0, False)
     return tuple(key for key in DEFAULT_OPTIONS if _option_in_range(key, policy, valid))
 
 
-def project_options(state: dict[str, Any]) -> "dict[str, bool]":
-    """The optional policies of `state`: the stored booleans over the defaults; anything else is ignored.
+def project_options(state: dict[str, Any]) -> "dict[str, bool | str]":
+    """The optional policies of `state`: the stored values over the defaults; anything else is ignored.
 
-    A stored option that its policy does not have (`delegating` below policy 5) is ignored too.
+    A stored value is kept only when its type is the default's (a boolean, or the string of `mode`). A stored
+    option that its policy does not have (`delegating` below policy 5) is ignored too.
     """
     stored = state.get("options") if isinstance(state, dict) else None
     keys = option_keys(state)
     merged = {key: value for key, value in DEFAULT_OPTIONS.items() if key in keys}
     if isinstance(stored, dict):
-        merged.update({key: value for key, value in stored.items() if key in merged and type(value) is bool})
+        merged.update({
+            key: value for key, value in stored.items() if key in merged and type(value) is type(merged[key])
+        })
     return merged
 
 
@@ -623,17 +632,27 @@ def modes_enabled(state: dict[str, Any]) -> bool:
 
 def coordinator_enabled(state: dict[str, Any]) -> bool:
     """Whether coordinator mode is on: the project has the mode options and `coordinator` is on."""
-    return modes_enabled(state) and project_options(state)["coordinator"]
+    return modes_enabled(state) and project_options(state)["coordinator"] is True
 
 
 def automated_enabled(state: dict[str, Any]) -> bool:
-    """Whether automated mode is on: the project has the mode options and `automated` is on."""
-    return modes_enabled(state) and project_options(state)["automated"]
+    """Whether automated mode is on: policy 6 with `automated` on. Policy 7 has no `automated` option."""
+    return modes_enabled(state) and project_options(state).get("automated") is True
+
+
+def project_mode(state: dict[str, Any]) -> str:
+    """The project's mode: `lightweight` only at policy 7 with that value stored, else `normal`."""
+    return "lightweight" if project_options(state).get("mode") == "lightweight" else "normal"
+
+
+def decision_mode_enabled(state: dict[str, Any]) -> bool:
+    """Whether the agent records its own decisions: automated mode at policy 6, or lightweight mode at policy 7."""
+    return automated_enabled(state) or project_mode(state) == "lightweight"
 
 
 def packet_warnings_enabled(state: dict[str, Any]) -> bool:
     """Whether a worker packet adds the two warnings: `coordinator` from policy 6, the stored `delegating` at 5."""
-    return coordinator_enabled(state) or project_options(state).get("delegating", False)
+    return coordinator_enabled(state) or project_options(state).get("delegating") is True
 _ALL_DIFF_EVENTS: frozenset = frozenset({"closure_exempt", "merge", "release"})
 
 
@@ -680,7 +699,7 @@ _POLICY_ONE = {
     "warn_unrecorded_worktree": True, "mr_required": True, "release_demanded": True, "warn_unrecorded_merge": True,
     "diff_events": _ALL_DIFF_EVENTS, "merge_required": True, "removal_merge_required": True,
 }
-# One row per target, from the matrix in the design (12.1). `removal_merge_required` follows `merge_required`.
+# One row per target. `removal_merge_required` follows `merge_required`.
 _TARGET_RULES: "dict[str, dict[str, Any]]" = {
     "research": {
         "warn_unrecorded_worktree": False, "mr_required": False, "release_demanded": False, "warn_unrecorded_merge": False,
@@ -804,7 +823,7 @@ def _add_retro_section_findings(state: dict[str, Any], reflection: str, report: 
 def is_style_checked(state: dict[str, Any]) -> bool:
     """Whether style advice applies: the option at policy 3 or later, else `state` was created on or after the cutoff."""
     if has_review_rules(_policy_value(state)[0]):
-        return project_options(state)["style_advice"]
+        return project_options(state)["style_advice"] is True
     return _created_on_or_after(state, STYLE_CHECKED_FROM)
 
 
@@ -3032,6 +3051,37 @@ def _validate_settings(state: dict[str, Any], policy: "int | None", report: Vali
         report.errors.extend(f"project: {text}" for text in options_errors(state["options"], state))
     if automated_enabled(state) and not coordinator_enabled(state):
         report.errors.append(f"project: {AUTOMATED_NEEDS_COORDINATOR}")
+    _validate_mode_fields(state, report)
+
+
+def _validate_mode_fields(state: dict[str, Any], report: ValidationReport) -> None:
+    """Policy 7: `opt_in` and `dangerous_actions` need it, with their shapes; lightweight needs coordinator and an
+    opt-in. Malformed values are findings, never exceptions."""
+    from workspace_optin import dangerous_errors, opt_in_errors
+
+    policy, valid = _policy_value(state)
+    for name in LIGHTWEIGHT_PROJECT_FIELDS:
+        if name in state and not (valid and policy >= 7):
+            report.errors.append(f"project: {name} needs policy_version 7")
+    if "opt_in" in state:
+        report.errors.extend(f"project: {text}" for text in opt_in_errors(state["opt_in"], state))
+    if "dangerous_actions" in state:
+        report.errors.extend(f"project: {text}" for text in dangerous_errors(state["dangerous_actions"], state))
+    if project_mode(state) == "lightweight":
+        report.errors.extend(f"project: {text}" for text in lightweight_errors(state))
+
+
+def lightweight_errors(state: dict[str, Any]) -> "list[str]":
+    """What a lightweight project lacks: `coordinator` on and an opt-in record."""
+    errors = []
+    if not coordinator_enabled(state):
+        errors.append("options.mode lightweight needs options.coordinator; turn coordinator on, or turn lightweight off")
+    if "opt_in" not in state:
+        errors.append(
+            "options.mode lightweight needs an opt_in record; turn it on with 'workflow settings' and opt_in_text, "
+            "the prompt that opted in"
+        )
+    return errors
 
 
 def _text_within(value: object, limit: int) -> bool:
@@ -3149,10 +3199,15 @@ def options_errors(value: object, state: dict[str, Any]) -> "list[str]":
                 errors.append(f"options.{key} needs policy_version {first}")
         else:
             errors.append(f"options has an unknown key: {key}")
-    errors += [
-        f"options.{key} must be true or false" for key in sorted(value) if key in keys and type(value[key]) is not bool
-    ]
-    return errors
+    errors += [_option_value_error(key, value[key]) for key in sorted(value) if key in keys]
+    return [error for error in errors if error]
+
+
+def _option_value_error(key: str, value: object) -> str:
+    """What is wrong with one option's value, or an empty string: `mode` takes a mode, the others a boolean."""
+    if key == "mode":
+        return "" if isinstance(value, str) and value in MODES else f"options.mode must be one of {', '.join(MODES)}"
+    return "" if type(value) is bool else f"options.{key} must be true or false"
 
 
 def _validate_tags(value: object, report: ValidationReport) -> None:
@@ -3182,6 +3237,29 @@ GATE_BASE_COMMIT = re.compile(r"[0-9a-f]{40}")
 GATE_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
+GATE_COMMAND_FIELDS = {"id", "kind", "argv", "scope", "accepts_paths", "tests_dir"}
+
+
+def _relative_directory(value: object) -> bool:
+    """Whether `value` is a non-empty relative directory name with no `..` part."""
+    return (
+        isinstance(value, str)
+        and bool(value.strip("/"))
+        and not value.startswith("/")
+        and ".." not in value.split("/")
+    )
+
+
+def _validate_gate_scope_keys(command: dict[str, Any], label: str, report: ValidationReport) -> None:
+    """The optional `scope`, `accepts_paths` and `tests_dir` keys of an approved gate command."""
+    if "scope" in command and command["scope"] not in ("changed", "full"):
+        report.errors.append(f"project: {label}: scope must be changed or full")
+    if "accepts_paths" in command and type(command["accepts_paths"]) is not bool:
+        report.errors.append(f"project: {label}: accepts_paths must be true or false")
+    if "tests_dir" in command and not _relative_directory(command["tests_dir"]):
+        report.errors.append(f"project: {label}: tests_dir must be a relative directory with no '..' part")
+
+
 def _validate_gate_commands(value: object, report: ValidationReport) -> None:
     if not isinstance(value, list):
         report.errors.append("project: gates.commands must be a list")
@@ -3193,7 +3271,8 @@ def _validate_gate_commands(value: object, report: ValidationReport) -> None:
             report.errors.append(f"project: {label} must be an object")
             continue
         _missing_fields(command, {"id", "kind", "argv"}, f"project: {label}", report)
-        _unexpected_fields(command, {"id", "kind", "argv"}, f"project: {label}", report)
+        _unexpected_fields(command, GATE_COMMAND_FIELDS, f"project: {label}", report)
+        _validate_gate_scope_keys(command, label, report)
         identity = command.get("id")
         if not isinstance(identity, str) or not GATE_COMMAND_ID.fullmatch(identity):
             report.errors.append(f"project: {label}: id must be lowercase letters, digits and hyphens, at most 40")
@@ -4769,7 +4848,7 @@ def _stored_state(project_dir: Path) -> "dict[str, Any]":
 
 def staging_enabled(state: "dict[str, Any]") -> bool:
     """Whether closing stages lessons and warns about them: always below policy 3, else (policy 3 or later) `options.memory_staging`."""
-    return not has_review_rules(delivery_rules(state).policy) or project_options(state)["memory_staging"]
+    return not has_review_rules(delivery_rules(state).policy) or project_options(state)["memory_staging"] is True
 
 
 def memory_staging_warnings(
@@ -6701,15 +6780,19 @@ def _revision_conflicts(current: dict[str, Any], candidate: dict[str, Any], expe
 
 # Fields only a named journaled action may change. The exemption comes from the action name stored in
 # the journal record, never from request data, so preflight, commit and replay agree.
-GUARDED_PROJECT_FIELDS = ("policy_version", "delivery_target", "gates", *SETTINGS_FIELDS, *MODE_PROJECT_FIELDS)
+GUARDED_PROJECT_FIELDS = (
+    "policy_version", "delivery_target", "gates", *SETTINGS_FIELDS, *MODE_PROJECT_FIELDS, *LIGHTWEIGHT_PROJECT_FIELDS,
+)
 GUARDED_WRITERS: "dict[str, set[str]]" = {
-    "settings": set(SETTINGS_FIELDS) | {"mode_counters"},
+    "settings": set(SETTINGS_FIELDS) | {"mode_counters", "opt_in"},
     "decide": {"automated_decisions"},
     "maintenance": {"mode_counters"},
     "confirm": {"delivery_target"},
     "retarget": {"delivery_target"},
     "migrate_policy": {"policy_version", "delivery_target"},
+    "migrate_policy_seven": {"policy_version", "options", "mode_counters"},
     "gates": {"gates"},
+    "dangerous": {"dangerous_actions"},
 }
 
 
@@ -6764,15 +6847,26 @@ def transition_gate_errors(
 
     The one place the three call sites list them. `action` is the journaled action name, never request data.
     """
+    import workspace_durability
     from workspace_delivery import mr_gate_errors
     from workspace_durability import mode_gate_errors
     from workspace_goldfish import design_gate_errors
 
     errors, warnings = mr_gate_errors(project_dir, previous, candidate)
     errors = design_gate_errors(project_dir, previous, candidate) + errors
+    errors += workspace_durability.decision_mode_gate_errors(project_dir, previous, candidate, action)
     return errors + mode_gate_errors(project_dir, previous, candidate, action) + _gate_profile_errors(
         project_dir, previous, candidate
-    ), warnings
+    ) + _done_gate_errors(project_dir, previous, candidate), warnings
+
+
+def _done_gate_errors(project_dir: Path, previous: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
+    """The full-run rule of a project that becomes DONE in `candidate` (policy 7; the rule lives in the gates)."""
+    import workspace_gates
+
+    if not isinstance(candidate, dict) or candidate.get("status") != "DONE" or previous.get("status") == "DONE":
+        return []
+    return workspace_gates.full_run_errors(project_dir, candidate)
 
 
 def _gate_profile_errors(project_dir: Path, previous: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
