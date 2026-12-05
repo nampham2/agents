@@ -385,7 +385,7 @@ class RetroFollowUpWordingTests(unittest.TestCase):
 
 
 class ReadmeReleaseEntryTests(unittest.TestCase):
-    """The root README carries a 0.44.0 entry above 0.43.0 that names each retro candidate once."""
+    """The root README carries a 0.44.0 entry directly above 0.43.0 that names each retro candidate once."""
 
     def readme(self) -> str:
         return (REPO_ROOT / "README.md").read_text(encoding="utf-8")
@@ -395,7 +395,9 @@ class ReadmeReleaseEntryTests(unittest.TestCase):
         self.assertEqual(text.count("\n## Releases\n"), 1)
         releases = text[text.index("\n## Releases\n"):]
         headings = re.findall(r"^### (\d+\.\d+\.\d+) .+$", releases, re.MULTILINE)
-        self.assertEqual(headings[:2], ["0.44.0", "0.43.0"])
+        # A later release may sit above 0.44.0, so the pin is the neighbour, not the top of the list.
+        self.assertIn("0.44.0", headings)
+        self.assertEqual(headings[headings.index("0.44.0") + 1], "0.43.0")
         self.assertEqual(headings.count("0.44.0"), 1)
         sections = re.findall(r"^## (.+)$", text, re.MULTILINE)
         self.assertEqual(

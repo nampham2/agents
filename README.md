@@ -75,6 +75,25 @@ Removing a Claude marketplace also removes plugins installed from it.
 
 ## Releases
 
+### 0.46.0 lightweight mode and changed-scope gates
+
+- `options.mode` (`normal`, `lightweight`) at policy 7 replaces `automated`; new projects start at
+  policy 7; `migrate-policy --to 7` turns `automated` into `normal` and grants no consent.
+- Lightweight runs a project from start to close with no user stop: one stored opt-in
+  (`start --create --mode lightweight --opt-in-text`, or `workflow settings`) is the standing
+  consent every gate accepts as `{"standing": "<id>"}`; see `references/lightweight.md`.
+- Dangerous actions run and are reported: the `workflow dangerous` ledger and the
+  `## Dangerous actions` handover section.
+- Lightweight reviews: risk standard, final diff review never waived, at most 3 rounds, an open
+  Blocker merges and goes to one follow-up project.
+- Gates: `scope` (`changed` or `full`), `accepts_paths`, `tests_dir`; `gate-run` selects the tests
+  of what changed, and the last code task and the merge need a passing full run.
+- Personas: Coordinator, Coding worker and Verifier in `worker-personas.md`; normal mode batches
+  the alignment questions (delivery target, worktree, seed commit, push, draft MR, merge method)
+  into one message.
+- Compatibility: an older release reads policy 7 as invalid (it maps an unknown policy to 1), so
+  update every machine before opening a policy 7 project there.
+
 ### 0.44.0 retro follow-ups for gates, worktrees and review rounds
 
 - `merge` accepts a diff round whose reviewed head is an ancestor of the merged head, when every
