@@ -1456,6 +1456,11 @@ class TestDiffCoverage:
         result = gates.diff_coverage(source_repo, [changed("src/app.py", [1])], coverage_json({}))
         assert result["failures"][0].startswith("coverage-missing")
 
+    def test_an_unmeasured_file_that_is_not_utf8_is_coverage_missing(self, source_repo: Path) -> None:
+        (source_repo / "src/app.py").write_bytes(b"x = '\xff\xfe'\n")
+        result = gates.diff_coverage(source_repo, [changed("src/app.py", [1])], coverage_json({}))
+        assert result["failures"][0].startswith("coverage-missing") and "src/app.py" in result["failures"][0]
+
     def test_absolute_paths_in_the_report_are_matched(self, source_repo: Path) -> None:
         report = coverage_json({str(source_repo / "src/app.py"): measured([4], [])})
         assert gates.diff_coverage(source_repo, [changed("src/app.py", [4])], report)["covered"] == 1
@@ -3589,6 +3594,19 @@ class TestEdges:
         change = gates.FileChange(path="ghost.py", added={1: "x"})
         result = gates.touched_complexity(tmp_path, [change])
         assert len(result["failures"]) == 1 and result["failures"][0].startswith("ghost.py: cannot be read")
+
+    def test_a_changed_file_that_is_not_utf8_fails_the_complexity_check(self, tmp_path: Path) -> None:
+        (tmp_path / "bad.py").write_bytes(b"x = '\xff\xfe'\n")
+        result = gates.touched_complexity(tmp_path, [gates.FileChange(path="bad.py", added={1: "x"})])
+        assert len(result["failures"]) == 1 and result["failures"][0].startswith("bad.py: cannot be read")
+
+    @pytest.mark.parametrize("attributes", ['tests="\u00b2"', 'tests="2" skipped="\u00b2"'])
+    def test_a_junit_count_of_superscript_digits_is_an_unreadable_report(self, tmp_path: Path, attributes: str) -> None:
+        report = tmp_path / "junit.xml"
+        report.write_text(f"<testsuites><testsuite {attributes}/></testsuites>", encoding="utf-8")
+        assert gates._junit(report) is None
+        report.write_text('<testsuites><testsuite tests="3" skipped="1"/></testsuites>', encoding="utf-8")
+        assert gates._junit(report) == (2, 0, 1)
 
     def test_a_deleted_approved_source_is_reported_as_changed(self, gated: "tuple[Path, Path]") -> None:
         project, repo = gated

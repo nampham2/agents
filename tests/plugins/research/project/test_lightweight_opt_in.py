@@ -28,6 +28,7 @@ from tests.plugins.research.project.test_coordinator_gate import _project
 from tests.plugins.research.project.test_options import settings
 
 PROMPT = "Run this project in lightweight mode, from start to finish, with no questions.\nUse standing consent."
+OPT_IN_AGAIN = r"turning options\.mode lightweight on needs a new opt-in prompt"
 USER = {"source": "user reply in the test", "response": "Turn lightweight off"}
 
 
@@ -203,6 +204,40 @@ def test_a_conflict_in_the_migration_is_not_relabelled(six: Path) -> None:
         opt_in(six, expected_revision=_stored(six)["revision"] + 5)
 
 
+def test_a_stale_second_prompt_after_the_opt_in_is_the_usual_conflict(six: Path) -> None:
+    """The first prompt migrated and opted in; a caller with another prompt and the old revision is stale."""
+    revision = _stored(six)["revision"]
+    opt_in(six)
+    before = _files(six)
+    with pytest.raises(WorkspaceConflict, match="expected_revision must match current state"):
+        opt_in(six, "Another prompt, written before the first one finished.", expected_revision=revision)
+    assert _files(six) == before and _stored(six)["opt_in"]["id"] == "optin-1"
+
+
+def test_the_same_prompt_with_the_old_revision_after_a_turn_off_is_stale_too(six: Path) -> None:
+    revision = _stored(six)["revision"]
+    opt_in(six)
+    settings(six, options={"mode": "normal"}, confirmation=USER)
+    with pytest.raises(WorkspaceConflict, match="expected_revision must match current state"):
+        opt_in(six, expected_revision=revision)
+    assert lib.project_mode(_stored(six)) == "normal"
+
+
+def test_the_settings_write_takes_the_revision_the_migration_returned(
+    six: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = wf.migrate_policy_seven
+
+    def skewed(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = original(*args, **kwargs)
+        return {**result, "revision": result["revision"] + 5}
+
+    monkeypatch.setattr(wf, "migrate_policy_seven", skewed)
+    with pytest.raises(WorkspaceError, match="expected_revision must match current state"):
+        opt_in(six)
+    assert "opt_in" not in _stored(six), "the skewed revision must reach the settings write, which refuses it"
+
+
 # --- turn-off -------------------------------------------------------------------------------------------
 
 
@@ -216,6 +251,30 @@ def test_turn_off_needs_the_users_words_and_keeps_the_record(light: Path) -> Non
     assert lib.validate_project(light).valid
     with pytest.raises(WorkspaceError, match=r"standing consent needs options\.mode lightweight"):
         settings(light, options={"mode": "lightweight"}, confirmation=standing)
+
+
+def test_turning_lightweight_on_again_needs_a_new_opt_in_prompt(light: Path) -> None:
+    """R-OPT14: the record a turn-off leaves is not consent for a later turn-on."""
+    settings(light, options={"mode": "normal"}, confirmation=USER)
+    before = _files(light)
+    with pytest.raises(WorkspaceError, match=OPT_IN_AGAIN):
+        settings(light, options={"mode": "lightweight"}, confirmation=USER)
+    with pytest.raises(WorkspaceError, match=r"standing consent needs options\.mode lightweight"):
+        settings(light, options={"mode": "lightweight"}, confirmation={"standing": "optin-1"})
+    assert _files(light) == before and lib.project_mode(_stored(light)) == "normal"
+    result = opt_in(light, "A new prompt after the turn-off.")
+    assert result["opt_in"] == "optin-2" and lib.project_mode(_stored(light)) == "lightweight"
+
+
+def test_turning_lightweight_on_with_words_is_refused_before_any_opt_in(seven: Path) -> None:
+    with pytest.raises(WorkspaceError, match=OPT_IN_AGAIN):
+        settings(seven, options={"mode": "lightweight"}, confirmation=USER)
+    settings(seven, options={"reports": True}, confirmation=USER)
+
+
+def test_a_settings_change_in_lightweight_mode_is_not_a_turn_on(light: Path) -> None:
+    result = settings(light, options={"mode": "lightweight", "reports": True}, confirmation=USER)
+    assert result["options"] == {"mode": "lightweight", "reports": True}
 
 
 # --- the stored record ----------------------------------------------------------------------------------

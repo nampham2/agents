@@ -26,7 +26,14 @@ from tests.plugins.research.project.test_lifecycle_commands import request
 from tests.plugins.research.project.test_lightweight_opt_in import opt_in
 from tests.plugins.research.project.test_packets import HEADING, _set
 from tests.plugins.research.project.test_policy_five import _rewrite
-from tests.plugins.research.project.test_workspace_gates import LINT, TESTS, TYPES, make_project, make_repo
+from tests.plugins.research.project.test_workspace_gates import (
+    LINT,
+    TESTS,
+    TYPES,
+    make_project,
+    make_repo,
+    worktree_entry,
+)
 from tests.plugins.research.project.test_worktrees import add_worktree, git, make_repository, record
 from tests.plugins.research.project.test_worktrees import make_project as worktree_project
 
@@ -199,9 +206,11 @@ SITES = [
     site_23_gates_waive,
 ]
 EVERY_SITE = pytest.mark.parametrize("site", SITES, ids=[site.__name__[5:] for site in SITES])
+# A standing waiver is refused except for no-repository (R-GATE5), so the waive site takes standing in its own test.
+STANDING_SITES = [site for site in SITES if site is not site_23_gates_waive]
 
 
-@EVERY_SITE
+@pytest.mark.parametrize("site", STANDING_SITES, ids=[site.__name__[5:] for site in STANDING_SITES])
 def test_the_standing_form_is_stored_as_a_citation_of_the_opt_in(tmp_path: Path, site: Callable[..., Env]) -> None:
     env = site(tmp_path, True)
     env.call(STANDING)
@@ -263,3 +272,43 @@ def test_policy_seven_records_no_new_local_only_exemption(tmp_path: Path, monkey
     env = site_12_local_only(tmp_path, True)
     with pytest.raises(WorkspaceError, match="a local_only exemption is no longer recorded at policy 2"):
         env.call(STANDING)
+
+
+# --- R-GATE5: a standing waiver only for no-repository --------------------------------------------------------
+
+STANDING_WAIVER = "a standing confirmation can only waive no-repository; waiving any other check needs the user's words"
+
+
+@pytest.mark.parametrize(
+    "kinds", [["tests"], ["lint"], ["types"], ["lint", "types", "tests"], ["no-repository", "types"]]
+)
+def test_a_standing_waiver_of_a_check_is_refused(tmp_path: Path, kinds: list[str]) -> None:
+    project = _gates(tmp_path, True)
+    before = _bytes(project)
+    call = _gate(project, "waive", kinds=kinds, reason="no checker")
+    with pytest.raises(WorkspaceError, match=STANDING_WAIVER):
+        call(STANDING)
+    assert _bytes(project) == before and "gates" not in _state(project)
+
+
+def test_a_standing_no_repository_waiver_is_allowed(tmp_path: Path) -> None:
+    project = _gates(tmp_path, True)
+    state = _state(project)
+    state["worktrees"] = [worktree_entry(tmp_path, kind="none", repository=None, branch=None, base_commit=None)]
+    (project / "project.json").write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    _gate(project, "waive", kinds=["no-repository"], reason="not a repository")(STANDING)
+    waiver = _state(project)["gates"]["waiver"]
+    assert waiver["kinds"] == ["no-repository"] and waiver["source"] == SOURCE
+
+
+@pytest.mark.parametrize("light", [True, False], ids=["lightweight", "normal"])
+def test_a_waiver_with_the_users_own_words_is_unchanged(tmp_path: Path, light: bool) -> None:
+    project = _gates(tmp_path, light)
+    _gate(project, "waive", kinds=["types"], reason="no checker")(USER)
+    assert _state(project)["gates"]["waiver"]["kinds"] == ["types"]
+
+
+def test_a_standing_waiver_without_a_kinds_list_gets_the_usual_refusal(tmp_path: Path) -> None:
+    project = _gates(tmp_path, True)
+    with pytest.raises(WorkspaceError, match="kinds must be a non-empty list"):
+        _gate(project, "waive", kinds="types", reason="no checker")(STANDING)

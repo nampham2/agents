@@ -104,13 +104,22 @@ def test_importers_are_selected_whatever_their_name(tmp_path: Path) -> None:
     ]
 
 
-def test_a_hub_imported_by_more_than_half_the_tests_adds_no_importers(tmp_path: Path) -> None:
+def test_a_hub_imported_by_more_than_half_the_tests_means_full(tmp_path: Path) -> None:
     files = {"s/hub.py": "", "tests/test_hub.py": "x = 1\n"}
     files.update({f"tests/test_u{index}.py": "import hub\n" for index in range(3)})
     files["tests/test_free.py"] = "x = 1\n"
     make_tree(tmp_path, files)
-    # 3 of 5 test files import it (60 percent): a hub, so only the name match is kept.
-    assert selection.select(tmp_path, [src("s/hub.py")]) == ["tests/test_hub.py"]
+    # 3 of 5 test files import it (60 percent): a hub, whose change reaches too much to select from: full.
+    assert selection.select(tmp_path, [src("s/hub.py")]) == []
+
+
+def test_a_hub_beside_another_python_file_means_full(tmp_path: Path) -> None:
+    files = {"s/hub.py": "", "s/parser.py": "", "tests/test_parser.py": "x = 1\n"}
+    files.update({f"tests/test_u{index}.py": "import hub\n" for index in range(4)})
+    make_tree(tmp_path, files)
+    assert selection.select(tmp_path, [src("s/parser.py")]) == ["tests/test_parser.py"]
+    assert selection.select(tmp_path, [src("s/parser.py"), src("s/hub.py")]) == []
+    assert selection.select(tmp_path, [src("s/parser.py"), src("s/hub.py", deleted=True)]) == []
 
 
 def test_a_module_imported_by_exactly_half_the_tests_is_not_a_hub(tmp_path: Path) -> None:
@@ -163,9 +172,17 @@ def test_an_init_module_means_full(tmp_path: Path) -> None:
     assert selection.select(tmp_path, [src("pkg/__init__.py")]) == []
 
 
-def test_documents_and_other_files_select_nothing(tmp_path: Path) -> None:
+def test_documents_and_other_files_alone_mean_full(tmp_path: Path) -> None:
     make_tree(tmp_path, {"tests/test_parser.py": ""})
     assert selection.select(tmp_path, [Change("README.md", "doc"), Change("data.bin", "other")]) == []
+
+
+def test_a_document_beside_a_python_file_means_full(tmp_path: Path) -> None:
+    """Doc tests read references/*.md, so a change beside a Python one cannot be covered by the Python tests."""
+    make_tree(tmp_path, {"pkg/parser.py": "", "tests/test_parser.py": ""})
+    assert selection.select(tmp_path, [src("pkg/parser.py")]) == ["tests/test_parser.py"]
+    for extra in (Change("docs/x.md", "doc"), Change("data.json", "other"), Change("old.md", "doc", True)):
+        assert selection.select(tmp_path, [src("pkg/parser.py"), extra]) == []
 
 
 def test_a_helper_module_under_the_tests_directory_selects_its_importers(tmp_path: Path) -> None:

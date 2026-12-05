@@ -1369,16 +1369,24 @@ def _migrate_policy_command(args: argparse.Namespace) -> "int | None":
     return 0
 
 
+FOLLOW_UP_NO_SOURCE = (
+    "follow-up --agreement standing:<id> needs the source project's project.json to check the opt-in, but {path} "
+    "holds none; send the user's words as the agreement"
+)
+
+
 def _follow_up_command(args: argparse.Namespace) -> "int | None":
     """`follow-up --agreement standing:<id>`: check the standing consent on the source, then run as usual (R-FU1).
 
-    The agreement the follow-up records becomes the citation of the opt-in, in place of the user's words.
-    Any other agreement, and a source without a project file, fall through unchanged.
+    The agreement the follow-up records becomes the citation of the opt-in, in place of the user's words. A standing
+    form whose source has no project file is refused: there is no opt-in to check. Any other agreement falls through.
     """
     agreement = args.agreement
-    source = args.project_directory / "project.json"
-    if not (isinstance(agreement, str) and agreement.startswith(STANDING_PREFIX) and source.is_file()):
+    if not (isinstance(agreement, str) and agreement.startswith(STANDING_PREFIX)):
         return None
+    source = args.project_directory / "project.json"
+    if not source.is_file():
+        raise WorkspaceError(FOLLOW_UP_NO_SOURCE.format(path=args.project_directory))
     confirmation = standing_confirmation(load_json(source), agreement[len(STANDING_PREFIX):].strip())
     args.agreement = f"{confirmation['source']}: {confirmation['response']}"
     return None

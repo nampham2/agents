@@ -1111,6 +1111,22 @@ def _standing_settings(project: Path, state: dict[str, Any], request: dict[str, 
     return request
 
 
+OPT_IN_AGAIN = (
+    "turning options.mode lightweight on needs a new opt-in prompt: send workflow settings with opt_in_text, the "
+    "prompt that opted in; the words of an earlier opt-in do not carry over"
+)
+
+
+def _lightweight_turn_on(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-OPT14: a settings request that turns lightweight on from another mode needs `opt_in_text`."""
+    options = request.get("options")
+    if "opt_in_text" in request or not isinstance(options, dict) or project_mode(state) == "lightweight":
+        return request
+    if project_mode(prepare_update(state, {"options": options}, internal=True)) == "lightweight":
+        raise WorkspaceError(OPT_IN_AGAIN)
+    return request
+
+
 def _opt_in_settings(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
     """A routed opt-in: risk `standard`, and the prompt as the user's words, cited under the next opt-in id."""
     if "opt_in_text" not in request:
@@ -2054,7 +2070,7 @@ def _finalize_result(project: Path, state: dict[str, Any], request: dict[str, An
 # The per-action rules around the shared build (design 4.4). Each module owns its own table and later tasks fill
 # their entries: this module's, `GOLDFISH_PRE_RULES` and `GATE_PRE_RULES`.
 WORKFLOW_PRE_RULES: dict[str, tuple[PreRule, ...]] = {
-    "settings": (_standing_settings, _opt_in_settings),
+    "settings": (_standing_settings, _opt_in_settings, _lightweight_turn_on),
     "cancel": (_lightweight_confirmation, _cancel_dangerous),
     "maintenance": (_lightweight_confirmation,),
     "finalize": (_finalize_ledger,),
@@ -2208,8 +2224,21 @@ def _opt_in_request(request: dict[str, Any]) -> "tuple[str, int]":
     return request["opt_in_text"], expected
 
 
+def _stale_second_prompt(state: dict[str, Any], expected: int) -> None:
+    """The migration of `expected` is journaled and the project already holds an opt-in: the caller is stale.
+
+    The migration alone writes no `opt_in`; a record means an opt-in finished (the same prompt while lightweight is
+    on replays before this), whether another prompt or the same one after a turn-off.
+    """
+    if isinstance(state.get("opt_in"), dict):
+        raise WorkspaceConflict(
+            f"expected_revision must match current state: expected {expected}, found {state['revision']}"
+        )
+
+
 def _opt_in_migration(project: Path, state: dict[str, Any], text: str, expected: int) -> int:
-    """1 when the opt-in moved the project from policy 6 to 7 (now, or on an earlier try), else 0."""
+    """The revision the settings write expects: the migration's own result when the opt-in moved the project from
+    policy 6 to 7 (now, or on an earlier try), else `expected`."""
     started = journal_path(project, f"migrate-policy-r{expected}-7").exists()
     if not started and state["revision"] != expected:
         raise WorkspaceConflict(
@@ -2217,17 +2246,21 @@ def _opt_in_migration(project: Path, state: dict[str, Any], text: str, expected:
         )
     policy = delivery_rules(state).policy
     if not started and policy == 7:
-        return 0
+        return expected
     if not started and policy != 6:
         raise WorkspaceError(f"an opt-in needs policy_version 6 or 7; this project is at policy {policy}")
+    if started and policy == 7:
+        _stale_second_prompt(state, expected)
     try:
-        migrate_policy_seven(
+        migrated = migrate_policy_seven(
             project, apply=True, expected_revision=expected, confirm=text,
             source=f"{STANDING_PREFIX}{next_opt_in_id(state)}",
         )
     except WorkspaceError as error:
         raise WorkspaceError(f"the opt-in stopped: the migration to policy 7 was refused: {error}") from error
-    return 1
+    revision = migrated["revision"]
+    assert type(revision) is int
+    return revision
 
 
 def apply_opt_in(project: Path, request: dict[str, Any]) -> dict[str, Any]:
@@ -2244,7 +2277,7 @@ def apply_opt_in(project: Path, request: dict[str, Any]) -> dict[str, Any]:
     stored = state.get("opt_in")
     if isinstance(stored, dict) and stored.get("sha256") == digest and project_mode(state) == "lightweight":
         return {"replayed": True, "opt_in": stored.get("id")}
-    revision = expected + _opt_in_migration(project, state, text, expected)
+    revision = _opt_in_migration(project, state, text, expected)
     result = _journaled_write(
         project, "settings", f"opt-in-r{expected}-{digest[:12]}", revision,
         {"options": LIGHTWEIGHT_ON, "opt_in_text": text},

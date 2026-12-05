@@ -83,26 +83,52 @@ def _by_name(tests: list[str], tokens: list[str]) -> set[str]:
     return {test for test in tests if _has_run(_name_tokens(PurePosixPath(test).stem), tokens)}
 
 
-def _by_import(repo: Path, tests: list[str], stem: str, cache: "dict[str, set[str] | None]") -> set[str]:
+def _importers(repo: Path, tests: list[str], stem: str, cache: "dict[str, set[str] | None]") -> set[str]:
     for test in tests:
         if test not in cache:
             cache[test] = _imported_names(repo / test)
-    importers = {test for test in tests if stem in (cache[test] or ())}
-    return set() if len(importers) / len(tests) > HUB_SHARE else importers
+    return {test for test in tests if stem in (cache[test] or ())}
+
+
+def _is_hub(importers: set[str], tests: list[str]) -> bool:
+    return len(importers) / len(tests) > HUB_SHARE
+
+
+def _by_import(repo: Path, tests: list[str], stem: str, cache: "dict[str, set[str] | None]") -> set[str]:
+    importers = _importers(repo, tests, stem, cache)
+    return set() if _is_hub(importers, tests) else importers
 
 
 def _forces_full(change: Change) -> bool:
-    name = PurePosixPath(change.path).name
-    return change.kind == "config" or name == "conftest.py" or (name == "__init__.py" and not change.deleted)
+    """Config, conftest, `__init__`, and any path that is not a Python file: no test file maps to it."""
+    path = PurePosixPath(change.path)
+    return (
+        change.kind == "config"
+        or path.name == "conftest.py"
+        or (path.name == "__init__.py" and not change.deleted)
+        or path.suffix != ".py"
+    )
+
+
+def _hub_changed(repo: Path, tests: list[str], changes: Sequence[Change], cache: "dict[str, set[str] | None]") -> bool:
+    """Whether a changed module (deleted ones too) is a hub: so many tests import it that no selection is safe."""
+    modules = [PurePosixPath(change.path) for change in changes if not _is_test_name(PurePosixPath(change.path).name)]
+    return any(_is_hub(_importers(repo, tests, path.stem, cache), tests) for path in modules)
 
 
 def select(repo: Path, changes: Sequence[Change], tests_dir: str = "tests/") -> list[str]:
-    """The sorted test files (relative to `repo`) the changes reach; empty means run the full suite."""
+    """The sorted test files (relative to `repo`) the changes reach; empty means run the full suite.
+
+    A config, conftest, `__init__` or non-Python path, or a hub module among the changes, means the full suite:
+    the union of the other files' tests would leave part of the change unchecked.
+    """
     if any(_forces_full(change) for change in changes):
         return []
     tests = _test_files(repo, tests_dir)
-    picked: set[str] = set()
     cache: dict[str, set[str] | None] = {}
+    if tests and _hub_changed(repo, tests, changes, cache):
+        return []
+    picked: set[str] = set()
     for change in changes:
         path = PurePosixPath(change.path)
         if change.deleted or not tests or path.suffix != ".py":

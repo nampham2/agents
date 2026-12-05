@@ -118,7 +118,8 @@ def test_lightweight_needs_coordinator_and_an_opt_in(tmp_path: Path, monkeypatch
     errors = _errors(state, seven)
     assert any("options.mode lightweight needs options.coordinator" in text for text in errors)
     assert any("options.mode lightweight needs an opt_in record" in text for text in errors)
-    with pytest.raises(WorkspaceError, match=r"options\.mode lightweight needs an opt_in record"):
+    # R-OPT14 answers before the state check: a turn-on from normal mode needs a new opt-in prompt.
+    with pytest.raises(WorkspaceError, match=r"turning options\.mode lightweight on needs a new opt-in prompt"):
         settings(seven, options={"mode": "lightweight"})
 
 
@@ -315,9 +316,10 @@ def test_policy_six_keeps_automated(six: Path) -> None:
 
 def test_the_rule_tables_hold_the_entries_of_the_tasks_that_filled_them() -> None:
     assert set(workspace_goldfish.GOLDFISH_PRE_RULES) == {"goldfish"}  # R-GF1, R-GF2 (T06)
-    assert set(workspace_gates.GATE_PRE_RULES) == {"worktree"}  # the merge record's full-run rule (T07)
+    assert set(workspace_gates.GATE_PRE_RULES) == {"gates", "worktree"}  # the merge full-run rule (T07), R-GATE5
     assert set(wf.WORKFLOW_PRE_RULES) == {"cancel", "finalize", "maintenance", "settings"}  # T04, T08
-    assert set(wf.ACTION_PRE_RULES) == {"cancel", "finalize", "goldfish", "maintenance", "settings", "worktree"}
+    every = {"cancel", "finalize", "gates", "goldfish", "maintenance", "settings", "worktree"}
+    assert set(wf.ACTION_PRE_RULES) == every
     assert set(wf.ACTION_POST_RULES) == {"finalize", "settings"}  # turn-off counter (T04), ledger (T08)
     assert set(wf.ACTION_BUILDERS) == {"dangerous", "decide"}  # decide (T04), ledger (T08)
     assert wf._compose({"a": (1,)}, {"a": (2,), "b": (3,)}) == {"a": (1, 2), "b": (3,)}

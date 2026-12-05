@@ -310,9 +310,9 @@ def write_chain(project: Path, links: "list[int | None]") -> Round:
 
 @pytest.mark.parametrize(
     ("links", "depth"),
-    [([None], 0), ([None, 1], 1), ([None, 1, 2], 2), ([None, 7], 2), ([5], 2), ([None, 2, 2], 2)],
+    [([None], 0), ([None, 1], 1), ([None, 1, 2], 2), ([None, 7], 1), ([5], 1), ([None, 2, 2], 1), ([None, 1, 2, 3], 2)],
 )
-def test_the_depth_follows_reaudit_of_and_a_broken_chain_counts_as_two(
+def test_the_depth_follows_reaudit_of_and_a_broken_chain_counts_as_one(
     tmp_path: Path, links: "list[int | None]", depth: int
 ) -> None:
     project = tmp_path / "p"
@@ -470,10 +470,19 @@ def test_a_standing_follow_up_of_a_normal_project_is_refused(
     assert names(done_project.parent) == [done_project.name]
 
 
-def test_a_standing_follow_up_of_a_missing_project_falls_through_to_the_usual_refusal(
+def test_a_standing_follow_up_of_a_project_without_a_project_file_is_refused(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _manage("follow-up", tmp_path / "2026-01-01-001", "--title", "Gone", "--agreement", "standing:optin-1") == 1
+    source = tmp_path / "2026-01-01-001"
+    assert _manage("follow-up", source, "--title", "Gone", "--agreement", "standing:optin-1") == 1
+    assert "needs the source project's project.json to check the opt-in" in capsys.readouterr().err
+    assert not (tmp_path / "2026-01-01-002").exists() and not source.exists()
+
+
+def test_a_follow_up_with_words_of_a_missing_project_keeps_the_usual_refusal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _manage("follow-up", tmp_path / "2026-01-01-001", "--title", "Gone", "--agreement", "Yes") == 1
     assert "follow-up refused:" in capsys.readouterr().err
 
 

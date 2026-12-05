@@ -47,7 +47,7 @@ from workspace_lib import (
     load_json,
     now_iso,
 )
-from workspace_optin import PreRule
+from workspace_optin import STANDING_PREFIX, PreRule
 from workspace_selection import Change, select
 from workspace_session import _load_state
 
@@ -63,9 +63,29 @@ def _merge_needs_full_run(project: Path, state: dict[str, Any], request: dict[st
     return request
 
 
+STANDING_WAIVER = (
+    "a standing confirmation can only waive no-repository; waiving any other check needs the user's words"
+)
+
+
+def _standing_waiver(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """R-GATE5: under standing consent a `gates waive` may waive only `no-repository`, never a check."""
+    confirmation = request.get("confirmation")
+    source = confirmation.get("source") if isinstance(confirmation, dict) else None
+    if request.get("operation") != "waive" or not (isinstance(source, str) and source.startswith(STANDING_PREFIX)):
+        return request
+    kinds = request.get("kinds")
+    if isinstance(kinds, list) and any(item != GATE_NO_REPOSITORY for item in kinds):
+        raise WorkspaceError(STANDING_WAIVER)
+    return request
+
+
 # The gate rules of other actions (the `worktree` merge record's full-run rule), run before the operation on the
 # locked state (design 4.4 and 4.8). `workspace_workflows` composes this table into its own.
-GATE_PRE_RULES: dict[str, tuple[PreRule, ...]] = {"worktree": (_merge_needs_full_run,)}
+GATE_PRE_RULES: dict[str, tuple[PreRule, ...]] = {
+    "worktree": (_merge_needs_full_run,),
+    "gates": (_standing_waiver,),
+}
 # The policy from which a passing `full` run is demanded before a merge record and before the project closes.
 FULL_RUN_POLICY = 7
 SCOPES = observe.SCOPES
@@ -1688,7 +1708,7 @@ def diff_coverage(
         if entry is None:
             try:
                 statements = _statement_lines((repo / change.path).read_text(encoding="utf-8"))
-            except OSError:
+            except (OSError, UnicodeDecodeError):
                 statements = None
             if statements is None or statements & added:
                 unmeasured.append(change.path)
@@ -1796,7 +1816,7 @@ def touched_complexity(repo: Path, changes: list[FileChange]) -> dict[str, Any]:
             continue
         try:
             source = (repo / change.path).read_text(encoding="utf-8")
-        except OSError as error:
+        except (OSError, UnicodeDecodeError) as error:
             failures.append(f"{change.path}: cannot be read: {error}")
             continue
         found = function_extents(source)
@@ -1937,6 +1957,12 @@ def _next_run_number(project: Path, task_id: str) -> int:
     return max(numbers) + 1
 
 
+def _junit_count(suite: ElementTree.Element, name: str) -> "int | None":
+    """One count attribute of a testsuite: absent is 0, anything that is not decimal digits is None (unreadable)."""
+    value = suite.get(name, "0")
+    return int(value) if value.isdecimal() else None
+
+
 def _junit(path: Path) -> "tuple[int, int, int] | None":
     """(test cases run, test files, cases skipped) of a junit report, or None when it is missing or unreadable.
 
@@ -1947,8 +1973,11 @@ def _junit(path: Path) -> "tuple[int, int, int] | None":
     except (OSError, ElementTree.ParseError):
         return None
     suites = list(root.iter("testsuite"))
-    total = sum(int(suite.get("tests", "0")) for suite in suites if suite.get("tests", "0").isdigit())
-    skipped = sum(int(suite.get("skipped", "0")) for suite in suites if suite.get("skipped", "0").isdigit())
+    counts = [(_junit_count(suite, "tests"), _junit_count(suite, "skipped")) for suite in suites]
+    if any(total is None or skipped is None for total, skipped in counts):
+        return None
+    total = sum(item[0] or 0 for item in counts)
+    skipped = sum(item[1] or 0 for item in counts)
     files = {case.get("file") or str(case.get("classname", "")).rsplit(".", 1)[0] for case in root.iter("testcase")}
     return max(total - skipped, 0), len(files), skipped
 

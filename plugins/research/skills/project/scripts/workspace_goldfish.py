@@ -563,12 +563,15 @@ def _close_outcome(
 
 
 def reaudit_depth(project: Path, current: Round) -> int:
-    """How many re-audits stand behind `current`, following `reaudit_of`; a broken chain counts as 2."""
+    """How many re-audits stand behind `current`, following `reaudit_of`; a broken chain (a missing or
+    looping link) counts as 1, so the diff cap still applies to it."""
     by_number = {item.number: item for item in round_documents(project)}
     depth, seen, link = 0, set(), current.reaudit_of
     while link is not None:
         depth += 1
-        if depth > 2 or link in seen or link not in by_number:
+        if link in seen or link not in by_number:
+            return 1
+        if depth > 2:
             return 2
         seen.add(link)
         link = by_number[link].reaudit_of

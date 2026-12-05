@@ -282,11 +282,14 @@ class TestMarkedLint:
     ) -> None:
         out = tmp_path / "argv.txt"
         project, repo = scoped(tmp_path, monkeypatch, [self.lint(out, accepts_paths=True), MARKED])
-        edit(repo)
+        # A changed document beside the Python file makes the tests command select nothing, so it runs in full
+        # (a non-Python path has no test of its own); the edit is covered, and the marked lint command still gets
+        # only the Python files.
+        covered_edit(repo)
         edit(repo, "NOTES.md", "more\n")
         result = run_gates(project)
         assert result["passed"] is True, result["failures"]
-        assert out.read_text(encoding="utf-8") == "alpha.py"
+        assert "selected" not in result and out.read_text(encoding="utf-8") == "alpha.py\ntests/test_alpha.py"
 
     def test_an_unmarked_lint_command_gets_no_paths(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         out = tmp_path / "argv.txt"
@@ -426,6 +429,9 @@ class TestThisRepositoryConfig:
                 f"import sys\nsys.path.insert(0, {REPOSITORY_SOURCE!r})\nfrom engine import used\n\n\n"
                 "def test_used():\n    assert used() == 1\n"
             ),
+            # Two tests that do not import the module, so it is not a hub of this small tree.
+            "tests/plugins/research/test_other_a.py": "def test_a():\n    assert True\n",
+            "tests/plugins/research/test_other_b.py": "def test_b():\n    assert True\n",
         }
         repo = make_repo(tmp_path, files)
         (repo / f"{REPOSITORY_SOURCE}/engine.py").write_text(
