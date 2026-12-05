@@ -426,7 +426,7 @@ class ReadmeReleaseEntryTests(unittest.TestCase):
         self.assertIn("opt_in", entry)
         self.assertNotIn("maps an unknown policy to 1", entry)
         self.assertIn("Update every machine before opening a policy 7 project", entry)
-        self.assertIn("0.45.x hint release", entry)
+        self.assertNotIn("0.45.x hint release", entry)
 
 
 if __name__ == "__main__":

@@ -2,15 +2,13 @@
 
 Read this when `options.mode` is `lightweight`, or when the prompt that starts or instructs the run
 asks for it. Lightweight runs a project from `start` to `DONE` with no user stop. The opt-in prompt
-is the one user record, and every record that would need the user's words cites it. Normal mode
-keeps its stops. Personas: [worker-personas.md](worker-personas.md). Refusal texts:
-[refusals.md](refusals.md).
+is the one user record, and every record that would need the user's words cites it. Personas:
+[worker-personas.md](worker-personas.md). Refusal texts: [refusals.md](refusals.md).
 
 ## Mode and opt-in
 
-`options.mode` takes `normal` (the default) or `lightweight` at policy 7. It is the one string
-option. The tool refuses `options.automated` at policy 7 and offers no automated mode. Lightweight
-needs `coordinator` on.
+`options.mode` takes `normal` (the default) or `lightweight` at policy 7. The tool refuses
+`options.automated` at policy 7 and offers no automated mode. Lightweight needs `coordinator` on.
 
 Turn it on with the prompt that opted in, quoted verbatim:
 
@@ -30,11 +28,10 @@ arrives with an old `expected_revision` after an opt-in record exists gets a sta
 conflict, not a migration refusal. The tool refuses blank text, `<!--` and a line that starts with
 `#`.
 
-A later prompt turns it off: `options.mode` `normal` with the user's words. Earlier records stay
-valid. A turn-on through `settings` needs a new `opt_in_text`: the user's words alone do not
-re-enable an old opt-in. From that revision each gate needs the user's words again. A final gate in
-progress stops at its next user stop. `migrate-policy --to 7` turns `automated` into `mode` `normal`
-and grants no consent.
+A later prompt turns it off: `options.mode` `normal` with the user's words. A turn-on through
+`settings` needs a new `opt_in_text`: the user's words alone do not re-enable an old opt-in. From
+that revision each gate needs the user's words again. A final gate in progress stops at its next
+user stop. `migrate-policy --to 7` turns `automated` into `mode` `normal` and grants no consent.
 
 ### Trust rule
 
@@ -55,12 +52,12 @@ Where a gate needs the user's words, send `{"standing": "<opt-in id>"}` and no `
 - `follow-up --agreement standing:<opt-in id>`: the tool stores a citation, not words.
 
 The tool checks that lightweight is on and the opt-in is unchanged. It stores `source`
-`standing:<id>`. Never write a `standing:` source yourself: the tool refuses it. In a `settings`
-confirmation the standing form may only set mode `lightweight`. A turn-off needs the user's words. A
-standing `gates` waiver is refused except `no-repository`: you approve commands but cannot waive
-gates. Standing consent is not the review fallback of [review-risk.md](review-risk.md) nor the
-standing answer of `decide`. `local_only` exemptions cannot occur at policy 7. The tool refuses a
-new one at policy 2 and above.
+`standing:<id>`. Never write a `standing:` source yourself: the tool refuses it. A standing
+confirmation in `settings` cannot change options: turning lightweight on needs a new `opt_in_text`.
+Under standing consent you approve a gate command only when it extends a command that
+`gate-discover` found (R-GATE6), and you waive no gate except `no-repository` (R-GATE5).
+`local_only` exemptions cannot occur at policy 7. The tool refuses a new `local_only` exemption at
+policy 2 and above.
 
 ## Before the project
 
@@ -76,7 +73,7 @@ new one at policy 2 and above.
 Lightweight removes these stops. Each record that follows cites the opt-in.
 
 - Alignment: no grill rounds. Record the requirements, planning and alignment confirmations with
-  standing consent. Choose the delivery target and the tags yourself.
+  standing consent.
 - Execution: worktree, gate approval and re-approval, external and destructive authorization,
   replan, task-accept, task-change, scope change, retarget, `accept_dirty`, cancel, maintenance.
 - Closure: version bump, merge, worktree keep, project commit, project-close.
@@ -119,8 +116,7 @@ Review risk stays `standard`, so every round is `combined`
   `accepted-residual`.
 - Design: write `artifacts/architecture.md` yourself. The design round is exempt: waive it with a
   reason and standing consent. See [design-document.md](design-document.md).
-- The tool refuses a waiver of the spec, planning or diff review. It refuses it with words or
-  without.
+- The tool refuses a waiver of the spec, planning or diff review.
 - No Goldfish round and no assessor runs during execution.
 - A round open at turn-on closes under the rules in force at its close.
 - The final diff round is combined and has at most 3 rounds: the first and 2 re-audits. After round
@@ -129,7 +125,9 @@ Review risk stays `standard`, so every round is `combined`
   `accepted-residual` and record why.
 
 After `finalize`, run `follow-up --agreement standing:<opt-in id>` once. One follow-up project per
-source carries every residual. It stays in `ALIGNING`, and nobody starts it. Decline the reflection
+source carries every residual. The tool accepts `follow-up --agreement standing:<opt-in id>` for any
+`DONE` lightweight source. Creating only the residual project is a rule for you: the tool does not
+check it. It stays in `ALIGNING`, and nobody starts it. Decline the reflection
 follow-up items: list them in the handover and write no `Follow-up` bullets. The tool carries those
 bullets into the follow-up project ([tags-and-follow-up.md](tags-and-follow-up.md)).
 
@@ -143,38 +141,35 @@ and `expected_revision` are common request fields.
   `publish-external`, `money-or-credentials` and `scope`.
 - `worktree-remove` is a ledger category that cannot occur in lightweight: remove is refused. It
   exists for the record.
-- The tool refuses a blank `undo`, an unknown `category`, marker text and an unresolved pointer.
 - Record scope widening with `workflow dangerous`, category `scope`, before the work starts: no tool
   event sees it.
-- Cancel only when the objective is impossible or superseded. `cancel` needs a `scope` entry of the
-  ledger and its `dangerous_id`.
+- Cancel only when the objective is impossible or superseded. `cancel` needs a `dangerous_id` that
+  names any earlier `scope` entry of the ledger.
 
 The ledger is advisory and self-reported. `accept_dirty`, `retarget` and `maintenance` under
-standing consent write no entry. `cancel` needs any earlier `scope` entry.
+standing consent write no entry.
 
 `finalize` renders the ledger as `## Dangerous actions` in the handover and returns it as
-`dangerous_actions`. Do not write that field yourself.
+`dangerous_actions`.
 
 ## Execution, CI and delivery
 
-- Each code task pushes at its end. The CI read replaces the spec's single push and `wait` record:
-  `workflow wait` needs a `BLOCKED` task.
+- Each code task pushes at its end. Record the CI read as `record-evidence` of `gh pr checks`,
+  because `workflow wait` needs a `BLOCKED` task.
 - At each `task finish` record `gh pr checks` (or `glab ci status`) with `record-evidence`, then
   start the next ready task. Only the merge waits for green CI. A red run adds a fix task. Targets
   `local` and `research` are never pushed.
 - Gates run at `changed` scope for each task ([gates.md](gates.md)). Run the changed-scope tests of
   each task, and the full run before the merge and before project-close. A policy 7 project needs a
   passing `full` gate run on the current tree before a merge record and before it becomes `DONE`
-  (R-GATE1 to R-GATE4). This holds in both modes, new normal-mode projects too. The final gate is
-  not a plan-level verify task.
+  (see the gate-scope rows of `refusals.md`). This holds in both modes, new normal-mode projects
+  too. The final gate is not a plan-level verify task.
 - Closure sequence. The version bump belongs to the last code task. Run `gate-run` at `full` after
-  the bump and before `gh pr merge`: the merge record gate blocks only the record, so the full run
-  comes before the host merge. Then record the merge. A trailing non-code task that changes the tree
-  needs a new code task for a full run: `gate-run` refuses non-code tasks.
+  the bump and before `gh pr merge`: the merge record gate blocks only the record. The tool does not
+  enforce this order. Then record the merge. A trailing non-code task that changes the tree needs a
+  new code task for a full run: `gate-run` refuses non-code tasks.
 - Set the delivery target to `release` when the repository's `AGENTS.md` or `CLAUDE.md` requires a
   release record, else `merged` with a remote, else `local`. For `release`, bump the version as the
   repository requires and record the release.
 - Merge each MR after green CI. Merge with the repository default method, read from its recent
   merges, else `squash`.
-- Normal-mode batching and the merge quote: [grill.md](grill.md), [worktrees.md](worktrees.md) and
-  [pull-requests.md](pull-requests.md).

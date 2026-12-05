@@ -22,9 +22,11 @@ May.
 - Before you rely on a worker claim, re-measure it: sizes, counts, complexity, and "only these
   files changed" (`git status --short`, `git diff --stat`). A worker summary is not evidence.
 - Run `gate-run`, `verify` and the acceptance checks through `record-evidence`. Mark a task
-  `DONE` only after acceptance or, in lightweight, after the self-rated `task-accept` decision.
+  `DONE` after acceptance or, in lightweight, after recording a `task-accept` decision, which no
+  gate checks.
 - For a target with a merge request, commit and push at the end of each code task.
-  This replaces the spec's single push and `wait` record: `workflow wait` needs a `BLOCKED` task.
+  Record the CI read as `record-evidence` of `gh pr checks`, because `workflow wait` needs a
+  `BLOCKED` task.
 - At each `task finish`, record `gh pr checks` (or `glab ci status`) with `record-evidence`. Then
   start the next ready task; do not wait for CI. Only the merge waits for green CI. A red run adds
   a fix task.

@@ -6,8 +6,8 @@ this file's own lookup labels, not text the tool prints. They are opaque row ids
 missing number is no missing row, and no label points into a design document. The findings of the
 mode gate may begin with `task <id>: ` or `task <id> cannot finish: `; the fixed text follows that
 prefix. The `cancel` and `maintenance` rows share one text: the tool prints the action name for
-`<action>`. Modes are described in [modes.md](modes.md) and [lightweight.md](lightweight.md). The
-lightweight rows start at `R-START1`. The rows `remove`, `keep, worktree gone`, `cancel` and
+`<action>`. Modes are described in [modes.md](modes.md) and [lightweight.md](lightweight.md). Rows
+are grouped by topic. The rows `remove`, `keep, worktree gone`, `cancel` and
 `maintenance` are policy 6 rows: they apply while `options.automated` is on. A row that shares a
 text with another names both causes.
 
@@ -52,7 +52,9 @@ text with another names both causes.
 | stored opt-in bad | `the stored opt_in is malformed:` | run `validate`; repair the record or record a new opt-in |
 | R-STD4 | `a source starting with 'standing:' is written by the tool` | send `{"standing": "<opt-in id>"}` or the user's own words |
 | R-STD5 | `standing consent replaces source and response; send` | send the standing form alone where the words go |
-| R-STD7 | `standing consent can only turn options.mode lightweight on` | send the user's words for any other settings change |
+| R-STD7 | `standing consent can only turn options.mode lightweight on, and an opt-in does that with opt_in_text; a settings change with standing consent is refused, whatever it changes, and needs the user's words` | every settings change under standing consent is refused: send `opt_in_text` to turn lightweight on, or the user's words |
+| opt-in migration conflict | `the migration journaled for revision ... came from another prompt; send that prompt to finish the opt-in, or read the project again` | the tool wrote nothing: send that prompt, or read the project again |
+| opt-in migration no revision | `the opt-in stopped: the migration to policy 7 returned no revision (its journal is from an older tool); read the project again and send the opt-in at its current revision` | read the project again, then send the opt-in at its current revision |
 | R-MIG1 | `migrate-policy --to 7 needs policy_version 6; this project is at policy` | only a policy-6 project migrates |
 | R-MIG2 | `migrate-policy --to 2 needs --target, the delivery target to record` | give `--target`; `--to 7` takes none |
 | R-MIG3 | `--target is read only with --to 2; policy 7 keeps the delivery target` | drop `--target` from `--to 7` |
@@ -74,6 +76,7 @@ text with another names both causes.
 | R-GF2 | `standing consent allows only FIX on a Blocker or Major; finding ...` | fix the finding, or close with the user's own words |
 | lightweight remove | `worktree close: recording remove is refused in lightweight mode` | record `keep` with the standing form, or stop for the user |
 | R-GATE5 | `a standing confirmation can only waive no-repository; waiving any other check needs the user's words` | approve commands, or ask the user for the waiver |
+| R-GATE6 | `a standing confirmation can only approve a command that extends one the repository discovery lists for its kind, or the command already approved under its id; any other command needs the user's words` | approve a command that extends a `gate-discover` command, or ask the user |
 | R-GATE1 | `... is scope changed and no other code task is open` | run `gate-run` with `scope` `full`, then finish |
 | R-GATE2 | `... scope must be changed or full` | fix the approved command; the same row covers the two texts below |
 | R-GATE2 | `... accepts_paths must be true or false` | send a boolean |

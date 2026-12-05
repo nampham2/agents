@@ -292,10 +292,9 @@ PROSE_RULES = {
     # Round 6 (T17): each sentence below answers a finding of the final diff review.
     "both-modes": "This holds in both modes, new normal-mode projects too.",
     "standing-settings": (
-        "In a settings confirmation the standing form may only set mode lightweight. A turn-off needs the user's "
-        "words."
+        "A standing confirmation in settings cannot change options: turning lightweight on needs a new opt_in_text."
     ),
-    "local-only-reason": "The tool refuses a new one at policy 2 and above.",
+    "local-only-reason": "The tool refuses a new local_only exemption at policy 2 and above.",
     "remove-category": (
         "worktree-remove is a ledger category that cannot occur in lightweight: remove is refused. It exists for "
         "the record."
@@ -304,8 +303,8 @@ PROSE_RULES = {
     "cancel-standing": 'cancel and maintenance still carry confirmation: {"standing": "<opt-in id>"}.',
     "blocker-reaudit": "Only a Blocker forces a re-audit of the spec or planning.",
     "push-replaces-wait": (
-        "Each code task pushes at its end. The CI read replaces the spec's single push and wait record: workflow "
-        "wait needs a BLOCKED task."
+        "Each code task pushes at its end. Record the CI read as record-evidence of gh pr checks, because "
+        "workflow wait needs a BLOCKED task."
     ),
     "final-gate-mechanism": "The final gate is not a plan-level verify task.",
     "closure-sequence": (
@@ -322,13 +321,20 @@ PROSE_RULES = {
     ),
     "ledger-advisory": (
         "The ledger is advisory and self-reported. accept_dirty, retarget and maintenance under standing consent "
-        "write no entry. cancel needs any earlier scope entry."
+        "write no entry."
     ),
     "turn-on-new-text": (
         "A turn-on through settings needs a new opt_in_text: the user's words alone do not re-enable an old opt-in."
     ),
-    "gates-waiver": (
-        "A standing gates waiver is refused except no-repository: you approve commands but cannot waive gates."
+    "gates-standing": (
+        "Under standing consent you approve a gate command only when it extends a command that gate-discover found "
+        "(R-GATE6), and you waive no gate except no-repository (R-GATE5)."
+    ),
+    "gate-scope-rows": "see the gate-scope rows of refusals.md",
+    "closure-unenforced": "The tool does not enforce this order.",
+    "follow-up-standing": (
+        "The tool accepts follow-up --agreement standing:<opt-in id> for any DONE lightweight source. Creating only "
+        "the residual project is a rule for you: the tool does not check it."
     ),
     "stale-opt-in": (
         "A different or later prompt that arrives with an old expected_revision after an opt-in record exists "
@@ -362,7 +368,7 @@ TOOL_RULES = {
     "one-follow-up": "One follow-up project per source carries every residual.",
     "ledger": "Record each dangerous action with workflow dangerous",
     "ledger-render": "finalize renders the ledger as ## Dangerous actions in the handover",
-    "cancel-ledger": "cancel needs a scope entry of the ledger and its dangerous_id.",
+    "cancel-ledger": "cancel needs a dangerous_id that names any earlier scope entry of the ledger.",
     "full-run": "A policy 7 project needs a passing full gate run on the current tree before a merge record",
     "remove-refused": "Worktree remove stays refused.",
 }
@@ -375,7 +381,14 @@ def lightweight_text() -> str:
 
 def test_lightweight_exists_and_stays_within_its_word_ceiling() -> None:
     lightweight_text()
-    assert len(raw(LIGHTWEIGHT).split()) <= LIGHTWEIGHT_WORD_CEILING
+    assert len(raw(LIGHTWEIGHT).split()) <= LIGHTWEIGHT_WORD_CEILING - 40, "keep 40 words of headroom"
+
+
+def test_lightweight_drops_the_stale_phrases() -> None:
+    text = lightweight_text()
+    for stale in ("R-GATE1 to R-GATE4", "the spec's", "may only set mode lightweight", "refuses a new one"):
+        assert stale not in text
+    assert text.count("cancel needs") == 1
 
 
 def test_lightweight_states_each_prose_only_rule() -> None:
@@ -496,6 +509,13 @@ REFUSAL_FRAGMENTS = (
     "options.mode lightweight needs an opt_in record",
     "turning options.mode lightweight on needs a new opt-in prompt: send workflow settings with opt_in_text",
     "a standing confirmation can only waive no-repository; waiving any other check needs the user's words",
+    "a standing confirmation can only approve a command that extends one the repository discovery lists for its kind, "
+    "or the command already approved under its id; any other command needs the user's words",
+    "a settings change with standing consent is refused, whatever it changes, and needs the user's words",
+    "the migration journaled for revision ... came from another prompt; send that prompt to finish the opt-in, or "
+    "read the project again",
+    "the opt-in stopped: the migration to policy 7 returned no revision (its journal is from an older tool); read the "
+    "project again and send the opt-in at its current revision",
     "follow-up --agreement standing:<id> needs the source project's project.json to check the opt-in, but",
 )
 
@@ -510,6 +530,11 @@ def test_the_refusal_table_has_a_row_for_each_policy_seven_text() -> None:
 def test_round_six_doc_fixes_in_the_other_references() -> None:
     refusals = flat("references/refusals.md")
     assert "opaque row ids with gaps" in refusals
+    assert "start at R-START1" not in refusals
+    assert "Rows are grouped by topic." in refusals
+    assert "Under standing consent, gate approval needs a command that extends a gate-discover command" in flat(
+        "references/gates.md"
+    )
     assert "label of the design" not in refusals
     assert (
         "The rows remove, keep, worktree gone, cancel and maintenance are policy 6 rows: they apply while "
@@ -517,11 +542,13 @@ def test_round_six_doc_fixes_in_the_other_references() -> None:
     ) in refusals
     personas = flat("references/worker-personas.md")
     assert (
-        "Mark a task DONE only after acceptance or, in lightweight, after the self-rated task-accept decision."
+        "Mark a task DONE after acceptance or, in lightweight, after recording a task-accept decision, which no "
+        "gate checks."
     ) in personas
+    assert "the spec's" not in personas
     assert "Policy 7 uses no assessor: you rate your own confidence." in personas
     assert (
-        "This replaces the spec's single push and wait record: workflow wait needs a BLOCKED task."
+        "Record the CI read as record-evidence of gh pr checks, because workflow wait needs a BLOCKED task."
     ) in personas
     assert "Policy 7 uses no assessor." in flat("references/modes.md")
     gates = flat("references/gates.md")

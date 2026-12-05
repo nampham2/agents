@@ -94,8 +94,7 @@ Removing a Claude marketplace also removes plugins installed from it.
 - Compatibility: release 0.45.0 reports a policy-7 project as a validation error, `project:
   policy_version must be one of 0, 1, 2, 3, 4, 5, 6 (an integer), found 7`, and may add errors for
   `opt_in`, `dangerous_actions` and `options.mode`. It does not map an unknown policy to 1 and gives
-  no newer-plugin hint. Update every machine before opening a policy 7 project there. A 0.45.x hint
-  release is a possible follow-up.
+  no newer-plugin hint. Update every machine before opening a policy 7 project there.
 
 ### 0.44.0 retro follow-ups for gates, worktrees and review rounds
 
