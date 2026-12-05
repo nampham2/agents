@@ -699,7 +699,7 @@ _POLICY_ONE = {
     "warn_unrecorded_worktree": True, "mr_required": True, "release_demanded": True, "warn_unrecorded_merge": True,
     "diff_events": _ALL_DIFF_EVENTS, "merge_required": True, "removal_merge_required": True,
 }
-# One row per target, from the matrix in the design (12.1). `removal_merge_required` follows `merge_required`.
+# One row per target. `removal_merge_required` follows `merge_required`.
 _TARGET_RULES: "dict[str, dict[str, Any]]" = {
     "research": {
         "warn_unrecorded_worktree": False, "mr_required": False, "release_demanded": False, "warn_unrecorded_merge": False,

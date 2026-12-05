@@ -131,7 +131,7 @@ def test_the_refusals_reference_has_the_refusal_phrases_and_modes_links_it() -> 
 def test_modes_covers_the_two_options_the_replan_and_the_offer() -> None:
     text = flat("references/modes.md")
     # T10 (policy 7): these assessor and offer words stay for policy-6 projects; the label test below checks that
-    # modes.md says "policy 6 only" beside them (DEC-20).
+    # modes.md says "policy 6 only" beside them.
     for needle in (
         "coordinator", "automated", "--replan none", "--replan changed", "--replan-reason", "--start-next",
         "options: null", "automated: false", "execution-changes.md", "authorize", "evidence-round",
@@ -327,8 +327,9 @@ PROSE_RULES = {
         "A turn-on through settings needs a new opt_in_text: the user's words alone do not re-enable an old opt-in."
     ),
     "gates-standing": (
-        "Under standing consent you approve a gate command only when it extends a command that gate-discover found "
-        "(R-GATE6), and you waive no gate except no-repository (R-GATE5)."
+        "Under standing consent you approve a gate command only when it is a gate-discover command, or the command "
+        "already approved under its id, plus safe extra arguments (R-GATE6; weakening options are refused), and you "
+        "waive no gate except no-repository (R-GATE5). It guards the honest path only."
     ),
     "gate-scope-rows": "see the gate-scope rows of refusals.md",
     "closure-unenforced": "The tool does not enforce this order.",
@@ -493,7 +494,7 @@ REFUSAL_FRAGMENTS = (
     "an opt-in request takes only id, expected_revision", "an opt-in needs policy_version 6 or 7",
     "the opt-in stopped: the migration to policy 7 was refused:", "standing consent needs options.mode lightweight",
     "the opt-in text no longer matches its sha256", "a source starting with 'standing:' is written by the tool",
-    "standing consent replaces source and response", "standing consent can only turn options.mode lightweight on",
+    "standing consent replaces source and response",
     "migrate-policy --to 7 needs policy_version 6", "migrate-policy --to 2 needs --target",
     "workflow cancel and maintenance need the user's consent in lightweight mode",
     "decide at policy 7 records the agent's judgment in lightweight mode only",
@@ -509,9 +510,12 @@ REFUSAL_FRAGMENTS = (
     "options.mode lightweight needs an opt_in record",
     "turning options.mode lightweight on needs a new opt-in prompt: send workflow settings with opt_in_text",
     "a standing confirmation can only waive no-repository; waiving any other check needs the user's words",
-    "a standing confirmation can only approve a command that extends one the repository discovery lists for its kind, "
-    "or the command already approved under its id; any other command needs the user's words",
-    "a settings change with standing consent is refused, whatever it changes, and needs the user's words",
+    "a standing confirmation can only approve a command that is one the repository discovery lists for its kind, "
+    "or the command already approved under its id, plus only quiet or verbose switches, -x, coverage options and "
+    "existing repository paths; any other command needs the user's words",
+    "approval-invalid: the repository discovery could not be read (",
+    "a settings change with standing consent is refused; turning lightweight on needs opt_in_text, anything else "
+    "needs the user's words",
     "the migration journaled for revision ... came from another prompt; send that prompt to finish the opt-in, or "
     "read the project again",
     "the opt-in stopped: the migration to policy 7 returned no revision (its journal is from an older tool); read the "
@@ -532,9 +536,18 @@ def test_round_six_doc_fixes_in_the_other_references() -> None:
     assert "opaque row ids with gaps" in refusals
     assert "start at R-START1" not in refusals
     assert "Rows are grouped by topic." in refusals
-    assert "Under standing consent, gate approval needs a command that extends a gate-discover command" in flat(
-        "references/gates.md"
-    )
+    gates_text = flat("references/gates.md")
+    assert (
+        "Under standing consent, the agent approves a command only when its argv is a gate-discover command, or the "
+        "command already approved under its id, plus a few extra arguments"
+    ) in gates_text
+    assert "Weakening options such as --exit-zero, --exclude, --select, --ignore, --deselect, -k, -m and" in gates_text
+    assert "and the base is screened for the same options" in gates_text
+    assert "This guards the honest path, not an agent that can edit the repository" in gates_text
+    refusal_rows = raw("references/refusals.md")
+    assert "| R-OPT15 | `the migration journaled for revision" in refusal_rows
+    assert "| R-OPT16 | `the opt-in stopped: the migration to policy 7 returned no revision" in refusal_rows
+    assert "| R-GATE7 | `approval-invalid: the repository discovery could not be read" in refusal_rows
     assert "label of the design" not in refusals
     assert (
         "The rows remove, keep, worktree gone, cancel and maintenance are policy 6 rows: they apply while "

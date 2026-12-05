@@ -52,9 +52,9 @@ text with another names both causes.
 | stored opt-in bad | `the stored opt_in is malformed:` | run `validate`; repair the record or record a new opt-in |
 | R-STD4 | `a source starting with 'standing:' is written by the tool` | send `{"standing": "<opt-in id>"}` or the user's own words |
 | R-STD5 | `standing consent replaces source and response; send` | send the standing form alone where the words go |
-| R-STD7 | `standing consent can only turn options.mode lightweight on, and an opt-in does that with opt_in_text; a settings change with standing consent is refused, whatever it changes, and needs the user's words` | every settings change under standing consent is refused: send `opt_in_text` to turn lightweight on, or the user's words |
-| opt-in migration conflict | `the migration journaled for revision ... came from another prompt; send that prompt to finish the opt-in, or read the project again` | the tool wrote nothing: send that prompt, or read the project again |
-| opt-in migration no revision | `the opt-in stopped: the migration to policy 7 returned no revision (its journal is from an older tool); read the project again and send the opt-in at its current revision` | read the project again, then send the opt-in at its current revision |
+| R-STD7 | `a settings change with standing consent is refused; turning lightweight on needs opt_in_text, anything else needs the user's words` | every settings change under standing consent is refused: send `opt_in_text` to turn lightweight on, or the user's words for anything else |
+| R-OPT15 | `the migration journaled for revision ... came from another prompt; send that prompt to finish the opt-in, or read the project again` | the tool wrote nothing: send that prompt, or read the project again |
+| R-OPT16 | `the opt-in stopped: the migration to policy 7 returned no revision (its journal is from an older tool); read the project again and send the opt-in at its current revision` | read the project again, then send the opt-in at its current revision |
 | R-MIG1 | `migrate-policy --to 7 needs policy_version 6; this project is at policy` | only a policy-6 project migrates |
 | R-MIG2 | `migrate-policy --to 2 needs --target, the delivery target to record` | give `--target`; `--to 7` takes none |
 | R-MIG3 | `--target is read only with --to 2; policy 7 keeps the delivery target` | drop `--target` from `--to 7` |
@@ -76,7 +76,8 @@ text with another names both causes.
 | R-GF2 | `standing consent allows only FIX on a Blocker or Major; finding ...` | fix the finding, or close with the user's own words |
 | lightweight remove | `worktree close: recording remove is refused in lightweight mode` | record `keep` with the standing form, or stop for the user |
 | R-GATE5 | `a standing confirmation can only waive no-repository; waiving any other check needs the user's words` | approve commands, or ask the user for the waiver |
-| R-GATE6 | `a standing confirmation can only approve a command that extends one the repository discovery lists for its kind, or the command already approved under its id; any other command needs the user's words` | approve a command that extends a `gate-discover` command, or ask the user |
+| R-GATE6 | `a standing confirmation can only approve a command that is one the repository discovery lists for its kind, or the command already approved under its id, plus only quiet or verbose switches, -x, coverage options and existing repository paths; any other command needs the user's words` | approve a `gate-discover` command (or the one approved under that id) with at most those extras, or ask the user |
+| R-GATE7 | `approval-invalid: the repository discovery could not be read (...); read the project again and send the approval again` | read the project again, then send the approval again |
 | R-GATE1 | `... is scope changed and no other code task is open` | run `gate-run` with `scope` `full`, then finish |
 | R-GATE2 | `... scope must be changed or full` | fix the approved command; the same row covers the two texts below |
 | R-GATE2 | `... accepts_paths must be true or false` | send a boolean |

@@ -503,7 +503,7 @@ def task_attempts(
     return lines, attempts(lines), damage
 
 
-# The findings of the mode gate (design section 4.3). From `task finish` each has the prefix
+# The findings of the mode gate. From `task finish` each has the prefix
 # `task <id> cannot finish: `; from the shared gate, `task <id>: `.
 G0 = "coordinator mode cannot read the worker attempts: {damage}; repair or remove that line in tasks/{task}.md by hand"
 G1 = (

@@ -1095,8 +1095,8 @@ def _settings(state: dict[str, Any], request: dict[str, Any]) -> "tuple[dict[str
 MIGRATE_SOURCE = "migrate-policy --confirm"
 LIGHTWEIGHT_ON = {"mode": "lightweight"}
 STANDING_SETTINGS = (
-    "standing consent can only turn options.mode lightweight on, and an opt-in does that with opt_in_text; a "
-    "settings change with standing consent is refused, whatever it changes, and needs the user's words"
+    "a settings change with standing consent is refused; turning lightweight on needs opt_in_text, anything else "
+    "needs the user's words"
 )
 
 
@@ -1151,7 +1151,7 @@ DECIDE_EVIDENCE_RULE = (
     "evidence must be a list of 1 to 20 pointers: an evidence record ID (ev-<32 hex>) or a file of this project, "
     "optionally with #<anchor>; every agent round needs at least one"
 )
-# The caps of a stored record (design section 4.5, Growth); `decide` alone applies them to a confirmation.
+# The caps of a stored record, so a record cannot grow without bound; `decide` alone applies them to a confirmation.
 DECIDE_CONFIRMATION_CAPS = {"source": 200, "response": 2000}
 
 
@@ -2223,6 +2223,20 @@ def _opt_in_request(request: dict[str, Any]) -> "tuple[str, int]":
     return request["opt_in_text"], expected
 
 
+def _migration_entry(journal: dict[str, Any], expected: int) -> str:
+    """The text of the migration's own entry in the spec a journal holds; "" when the journal has another shape
+    or no such entry. The entry runs from its marker to the next entry marker or `## ` heading."""
+    node: object = journal
+    for key in ("documents", "spec", "text"):
+        node = node.get(key) if isinstance(node, dict) else None
+    marker = f"<!-- research-entry: migrate-policy-r{expected}-7 -->"
+    if not isinstance(node, str) or marker not in node:
+        return ""
+    entry = node.split(marker, 1)[1]
+    stops = [entry.find(stop) for stop in ("<!-- research-entry: ", "\n## ")]
+    return entry[: min((index for index in stops if index >= 0), default=len(entry))]
+
+
 def _stale_second_prompt(project: Path, state: dict[str, Any], text: str, expected: int) -> None:
     """The migration of `expected` is journaled and the project is at policy 7: refuse a caller that is stale.
 
@@ -2234,9 +2248,10 @@ def _stale_second_prompt(project: Path, state: dict[str, Any], text: str, expect
         raise WorkspaceConflict(
             f"expected_revision must match current state: expected {expected}, found {state['revision']}"
         )
-    journal = load_json(journal_path(project, f"migrate-policy-r{expected}-7"))
-    recorded = journal.get("documents", {}).get("spec", {}).get("text", "")
-    if f"response: {text.strip()}\nsource: " not in recorded:
+    entry = _migration_entry(load_json(journal_path(project, f"migrate-policy-r{expected}-7")), expected)
+    # Format coupling: `_migrate_policy_seven` writes the words as `response: <words>` then `source: ` in the body
+    # of this entry (`_apply_words` strips them), so the prompt is compared inside that entry and nowhere else.
+    if f"\nresponse: {text.strip()}\nsource: " not in entry:
         raise WorkspaceConflict(
             f"the migration journaled for revision {expected} came from another prompt; send that prompt to "
             "finish the opt-in, or read the project again"

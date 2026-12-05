@@ -28,6 +28,10 @@ from tests.plugins.research.project.test_coordinator_gate import _project
 from tests.plugins.research.project.test_options import settings
 
 PROMPT = "Run this project in lightweight mode, from start to finish, with no questions.\nUse standing consent."
+NEW_SETTINGS = (
+    r"a settings change with standing consent is refused; turning lightweight on needs opt_in_text, "
+    r"anything else needs the user's words"
+)
 OPT_IN_AGAIN = r"turning options\.mode lightweight on needs a new opt-in prompt"
 USER = {"source": "user reply in the test", "response": "Turn lightweight off"}
 
@@ -226,6 +230,72 @@ def test_a_second_prompt_after_the_migration_alone_is_a_conflict_and_writes_noth
     assert _stored(six)["opt_in"]["text"] == PROMPT
 
 
+def _journaled(project: Path, revision: int) -> Path:
+    from workspace_journal import journal_path
+
+    return journal_path(project, f"migrate-policy-r{revision}-7")
+
+
+WRONG_SHAPES = [[], {"spec": []}, {"spec": {"text": 7}}, {"spec": {}}, "text"]
+
+
+@pytest.mark.parametrize("documents", WRONG_SHAPES, ids=["list", "spec-list", "int", "none", "str"])
+def test_a_journal_of_the_wrong_shape_is_a_conflict_not_an_attribute_error(six: Path, documents: Any) -> None:
+    revision = _stored(six)["revision"]
+    wf.migrate_policy_seven(six, apply=True, expected_revision=revision, confirm=PROMPT, source="standing:optin-1")
+    path = _journaled(six, revision)
+    journal = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**journal, "documents": documents}), encoding="utf-8")
+    before = _files(six)
+    with pytest.raises(WorkspaceConflict, match=r"the migration journaled for revision \d+ came from another prompt"):
+        opt_in(six, expected_revision=revision)
+    assert _files(six) == before
+
+
+def test_a_short_prompt_equal_to_an_earlier_decision_entry_is_another_prompt(six: Path) -> None:
+    """Only the migration's own entry counts: a prompt that equals words of an earlier entry must not finish it."""
+    revision = _stored(six)["revision"]
+    wf.migrate_policy_seven(six, apply=True, expected_revision=revision, confirm=PROMPT, source="standing:optin-1")
+    path = _journaled(six, revision)
+    journal = json.loads(path.read_text(encoding="utf-8"))
+    marker = f"<!-- research-entry: migrate-policy-r{revision}-7 -->"
+    text = journal["documents"]["spec"]["text"]
+    assert marker in text
+    earlier = "<!-- research-entry: earlier -->\n### earlier\n\nkind: x\nresponse: Short prompt\nsource: user reply\n\n"
+    journal["documents"]["spec"]["text"] = text.replace(marker, earlier + marker)
+    path.write_text(json.dumps(journal), encoding="utf-8")
+    with pytest.raises(WorkspaceConflict, match=r"the migration journaled for revision \d+ came from another prompt"):
+        opt_in(six, "Short prompt", expected_revision=revision)
+    assert "opt_in" not in _stored(six)
+
+
+def test_a_journal_without_the_migration_entry_is_a_conflict(six: Path) -> None:
+    revision = _stored(six)["revision"]
+    wf.migrate_policy_seven(six, apply=True, expected_revision=revision, confirm=PROMPT, source="standing:optin-1")
+    path = _journaled(six, revision)
+    journal = json.loads(path.read_text(encoding="utf-8"))
+    journal["documents"]["spec"]["text"] = "no entries here\nresponse: " + PROMPT + "\nsource: x"
+    path.write_text(json.dumps(journal), encoding="utf-8")
+    with pytest.raises(WorkspaceConflict, match="came from another prompt"):
+        opt_in(six, expected_revision=revision)
+
+
+def test_the_migration_entry_ends_at_the_next_entry_or_heading(six: Path) -> None:
+    revision = _stored(six)["revision"]
+    wf.migrate_policy_seven(six, apply=True, expected_revision=revision, confirm=PROMPT, source="standing:optin-1")
+    path = _journaled(six, revision)
+    journal = json.loads(path.read_text(encoding="utf-8"))
+    spec = journal["documents"]["spec"]["text"]
+    marker = f"<!-- research-entry: migrate-policy-r{revision}-7 -->"
+    head, entry = spec.split(marker)
+    other = "\nresponse: Short prompt\nsource: user reply\n"
+    for tail in ("\n<!-- research-entry: later -->" + other, "\n## Later heading\n" + other):
+        journal["documents"]["spec"]["text"] = head + marker + entry.rstrip() + "\n" + tail
+        path.write_text(json.dumps(journal), encoding="utf-8")
+        with pytest.raises(WorkspaceConflict, match="came from another prompt"):
+            opt_in(six, "Short prompt", expected_revision=revision)
+
+
 def test_a_migration_journal_without_a_revision_is_a_clear_refusal(six: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(wf, "migrate_policy_seven", lambda *args, **kwargs: {"applied": True})
     with pytest.raises(WorkspaceError, match="the migration to policy 7 returned no revision") as caught:
@@ -262,7 +332,7 @@ def test_the_settings_write_takes_the_revision_the_migration_returned(
 
 def test_turn_off_needs_the_users_words_and_keeps_the_record(light: Path) -> None:
     standing = {"standing": "optin-1"}
-    with pytest.raises(WorkspaceError, match=r"standing consent can only turn options\.mode lightweight on"):
+    with pytest.raises(WorkspaceError, match=NEW_SETTINGS):
         settings(light, options={"mode": "normal"}, confirmation=standing)
     settings(light, options={"mode": "normal"}, confirmation=USER)
     state = _stored(light)
@@ -304,6 +374,8 @@ def test_hostile_options_give_a_refusal_never_a_traceback(
 ) -> None:
     """The R-OPT14 probe runs `prepare_update` on caller options: a bad value must stay a WorkspaceError."""
     project: Path = request.getfixturevalue(mode_fixture)
+    # A hostile value may also be accepted as a valid settings change: success passes too. Only another
+    # exception type (a traceback) fails the test.
     try:
         settings(project, options=options, confirmation=USER)
     except WorkspaceError:
@@ -391,7 +463,7 @@ def test_standing_consent_refusals(light: Path) -> None:
 
 def test_standing_settings_refuse_every_options_change(light: Path) -> None:
     before = _files(light)
-    refused = r"standing consent can only turn options\.mode lightweight on.*a settings change with standing consent"
+    refused = NEW_SETTINGS
     for fields in ({"options": {"mode": "lightweight"}}, {"options": {"mode": "normal"}}, {"review_risk": "high"}):
         with pytest.raises(WorkspaceError, match=refused):
             settings(light, confirmation={"standing": "optin-1"}, **fields)

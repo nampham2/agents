@@ -54,8 +54,10 @@ Where a gate needs the user's words, send `{"standing": "<opt-in id>"}` and no `
 The tool checks that lightweight is on and the opt-in is unchanged. It stores `source`
 `standing:<id>`. Never write a `standing:` source yourself: the tool refuses it. A standing
 confirmation in `settings` cannot change options: turning lightweight on needs a new `opt_in_text`.
-Under standing consent you approve a gate command only when it extends a command that
-`gate-discover` found (R-GATE6), and you waive no gate except `no-repository` (R-GATE5).
+Under standing consent you approve a gate command only when it is a `gate-discover` command, or
+the command already approved under its id, plus safe extra arguments (R-GATE6; weakening
+options are refused), and you waive no gate except `no-repository` (R-GATE5). It guards the
+honest path only.
 `local_only` exemptions cannot occur at policy 7. The tool refuses a new `local_only` exemption at
 policy 2 and above.
 
@@ -63,14 +65,13 @@ policy 2 and above.
 
 1. Use the root of `$RESEARCH_WORKSPACE`, else the one root that `find-roots` reports, else end the
    run `blocked`.
-2. One look-alike on the same repository resumes; any other match starts a new project. The new
-   project lists the candidates it acknowledged.
+2. One look-alike on the same repository resumes; any other match starts a new project.
 3. Pick 1 to 5 tags from `suggest-tags`.
 4. A duplicate refusal resumes the existing project.
 
 ## Stops removed and stops that stay
 
-Lightweight removes these stops. Each record that follows cites the opt-in.
+Lightweight removes these stops.
 
 - Alignment: no grill rounds. Record the requirements, planning and alignment confirmations with
   standing consent.
@@ -89,7 +90,7 @@ These stops stay:
   standing consent.
 - The final diff review is never waived.
 - A host with no fresh agents ends the run `blocked` at the first need for one, the spec round
-  included. Name the fix command.
+  included.
 - If `gh` or `glab` is not logged in, end the run `blocked` with the fix command.
 
 On `context-pressure` write the checkpoint and the resume prompt; the automation agent opens the

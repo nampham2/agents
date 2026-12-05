@@ -50,9 +50,14 @@ or false` or `tests_dir must be a relative directory`.
 Approval needs a `lint`, a `types` and a `tests` command, or a waiver for each missing kind. The
 base is the repository head at the first approval; every run covers all changes since it.
 
-Under standing consent, gate approval needs a command that extends a `gate-discover` command
-(R-GATE6 in [refusals.md](refusals.md)): the discovery must list it. The agent waives no gate
-except `no-repository` (R-GATE5). The codes are row ids of that file.
+Under standing consent, the agent approves a command only when its argv is a `gate-discover`
+command, or the command already approved under its id, plus a few extra arguments: `-q`, `-qq`,
+`-v`, `-vv`, `-x`, `--cov=<directory>` and `--cov-report=...` options that the gate run does not
+forbid, and paths that exist inside the repository (R-GATE6 in [refusals.md](refusals.md)).
+Weakening options such as `--exit-zero`, `--exclude`, `--select`, `--ignore`, `--deselect`, `-k`,
+`-m` and `--collect-only` are refused, and the base is screened for the same options. This guards
+the honest path, not an agent that can edit the repository: it can still edit the tool it runs. The
+agent waives no gate except `no-repository` (R-GATE5). The codes are row ids of that file.
 
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
 neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A `target`

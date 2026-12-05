@@ -28,7 +28,7 @@ OUTCOME = re.compile(r"^- Outcome: (?P<outcome>rewrite)$", re.MULTILINE)
 OBSERVATION = re.compile(rf"^- Observation: (?P<label>passed|FAILED) \({re.escape(OBSERVATION_LABEL)}\)$", re.MULTILINE)
 
 
-# Policy 5 entries: the task's assignment counter and one line per declared path (design section 4).
+# Policy 5 entries: the task's assignment counter and one line per declared path.
 COUNTER_LINE = re.compile(r"^- Assignment counter:.*$", re.MULTILINE)
 COUNTER = re.compile(r"- Assignment counter: (?P<n>0|[1-9]\d*)")
 FINGERPRINT_LINE = re.compile(r"^- Fingerprint:.*$", re.MULTILINE)

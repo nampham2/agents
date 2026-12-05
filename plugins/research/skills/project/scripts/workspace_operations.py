@@ -274,7 +274,7 @@ def _replan_statement(
     state: dict[str, Any], action: str, task_id: str, *, replan: "str | None", replan_reason: "str | None",
     backfill: bool, start_next: "str | None",
 ) -> "dict[str, str] | None":
-    """The command-line checks of the mode flags, in the order of design section 4.3; the statement to store."""
+    """The command-line checks of the mode flags, in the order they are checked; the statement to store."""
     given = replan is not None or replan_reason is not None
     if given and action != "finish":
         raise WorkspaceError(REPLAN_ONLY_FINISH)

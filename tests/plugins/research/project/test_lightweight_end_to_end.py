@@ -15,13 +15,16 @@ first on PATH. Nothing reaches the network or the real workspace.
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -37,11 +40,11 @@ from workspace_workflows import workflow
 
 from tests.plugins.research.project.test_delivery import fetched
 from tests.plugins.research.project.test_gate_scope import FILES as CODE_FILES
-from tests.plugins.research.project.test_gate_scope import MARKED
+from tests.plugins.research.project.test_gate_scope import MARKED as PATH_MARKED
 from tests.plugins.research.project.test_lifecycle_commands import request
 from tests.plugins.research.project.test_lightweight_opt_in import PROMPT
 from tests.plugins.research.project.test_workflow_automation import fill_spec
-from tests.plugins.research.project.test_workspace_gates import OK, PYTEST, make_repo
+from tests.plugins.research.project.test_workspace_gates import make_repo
 from tests.plugins.research.project.test_worktrees import REFLECTION, add_worktree, git
 
 STANDING = {"standing": "optin-1"}
@@ -87,10 +90,25 @@ def sources(project: Path) -> dict[str, bytes]:
             if (project / name).exists()}
 
 
-# Under standing consent a gate command must extend one the repository names, so the stub commands (which run and
-# pass) end in the tool name that makes the discovery classify them.
-LINT = {"id": "lint", "kind": "lint", "argv": [*OK, "flake8"]}
-TYPES = {"id": "types", "kind": "types", "argv": [*OK, "mypy"]}
+# Under standing consent a gate command must be one the repository names, and the discovery classifies a command
+# only when the tool is its program, so the stubs (which run and pass) are executables named after the tool. They
+# live outside any repository, in a directory that is removed when the interpreter exits.
+STUBS = Path(tempfile.mkdtemp(prefix="gate-stubs-"))
+atexit.register(shutil.rmtree, STUBS, ignore_errors=True)
+
+
+def _stub(name: str) -> str:
+    program = STUBS / name
+    program.write_text(f"#!{sys.executable}\n", encoding="utf-8")
+    program.chmod(0o755)
+    return str(program)
+
+
+LINT = {"id": "lint", "kind": "lint", "argv": [_stub("flake8")]}
+TYPES = {"id": "types", "kind": "types", "argv": [_stub("mypy")]}
+# `-p` is a weakening option under standing consent, so the documented tests command carries none.
+PYTEST = [sys.executable, "-m", "pytest", "-q"]
+MARKED = {**PATH_MARKED, "argv": PYTEST}
 AGENTS = "```bash\n" + "\n".join(shlex.join(command) for command in (LINT["argv"], TYPES["argv"], PYTEST)) + "\n```\n"
 
 

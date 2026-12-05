@@ -1,4 +1,4 @@
-"""The gate profile: discover, approve, run, scan, waive and the finish check (design section 4).
+"""The gate profile: discover, approve, run, scan, waive and the finish check.
 
 A gated project cannot finish a code task without a passing run of the commands the user approved. Everything
 that touches the target repository runs with the repository's absolute path as its working directory, taken from
@@ -12,7 +12,6 @@ import configparser
 import copy
 import hashlib
 import importlib.util
-import itertools
 import json
 import os
 import re
@@ -85,30 +84,102 @@ def _standing_waiver(project: Path, state: dict[str, Any], request: dict[str, An
 
 
 STANDING_COMMANDS = (
-    "a standing confirmation can only approve a command that extends one the repository discovery lists for its "
-    "kind, or the command already approved under its id; any other command needs the user's words"
+    "a standing confirmation can only approve a command that is one the repository discovery lists for its "
+    "kind, or the command already approved under its id, plus only quiet or verbose switches, -x, coverage "
+    "options and existing repository paths; any other command needs the user's words"
+)
+# The only arguments an approved argv may add to its base: they cannot make a gate pass without running its check.
+SAFE_SWITCHES = frozenset({"-q", "-qq", "-v", "-vv", "-x"})
+STANDING_DISCOVERY = (
+    "approval-invalid: the repository discovery could not be read ({error}); read the project again and send "
+    "the approval again"
 )
 
 
-def _anchored(command: object, candidates: "list[dict[str, Any]]", stored: "list[dict[str, Any]]") -> bool:
-    """Whether a command to approve starts with the argv of a discovered candidate of its kind, or of the command
-    already approved under its id. A malformed command is left to the usual refusals."""
+# Options that narrow, skip or switch off what a gate checks; no standing approval may carry one, base included.
+WEAKENING_OPTIONS = frozenset(
+    {"--exit-zero", "--exclude", "--extend-exclude", "--select", "--ignore", "--deselect", "-k", "-m"}
+    | {"--collect-only", "--co", "-p", "-c", "-o", "--no-cov", "--cov-fail-under"}
+)
+
+
+def _weakened(argv: list[str]) -> bool:
+    """Whether the tool's own arguments (after any launcher) hold a weakening option, by name, as `name=value`, or
+    as a short option with its value attached (`-kexpr`, `-pno:cov`)."""
+    for item in _program(argv)[1:]:
+        name = item.split("=", 1)[0]
+        if name in WEAKENING_OPTIONS or (item[:2] in WEAKENING_OPTIONS and not item.startswith("--")):
+            return True
+    return False
+
+
+def _inside(repo: Path, text: str) -> "Path | None":
+    """The existing path `text` names under `repo`, or None when it is missing, uses `..` or resolves outside."""
+    if ".." in PurePosixPath(text).parts:
+        return None
+    try:
+        target = (repo / text).resolve(strict=True)
+        target.relative_to(repo.resolve())
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return target
+
+
+def _extra_ok(repo: Path, item: object) -> bool:
+    """Whether one argument beyond the base of a standing approval is allowed: a quiet, verbose or stop-first
+    switch, a coverage option the gate run does not forbid, or a path inside the repository."""
+    if not isinstance(item, str) or not item:
+        return False
+    if item in SAFE_SWITCHES:
+        return True
+    if item.startswith("--cov="):
+        target = _inside(repo, item.removeprefix("--cov="))
+        return target is not None and target.is_dir()
+    if item.startswith("--cov-report="):
+        return item != "--cov-report=" and not any(flag in item for flag in WEAKENING_FLAGS)
+    return not item.startswith("-") and _inside(repo, item) is not None
+
+
+def _anchored(
+    command: object, candidates: "list[dict[str, Any]]", stored: "list[dict[str, Any]]", repo: Path
+) -> bool:
+    """Whether a command to approve is a base argv plus allowed extras only. A base is the argv of a discovered
+    candidate of its kind, or of the command already approved under its id. A malformed command is left to the
+    usual refusals."""
     if not isinstance(command, dict) or not isinstance(command.get("argv"), list):
         return True
+    argv = command["argv"]
+    if not all(isinstance(item, str) for item in argv) or _weakened(argv):
+        return False
     kind, identity = command.get("kind"), command.get("id")
     bases = [item["argv"] for item in candidates if item["kind"] == kind]
-    bases += [item["argv"] for item in stored if item["id"] == identity and item["kind"] == kind]
-    argv = command["argv"]
-    return any(bool(base) and argv[: len(base)] == base for base in bases)
+    bases += [item["argv"] for item in stored if item.get("id") == identity and item.get("kind") == kind]
+    return any(
+        isinstance(base, list)
+        and bool(base)
+        and argv[: len(base)] == base
+        and all(_extra_ok(repo, item) for item in argv[len(base) :])
+        for base in bases
+    )
+
+
+def _stored_commands(state: dict[str, Any]) -> "list[dict[str, Any]]":
+    """The commands stored under `gates`, whatever the shape of the stored value: only objects count."""
+    gates = state.get("gates")
+    stored = gates.get("commands") if isinstance(gates, dict) else None
+    return [item for item in stored if isinstance(item, dict)] if isinstance(stored, list) else []
 
 
 def _standing_commands(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
-    """R-GATE6: under standing consent a `gates approve` cannot mask a gate (`true` for tests, lint or types).
+    """R-GATE6: under standing consent a `gates approve` cannot mask a gate (`true`, `--exit-zero`, `-k nothing`).
 
-    Each approved argv must extend a discovered candidate of its kind, or the argv already approved under its id.
+    Each approved argv must be a base (a discovered candidate of its kind, or the argv already approved under its
+    id) plus only the extras of `_extra_ok`; this holds for a `remove` call's replacements too. It guards the
+    honest path: an agent that edits the repository can still edit the tool it runs.
     """
     commands = request.get("commands")
     repo = target_repository(state)
+    # Approval needs a target repository, so with none the usual `gates-no-repository` refusal comes first.
     if (
         request.get("operation") != "approve"
         or not _is_standing(request)
@@ -116,9 +187,12 @@ def _standing_commands(project: Path, state: dict[str, Any], request: dict[str, 
         or not isinstance(commands, list)
     ):
         return request
-    candidates = discover_in(repo)["candidates"]
-    stored = (state.get("gates") or {}).get("commands", [])
-    if not all(_anchored(command, candidates, stored) for command in commands):
+    try:
+        candidates = discover_in(repo)["candidates"]
+    except OSError as error:
+        raise WorkspaceError(STANDING_DISCOVERY.format(error=error)) from error
+    stored = _stored_commands(state)
+    if not all(_anchored(command, candidates, stored, repo) for command in commands):
         raise WorkspaceError(STANDING_COMMANDS)
     return request
 
@@ -551,22 +625,57 @@ PYPROJECT_TABLES = (
 )
 
 
+# Launchers a documented command may run a tool behind: `<runner> run [options] <tool>`, `uvx <tool>`, `python -m`.
+RUN_LAUNCHERS = frozenset({"uv", "poetry", "pipenv", "pdm", "hatch", "rye"})
+PYTHON_NAME = re.compile(r"python[\d.]*")
+# The launcher options that take their value as the next argument.
+LAUNCHER_VALUE_OPTIONS = frozenset(
+    {"--with", "--with-editable", "--with-requirements", "--python", "-p", "--project", "--directory", "--group"}
+    | {"--extra", "--package", "--env-file"}
+)
+
+
+def _after_options(args: list[str]) -> list[str]:
+    """`args` without its leading options, and the value of an option that takes one."""
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        index += 2 if args[index] in LAUNCHER_VALUE_OPTIONS else 1
+    return args[index:]
+
+
+def _program(argv: list[str]) -> list[str]:
+    """The command a launcher runs: `argv` with `uv run [options]`, `uvx [options]` and `python -m` peeled off, so
+    its first element is the tool. A tool named anywhere else in a command (`echo ruff`) is not the program."""
+    args = list(argv)
+    while args:
+        name = os.path.basename(args[0])
+        if name in RUN_LAUNCHERS and args[1:2] == ["run"]:
+            args = _after_options(args[2:])
+        elif name == "uvx":
+            args = _after_options(args[1:])
+        elif PYTHON_NAME.fullmatch(name) and args[1:2] == ["-m"]:
+            args = args[2:]
+        else:
+            break
+    return args
+
+
 def classify_command(argv: list[str]) -> "str | None":
-    """The gate kind of a command line, or None when it is not a check this profile runs."""
-    names = [os.path.basename(item) for item in argv]
-    for position, name in enumerate(names):
-        rest = argv[position + 1 :]
-        if name == "ruff":
-            if "check" in rest:
-                return None if "--fix" in rest else "lint"
-            if "format" in rest:
-                return "format" if "--check" in rest or "--diff" in rest else None
-            return None
-        if name == "ty":
-            return "types" if "check" in rest else None
-        if name in TOOL_KINDS:
-            return TOOL_KINDS[name]
-    return None
+    """The gate kind of a command line, or None when it does not run a check this profile runs: the tool must be
+    the program (or sit behind a launcher), not a word elsewhere on the line."""
+    program = _program(argv)
+    if not program:
+        return None
+    name, rest = os.path.basename(program[0]), program[1:]
+    if name == "ruff":
+        if "check" in rest:
+            return None if "--fix" in rest else "lint"
+        if "format" in rest:
+            return "format" if "--check" in rest or "--diff" in rest else None
+        return None
+    if name == "ty":
+        return "types" if "check" in rest else None
+    return TOOL_KINDS.get(name)
 
 
 def _split(text: str) -> "list[str] | None":
@@ -734,10 +843,9 @@ GATE_STATUSES = ("PLANNING", "EXECUTING", "REVIEW")
 
 
 def is_pytest(argv: list[str]) -> bool:
-    """Whether the command is a pytest invocation: an argument named pytest, or the one that follows `-m`."""
-    return any(os.path.basename(item) in ("pytest", "py.test") for item in argv) or any(
-        left == "-m" and right == "pytest" for left, right in itertools.pairwise(argv)
-    )
+    """Whether the command is a pytest invocation: pytest is the program, or sits behind a launcher."""
+    program = _program(argv)
+    return bool(program) and os.path.basename(program[0]) in ("pytest", "py.test")
 
 
 def _coverage_conflict(argv: list[str]) -> "str | None":
@@ -769,7 +877,7 @@ def _approved_commands(value: object) -> "list[dict[str, Any]]":
             if not is_pytest(command["argv"]):
                 raise WorkspaceError(
                     f"approval-invalid: the tests command {command['id']!r} must be a pytest invocation "
-                    "(an argument named pytest, or `-m pytest`), so the run can measure coverage"
+                    "(pytest as the program, or behind `uv run` or `python -m`), so the run can measure coverage"
                 )
             conflict = _coverage_conflict(command["argv"])
             if conflict:
@@ -2374,7 +2482,7 @@ def _junit_outcome(command: dict[str, Any], scratch: Path) -> "tuple[int, int, l
     counts = _junit(path)
     if counts is None:
         cause = (
-            "wrote no junit report"
+            "left a junit report that is missing or not XML"
             if _junit_root(path) is None
             else "wrote a junit report whose tests or skipped attribute is not a whole number"
         )
