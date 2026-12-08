@@ -1,4 +1,4 @@
-"""The supported hosts are Claude Code and Pi; the removed host leaves no trace outside docs/."""
+"""The supported hosts are Claude Code and Pi; the removed host leaves no trace outside CHANGES.md."""
 
 from __future__ import annotations
 
@@ -49,12 +49,10 @@ class HostContractTests(unittest.TestCase):
         self.assertFalse((REPO_ROOT / "plugins" / "research" / f".{REMOVED}-plugin").exists())
         self.assertFalse((REPO_ROOT / ".agents" / "plugins" / "marketplace.json").exists())
 
-    def test_no_tracked_file_outside_docs_names_the_removed_host(self) -> None:
+    def test_no_tracked_file_outside_changes_names_the_removed_host(self) -> None:
         pattern = re.compile(REMOVED, re.IGNORECASE)
         hits: dict[str, list[str]] = {}
         for name in tracked_files():
-            if name.startswith("docs/"):
-                continue
             path = REPO_ROOT / name
             if not path.is_file():
                 continue
@@ -66,14 +64,14 @@ class HostContractTests(unittest.TestCase):
             if lines:
                 hits[name] = lines
 
-        others = sorted(name for name in hits if name != "README.md")
+        others = sorted(name for name in hits if name != "CHANGES.md")
         self.assertEqual(others, [], "files that name the removed host")
-        readme = hits.get("README.md", [])
-        self.assertLessEqual(len(readme), 1)
-        if readme:
-            text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        changes = hits.get("CHANGES.md", [])
+        self.assertLessEqual(len(changes), 1)
+        if changes:
+            text = (REPO_ROOT / "CHANGES.md").read_text(encoding="utf-8")
             releases = text.index("## Releases")
-            self.assertGreater(text.index(readme[0]), releases)
+            self.assertGreater(text.index(changes[0]), releases)
 
 
 if __name__ == "__main__":

@@ -351,8 +351,8 @@ class TestCutoffConstant:
     def test_the_release_note_names_the_constant_and_the_release(self) -> None:
         from tests.conftest import REPO_ROOT
 
-        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        assert "### 0.21.0" in readme and "GATES_ENFORCED_FROM" in readme
+        changes = (REPO_ROOT / "CHANGES.md").read_text(encoding="utf-8")
+        assert "### 0.21.0" in changes and "GATES_ENFORCED_FROM" in changes
 
 
 class TestAgreementIsBoundToContent:
