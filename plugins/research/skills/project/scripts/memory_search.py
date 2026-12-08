@@ -1,10 +1,11 @@
 """Ranked retrieval over the workspace memory layer, stdlib only.
 
 The shipped substring search this replaces matched six frontmatter lines per topic and every line of
-every post-mortem, unranked. Measured on the live workspace (`docs/memory-management-review.md`) it
-found an expected topic in 6% of queries and returned a median 18.7 KB per query, of which a median
-140 lines were post-mortem matches and one was a topic. Indexing topic bodies is what carries the
-signal: frontmatter-only ranking scored 0.34 recall at 5 against 0.65 for BM25 over whole topics.
+every post-mortem, unranked. Measured on the live workspace (a historical memory review, no longer
+kept in the repository) it found an expected topic in 6% of queries and returned a median 18.7 KB
+per query, of which a median 140 lines were post-mortem matches and one was a topic. Indexing topic
+bodies is what carries the signal: frontmatter-only ranking scored 0.34 recall at 5 against 0.65
+for BM25 over whole topics.
 
 So this module ranks whole topics with BM25 over name, description, scope, keywords and body, and
 excerpts the best paragraph, which is the granularity that knew *where* the match was. It is rebuilt

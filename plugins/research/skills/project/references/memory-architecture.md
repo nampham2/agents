@@ -58,9 +58,10 @@ It is generated, never hand-edited, in exactly the way `INDEX.md` is generated
 name, its path and its one-line description — grouped by `kind`, and then **one** line pointing at
 `POSTMORTEMS.md` with the number of post-mortems it indexes. The scope clause used to render here
 too; measured on the live root it was 32% of every pointer's bytes, and ranked search reads scope
-from the frontmatter, so the budgeted file no longer pays for it (`docs/memory-management-review.md`
-in the plugin repository). `promote-memory` reports the file's headroom after every promotion and
-warns from 85% of either bound, so the pressure is visible where a person can act on it.
+from the frontmatter, so the budgeted file no longer pays for it (from a historical memory review
+that is no longer kept in the repository; git history has it). `promote-memory` reports the file's
+headroom after every promotion and warns from 85% of either bound, so the pressure is visible where
+a person can act on it.
 
 The budget is what makes the layer honest, and what the budget is applied to is what makes it
 payable. Everything in this file is a topic pointer, and a topic pointer is the one thing a person

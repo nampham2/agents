@@ -4144,16 +4144,17 @@ MEMORY_FRONTMATTER_FIELDS = ("name", "description", "kind", "scope", "sources", 
 # `sources` alone may be empty: a lesson can predate the projects that would cite it. Every other
 # field is load-bearing for either retrieval or provenance, so an empty one is malformed.
 MEMORY_OPTIONAL_FRONTMATTER_FIELDS = ("sources",)
-# Added by the memory review (docs/memory-management-review.md). All three are optional so every
-# topic written before them stays valid byte for byte: `keywords` feeds ranked search with the incident
-# vocabulary a compacted rule no longer carries, `status: retired` takes a topic out of the index while
-# keeping its file and provenance searchable, and `superseded_by` says which topic took its place.
+# Added by the memory review (a historical document, no longer kept in the repository). All three
+# are optional so every topic written before them stays valid byte for byte: `keywords` feeds ranked
+# search with the incident vocabulary a compacted rule no longer carries, `status: retired` takes a
+# topic out of the index while keeping its file and provenance searchable, and `superseded_by` says
+# which topic took its place.
 MEMORY_EXTRA_FRONTMATTER_FIELDS = ("keywords", "status", "superseded_by")
 MEMORY_STATUSES = ("active", "retired")
 # A topic body may carry two tiers. `## Rule` is the bounded statement a reader pays for by default
 # and is rewritten in place by `compact-memory`; `## Incidents` is the append-only record `promote-memory`
 # adds one dated entry to. A body with neither heading is legacy: the whole body is the rule. Bodies
-# grew at about 1.2 KB per promotion with no summary tier (docs/memory-management-review.md), which is
+# grew at about 1.2 KB per promotion with no summary tier (per that review), which is
 # what these thresholds make visible; all of them warn and none of them block.
 MEMORY_RULE_HEADING = "## Rule"
 MEMORY_INCIDENTS_HEADING = "## Incidents"
