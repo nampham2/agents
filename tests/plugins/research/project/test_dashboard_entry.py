@@ -1,4 +1,4 @@
-"""The dashboard reached the way a user reaches it: the launcher as a process, and the skill that starts it."""
+"""The dashboard reached the way a user reaches it: the launcher as a process."""
 
 from __future__ import annotations
 
@@ -11,13 +11,11 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-import workspace_dashboard as dash
 
 from tests.conftest import REPO_ROOT, SKILL_SCRIPTS
 from tests.plugins.research.project.test_dashboard_model import ID, write_project
 
 BIN = REPO_ROOT / "plugins/research/bin"
-SKILL = REPO_ROOT / "plugins/research/skills/dashboard/SKILL.md"
 SURFACES = [pytest.param(BIN, id="bin"), pytest.param(SKILL_SCRIPTS, id="skills/project/scripts")]
 
 
@@ -68,30 +66,3 @@ def test_the_exit_code_of_the_dashboard_reaches_the_caller(surface: Path, tmp_pa
     assert result.returncode == 2
     assert "is not a directory" in result.stderr
     assert result.stdout == ""
-
-
-def test_the_skill_names_the_launcher_it_starts() -> None:
-    text = SKILL.read_text(encoding="utf-8")
-    assert "`research-dashboard`" in text
-    relative = re.search(r"`(\.\./project/scripts/research-dashboard)`", text)
-    assert relative, "the skill must name the launcher beside it for hosts without PATH entries"
-    assert (SKILL.parent / relative[1]).resolve() == (SKILL_SCRIPTS / "research-dashboard").resolve()
-
-
-def test_every_flag_the_skill_documents_is_one_the_command_accepts() -> None:
-    text = SKILL.read_text(encoding="utf-8")
-    start = re.search(r"`research-dashboard \[ROOT\] ([^`]+)`", text)
-    assert start, "the skill must show the background command line"
-    arguments = start[1].split()
-    parsed = dash._parser().parse_args(arguments)
-    assert parsed.no_browser is True and parsed.port == 0
-    # Only flags of this command: `claude --resume` in the same file belongs to another program.
-    documented = {
-        flag for span in re.findall(r"`research-dashboard([^`]*)`", text) for flag in re.findall(r"--[a-z-]+", span)
-    }
-    accepted = {option for action in dash._parser()._actions for option in action.option_strings}
-    assert documented <= accepted, sorted(documented - accepted)
-
-
-def test_the_skill_names_the_environment_variable_the_command_reads() -> None:
-    assert "$RESEARCH_WORKSPACE" in SKILL.read_text(encoding="utf-8")

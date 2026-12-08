@@ -12,7 +12,6 @@ source of truth; there is no importable `agents` package or build step.
 plugins/         Shared plugin implementations
 package.json     Pi package manifest (pi.skills)
 tests/           pytest suite mirroring plugins/
-bin/             Repository helpers
 ```
 
 ## Development
