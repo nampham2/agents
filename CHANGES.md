@@ -2,6 +2,20 @@
 
 ## Releases
 
+### 0.47.0 repository cleanup
+
+- Removed the `dashboard` skill (`research:dashboard`, `/skill:dashboard`). This is a user-visible
+  removal, hence the minor bump. The `research-dashboard` launchers and the dashboard itself stay
+  and keep working.
+- Removed the top-level `bin/` directory (the `install-plugin.sh` helper) and its tests.
+- Removed the `docs/` directory of four historical review documents (git history keeps them) and
+  the citations that named them.
+- Removed the untracked `.zed/` editor settings from the repository; the path is now ignored and
+  local files are kept.
+- Moved the release history from the README to this file. The README now covers install, Python,
+  development, versioning and checks.
+- Installs now provide two skills, `project` and `retro`.
+
 ### 0.46.0 lightweight mode and changed-scope gates
 
 - `options.mode` (`normal`, `lightweight`) at policy 7 replaces `automated`; new projects start at
