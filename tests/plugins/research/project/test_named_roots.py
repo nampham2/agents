@@ -120,6 +120,10 @@ def test_the_target_entry_refuses_a_name(tmp_path: Path, repository: Path, linke
     """A name is for a repository the project does not target; on the target it would escape the MR gate."""
     project = make_project(tmp_path, repository)
     refused(project, "name must be null when role is target", record, linked, name="agents")
+    # And a hand edit cannot smuggle one in: the state validator refuses it too.
+    assert "name must be null when role is target" in "\n".join(
+        errors_for(tmp_path, [entry(name="agents")])
+    )
 
 
 def test_a_recorded_name_is_checked_before_the_record_commits(
@@ -184,7 +188,10 @@ def test_recorded_root_paths_reads_only_well_formed_names() -> None:
     roots = workspace_lib.recorded_root_paths  # looked up at run time: an older build has no such reader
     assert roots(None) == {}
     assert roots({"worktrees": "nope"}) == {}
-    malformed = ["nope", {"name": "Bad"}, {"name": "ok", "path": "relative"}, {"path": "/no-name"}]
+    malformed = [
+        "nope", {"name": "Bad"}, {"name": "ok", "path": "relative"}, {"path": "/no-name"},
+        {"name": "target", "path": "/agents"},
+    ]
     assert roots({"worktrees": malformed}) == {}
     # A named `kind: none` entry is refused by the validator, so it must not widen the vocabulary first.
     assert roots({"worktrees": [{"name": "agents", "path": "/agents", "kind": "none"}]}) == {}

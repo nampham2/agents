@@ -2709,7 +2709,7 @@ def _worktree_path(entry: dict[str, Any], label: str, seen_paths: set[str], repo
 
 
 def _worktree_name(entry: dict[str, Any], label: str, seen_names: dict[str, str], report: ValidationReport) -> None:
-    """A recorded name is a reference root, so it is a shape, a reserved word and a uniqueness check."""
+    """A recorded name is a reference root, so it is a role, a shape, a reserved word and a uniqueness check."""
     name = entry.get("name")
     if name is None:
         return

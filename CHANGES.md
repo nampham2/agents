@@ -6,7 +6,7 @@
 
 - A recorded worktree entry may carry `name`: lowercase letters, digits and hyphens, at most 64
   characters, unique across the entries, never one of the four reference roots, and refused on a
-  `kind: none` entry. That name is a reference root: an output or evidence `root` naming it
+  `kind: none` entry or the `target` one. That name is a reference root: an output or evidence `root` naming it
   resolves against the entry's `path`, and a non-prose file under it makes the task a code task, so
   the design gate, the gate run, the coding persona and the fingerprint lines follow it.
 - The diff Goldfish round keys on a recorded repository worktree, not on a code task: it opens for

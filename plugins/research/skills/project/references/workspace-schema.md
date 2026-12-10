@@ -324,7 +324,8 @@ and `base_commit` are null). `role` is `target` for the one entry that owns `wor
 output or evidence reference whose `root` is that name resolves against the entry's `path`. It is
 lowercase letters, digits and hyphens, at most 64 characters, unique across the entries, never one
 of `workspace`, `workspace_root`, `target` or `external`, and refused on a `kind: none` entry,
-which has no repository and so could never be a code root. It is given when the worktree is
+which has no repository and so could never be a code root, or on the `target` entry, whose
+repository the built-in `target` word already names. It is given when the worktree is
 recorded and never changes; a second record of the same path is refused first. `status` moves from
 `active` to `kept` or `removed` through a `close` operation whose `closure` object stores `decision`
 (`keep`, `accept_dirty`, `remove`), the `dirty` status lines observed at that moment, `observed_at`,
