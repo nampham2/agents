@@ -50,7 +50,8 @@ killed, survived and equivalent.
   thresholds. Fix the code or the test. A conditional skip, with a stated reason, for a platform
   that is not available is allowed, and you report it.
 - If a gate cannot be met, say which gate and why. Do not replace a check you cannot run with a
-  weaker one.
+  weaker one. A repository's own check that needs one host's tool names that host: run it where
+  the tool exists, and on a host without it record the check as not run, with the reason.
 - Re-run the gates after your last edit.
 
 ## Hand-back
