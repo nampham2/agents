@@ -50,7 +50,9 @@ directory placement. Keep these surfaces aligned:
   `validate_workspace.py` directly from skill instructions.
 - Claude discovers `skills/<name>/SKILL.md` by convention; its `plugin.json` must not contain a
   `skills` key. After manifest changes, run `claude plugin validate --strict .` and
-  `claude plugin validate --strict plugins/research`.
+  `claude plugin validate --strict plugins/research` where the `claude` CLI is installed. On a
+  host without it, record the validation as not run, with the reason, instead of an acceptance
+  check you cannot meet.
 - Skill frontmatter is not portable between hosts. Claude Code honours `user-invocable: false`,
   which hides a skill's slash command while leaving it reachable through the Skill tool; Pi
   reads `name`, `description` and `disable-model-invocation` from `SKILL.md` and does not read
