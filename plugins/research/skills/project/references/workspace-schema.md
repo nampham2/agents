@@ -284,7 +284,8 @@ Local paths are always relative, cannot contain `..`, and are rooted explicitly:
 - a recorded worktree `name`: relative to that entry's `path` (see [Recorded
   worktrees](#recorded-worktrees)). It is how a task declares work in a repository the project
   works in but does not target, and a non-prose file under it is a code output exactly as under
-  `target`;
+  `target`. A write under a recorded name owes no merge request: that name is not the delivery
+  target;
 - `external`: a valid HTTP(S) URL with a host or a non-empty durable identifier prefixed by
   `receipt:`, `deployment:`, `message:`, `purchase:`, `publish:`, or `commit:`. The prefix set is
   closed so a mistyped one is refused rather than accepted; `commit:<sha>` exists because landing a

@@ -10,8 +10,9 @@
   resolves against the entry's `path`, and a non-prose file under it makes the task a code task, so
   the design gate, the gate run, the coding persona and the fingerprint lines follow it.
 - The diff Goldfish round keys on a recorded repository worktree, not on a code task: it opens for
-  any entry that records a repository, and the merge and release of such a worktree owe it even
-  when no task writes code. A project with no recorded repository worktree still refuses an open.
+  any entry that records a repository, and the merge, release and closure of such a worktree owe it
+  even when no task writes code. A project with no recorded repository worktree still refuses an
+  open.
 - Compatibility: an older plugin copy refuses a project record whose worktree entry carries `name`,
   as `worktree #1: unexpected fields: name; allowed: ...` with the newer-plugin hint. That is why
   this release is a minor, not a patch: update every machine before recording a name there.

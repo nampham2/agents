@@ -157,7 +157,8 @@ def test_default_instruction_payload_budget() -> None:
     one-line pointer, and automation.md the opt-in, standing, `dangerous` and `dangerous_id` keys
     (49 words). The ceilings rose to the new measurement: 910 to 930, 1480 to 1490, 2370 to 2440
     (still below 2442), 2710 to 2780 and 2950 to 3010; the procedure lives in lightweight.md, which
-    no scenario loads.
+    no scenario loads. At 0.48.0 commands.md gained the recorded-name root (4 words): SKILL.md +
+    commands.md measures 1497 words, inside the 1500 ceiling, so no ceiling here moved.
     """
     check_budget("SKILL.md", counted(["SKILL"]), 930)
     check_budget("SKILL.md + commands.md", counted(CORE), 1500)

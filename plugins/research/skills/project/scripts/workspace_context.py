@@ -767,8 +767,20 @@ def classify_evidence(
         return {**result, "state": "invalidated", "reasons": changed}
     if unsure:
         return {**result, "state": "needs-judgement", "reasons": unsure}
-    local = [item["path"] for item in row["fingerprints"] if item["root"] == "target"]
-    return {**result, "state": "applicable", "reasons": [], "dirty": _dirty_paths(target, local) if local else []}
+    dirty: list[str] = []
+    for root, paths in _paths_by_root(row["fingerprints"]).items():
+        base = named_roots.get(root, str(target) if root == "target" else None)
+        if base is not None:
+            dirty.extend(_dirty_paths(Path(base), paths))
+    return {**result, "state": "applicable", "reasons": [], "dirty": dirty}
+
+
+def _paths_by_root(fingerprints: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """The recorded paths of each local root: Git is asked once per repository, not once per file."""
+    grouped: dict[str, list[str]] = {}
+    for item in fingerprints:
+        grouped.setdefault(item["root"], []).append(item["path"])
+    return grouped
 
 
 def _report_item(record_id: "str | None", reason: str) -> dict[str, Any]:
@@ -828,7 +840,10 @@ def evidence_applicability(project: Path, state: dict[str, Any], record_ids: lis
 def fingerprint(project: Path, references: list[Any]) -> list[dict[str, Any]]:
     """Hash only explicitly selected local files with a bounded total read budget."""
     state = _load_state(project)
-    roots = {"workspace": project, "target": Path(state["working_directory"]), "workspace_root": project.parent}
+    roots = {
+        "workspace": project, "target": Path(state["working_directory"]), "workspace_root": project.parent,
+        **{name: Path(path) for name, path in recorded_root_paths(state).items()},
+    }
     result = []
     budget = Budget()
     for ref in list_input(references):

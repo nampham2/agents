@@ -1305,6 +1305,7 @@ def recorded_root_paths(state: object) -> "dict[str, str]":
         if (
             _non_empty_string(name) and WORKTREE_NAME_PATTERN.fullmatch(name)
             and _non_empty_string(path) and Path(path).is_absolute()
+            and entry.get("kind") != "none"
         ):
             roots.setdefault(name, path)
     return roots
@@ -6992,15 +6993,17 @@ def _gate_profile_errors(project_dir: Path, previous: dict[str, Any], candidate:
     }
     errors: list[str] = []
     named_roots = recorded_root_paths(candidate)
+    before_roots = recorded_root_paths(previous)
     for task in tasks:
         if not isinstance(task, dict) or not isinstance(task.get("id"), str) or task.get("status") != "DONE":
             continue
         old = before.get(task["id"], {})
         if old.get("status") != "DONE":
             # A task that was a code task before is judged even when this patch rewrote its outputs or effect.
+            # Each state is classified from its own names: the previous one may have recorded fewer.
             judged = (
                 task
-                if is_code_task(task, named_roots=named_roots) or not is_code_task(old, named_roots=named_roots)
+                if is_code_task(task, named_roots=named_roots) or not is_code_task(old, named_roots=before_roots)
                 else {**old, "status": "DONE"}
             )
             errors.extend(f"task {task['id']}: {finding}" for finding in gate_findings(project_dir, candidate, judged))

@@ -16,11 +16,13 @@ from typing import Any
 import pytest
 import workspace_goldfish as goldfish
 import workspace_lib
-from workspace_context import Budget, capture_fingerprint, classify_evidence
+from workspace_context import Budget, capture_fingerprint, classify_evidence, fingerprint
+from workspace_delivery import mr_gate_errors
 from workspace_evidence import _applicability_lines
 from workspace_gates import task_worktree
 from workspace_lib import (
     REFERENCE_ROOTS,
+    WorkspaceError,
     _resolve_local_reference,
     validate_v3_state,
     validate_v4_state,
@@ -175,6 +177,8 @@ def test_recorded_root_paths_reads_only_well_formed_names() -> None:
     assert roots({"worktrees": "nope"}) == {}
     malformed = ["nope", {"name": "Bad"}, {"name": "ok", "path": "relative"}, {"path": "/no-name"}]
     assert roots({"worktrees": malformed}) == {}
+    # A named `kind: none` entry is refused by the validator, so it must not widen the vocabulary first.
+    assert roots({"worktrees": [{"name": "agents", "path": "/agents", "kind": "none"}]}) == {}
     assert roots({"worktrees": [{"name": "agents", "path": "/agents"}]}) == {"agents": "/agents"}
 
 
@@ -315,6 +319,36 @@ def test_a_named_root_fingerprint_keeps_its_hashes(tmp_path: Path) -> None:
     assert verdict is not None and verdict["state"] == "applicable"
 
 
+def test_a_named_root_fingerprint_returns_a_hash(tmp_path: Path) -> None:
+    """`workflow ... fingerprint` and a verify's `fingerprints` resolve a recorded name like any local root."""
+    project, linked = named_worktree(tmp_path, [PROSE])
+    (linked / "a.py").write_text("print('x')\n", encoding="utf-8")
+    (result,) = fingerprint(project, [{"root": "agents", "path": "a.py"}])
+    assert (result["root"], result["path"], result["changed"]) == ("agents", "a.py", None)
+    assert re.fullmatch(r"[0-9a-f]{64}", result["sha256"]), result
+    # An unrecorded name is still refused, so the vocabulary stays closed.
+    with pytest.raises(WorkspaceError, match="fingerprints require a local root"):
+        fingerprint(project, [{"root": "agnts", "path": "a.py"}])
+
+
+def test_a_named_root_check_reports_its_dirty_paths(tmp_path: Path) -> None:
+    """The dirty scan asks Git once per root path, so work in the named repository is reported, not dropped."""
+    project, linked = named_worktree(tmp_path, [NAMED_CODE])
+    (linked / "src").mkdir()
+    (linked / "src" / "app.py").write_text("print('x')\n", encoding="utf-8")  # untracked: Git reports it dirty
+    state = load_state(project)
+    owned = next(item for item in state["tasks"] if item["id"] == "T01")
+    owned["assignment_counter"] = 1
+    counter, prints = _applicability_lines("\n".join(capture_fingerprint(project, state, owned)))
+    row = {
+        "record_id": "ev-" + "0" * 32, "owner": "T01", "kind": "task", "passed": True, "counter": counter,
+        "fingerprints": prints,
+    }
+    verdict = classify_evidence(project, state, row, Budget())
+    assert verdict is not None
+    assert (verdict["state"], verdict["dirty"]) == ("applicable", ["src/app.py"]), verdict
+
+
 # --- code-ness, the gate worktree and the diff round (T03) ---------------------------------------------------
 
 
@@ -403,6 +437,46 @@ def test_a_merge_record_needs_a_diff_round(gated: None, tmp_path: Path) -> None:
     close(project, opened, reports=report(("combined",)))
     op(project, linked, "merge", **merge)
     assert load_state(project)["worktrees"][0]["merge"]["state"] == "merged"
+
+
+def test_a_release_needs_a_diff_round_without_a_code_task(gated: None, tmp_path: Path) -> None:
+    project, _ = named_worktree(tmp_path, [PROSE])
+    state = load_state(project)
+    assert not goldfish.has_code_task(state)
+    (worktree,) = state["worktrees"]
+    owed = goldfish.delivery_gate_errors(project, state, worktree, "release", {})
+    assert any("goldfish gate 'diff': no round covers" in error for error in owed), owed
+
+
+def test_a_closure_needs_a_diff_round_without_a_code_task(gated: None, tmp_path: Path) -> None:
+    """A `pr` project with no code task meets the closure first: it owes the round, and a closed one settles it."""
+    project, linked = named_worktree(tmp_path, [PROSE])
+    state = load_state(project)
+    assert not goldfish.has_code_task(state)
+    # A `pr` target owes the diff round at the closure alone, which the merge and release targets do not.
+    pr: dict[str, Any] = {**state, "policy_version": 2, "delivery_target": "pr"}
+    (worktree,) = pr["worktrees"]
+    owed = goldfish.delivery_gate_errors(project, pr, worktree, "closure", {})
+    assert any("goldfish gate 'diff': no round covers" in error for error in owed), owed
+    opened = open_round(project, "diff", ("combined",), worktree=str(linked))
+    close(project, opened, reports=report(("combined",)))
+    settled: dict[str, Any] = {**load_state(project), "policy_version": 2, "delivery_target": "pr"}
+    assert goldfish.delivery_gate_errors(project, settled, settled["worktrees"][0], "closure", {}) == []
+
+
+def test_a_named_root_code_task_owes_no_merge_request(tmp_path: Path) -> None:
+    """The MR gate keys on the delivery target, so a write under a recorded name is planned with no MR."""
+    named = {**named_entry(named_directory(tmp_path)), "status": "active"}
+    code = task(outputs=[NAMED_CODE])
+    state = {
+        "policy_version": 2, "delivery_target": "pr", "working_directory": entry()["path"],
+        "worktrees": [entry(), named], "tasks": [code],
+    }
+    assert mr_gate_errors(tmp_path, {"tasks": []}, state) == ([], [])
+    # The same file declared under `target` is refused, so the exemption is the root, not the code.
+    under_target = {**state, "tasks": [{**code, "outputs": [{**NAMED_CODE, "root": "target"}]}]}
+    errors, _ = mr_gate_errors(tmp_path, {"tasks": []}, under_target)
+    assert any("has no merge request" in error for error in errors), errors
 
 
 def test_a_diff_round_still_needs_a_recorded_worktree(tmp_path: Path) -> None:
