@@ -18,6 +18,7 @@ from workspace_lib import (
     _validate_evidence_reference,
     project_task_graph,
     read_text,
+    recorded_root_paths,
     render_task_graph,
 )
 from workspace_session import _headings
@@ -25,13 +26,18 @@ from workspace_session import _headings
 
 def _citation(project: Path, state: dict[str, Any], reference: dict[str, Any]) -> tuple[str, list[str]]:
     report = ValidationReport()
-    _validate_evidence_reference(reference, "citation", project, Path(state["working_directory"]), True, report)
+    named_roots = recorded_root_paths(state)
+    _validate_evidence_reference(
+        reference, "citation", project, Path(state["working_directory"]), True, report, named_roots=named_roots
+    )
     if report.errors:
         return "unresolved citation", report.errors
     path = reference["path"]
     anchor = reference.get("anchor")
     if reference["root"] != "external":
-        resolved, _ = _resolve_local_reference(project, Path(state["working_directory"]), reference["root"], path)
+        resolved, _ = _resolve_local_reference(
+            project, Path(state["working_directory"]), reference["root"], path, named_roots=named_roots
+        )
         assert resolved is not None
         path = quote(os.path.relpath(resolved, project / "artifacts"), safe="/")
         if anchor:

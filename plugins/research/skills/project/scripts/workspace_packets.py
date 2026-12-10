@@ -20,6 +20,7 @@ from workspace_lib import (
     modes_enabled,
     packet_warnings_enabled,
     read_text,
+    recorded_root_paths,
     task_packets_enabled,
 )
 from workspace_session import _headings
@@ -222,5 +223,5 @@ def build_packet(project: Path, state: dict[str, Any], task: dict[str, Any]) -> 
         "warnings": warnings,
     }
     if modes_enabled(state):
-        packet["persona"] = str(PERSONA_FILE) if is_code_task(task) else None
+        packet["persona"] = str(PERSONA_FILE) if is_code_task(task, named_roots=recorded_root_paths(state)) else None
     return packet

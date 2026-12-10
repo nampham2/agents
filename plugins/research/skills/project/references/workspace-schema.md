@@ -281,6 +281,10 @@ Local paths are always relative, cannot contain `..`, and are rooted explicitly:
   instead of misdeclaring it as `workspace` or leaving it undeclared. `memory-staging.md` belongs
   to its project and is declared under `workspace`, exactly like `evidence.md`;
 - `target`: relative to `working_directory`;
+- a recorded worktree `name`: relative to that entry's `path` (see [Recorded
+  worktrees](#recorded-worktrees)). It is how a task declares work in a repository the project
+  works in but does not target, and a non-prose file under it is a code output exactly as under
+  `target`;
 - `external`: a valid HTTP(S) URL with a host or a non-empty durable identifier prefixed by
   `receipt:`, `deployment:`, `message:`, `purchase:`, `publish:`, or `commit:`. The prefix set is
   closed so a mistyped one is refused rather than accepted; `commit:<sha>` exists because landing a
@@ -315,16 +319,20 @@ by `workflow <project-dir> worktree`, which reads Git before recording. `kind` i
 agent ran `git worktree add` after the user confirmed path and branch), `existing` (the target
 already was a linked worktree) or `none` (the target is not a repository; `repository`, `branch`
 and `base_commit` are null). `role` is `target` for the one entry that owns `working_directory` or
-`additional` for further repositories. `status` moves from `active` to `kept` or `removed` through a
-`close` operation whose `closure` object stores `decision` (`keep`, `accept_dirty`, `remove`), the
-`dirty` status lines observed at that moment, `observed_at`, and the user's quoted `source` and
-`response`. A `keep` decision requires an empty snapshot. While a `target` worktree stands,
-`working_directory` equals its `path` or a subdirectory of it; once removed it falls back to
-`repository`. `finalize` refuses an
-`active` repository worktree or a kept-clean one that is dirty again; a missing directory warns.
-A `working_directory` below the repository records as the same subdirectory of `path`, which must
-exist there. Removal restores it under `repository` when present. Gates pick the worktree by
-changes, then role.
+`additional` for further repositories. `name` (optional) makes the entry a reference root: an
+output or evidence reference whose `root` is that name resolves against the entry's `path`. It is
+lowercase letters, digits and hyphens, at most 64 characters, unique across the entries, never one
+of `workspace`, `workspace_root`, `target` or `external`, and refused on a `kind: none` entry,
+which has no repository and so could never be a code root. It is given when the worktree is
+recorded and never changes; a second record of the same path is refused first. `status` moves from
+`active` to `kept` or `removed` through a `close` operation whose `closure` object stores `decision`
+(`keep`, `accept_dirty`, `remove`), the `dirty` status lines observed at that moment, `observed_at`,
+and the user's quoted `source` and `response`. A `keep` decision requires an empty snapshot. While a
+`target` worktree stands, `working_directory` equals its `path` or a subdirectory of it; once
+removed it falls back to `repository`. `finalize` refuses an `active` repository worktree or a
+kept-clean one that is dirty again; a missing directory warns. A `working_directory` below the
+repository records as the same subdirectory of `path`, which must exist there. Removal restores it
+under `repository` when present. Gates pick the worktree by changes, then role.
 
 Delivery records are optional fields of an entry, written only by the `pull_request`, `alpha`,
 `release` and `merge` operations of `workflow <project-dir> worktree`:

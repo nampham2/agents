@@ -119,7 +119,7 @@ a hash note is advisory. `partial_work` names the task notes and lists open atte
 the full reference check; the commit checks only tasks it touches, and a spec edit warns about
 references it leaves dangling. `workflow packet` and `--task-only` are unchanged.
 
-At policy 6 the packet also has `persona`: for a code task (`local_write` with a `target` output
-that is not `.md`, `.rst` or `.txt`) the absolute path of the Coding worker section of
-[worker-personas.md](worker-personas.md), else null. The coordinator passes the path and the worker
-reads the file.
+At policy 6 the packet also has `persona`: for a code task (`local_write` with a `target` or
+named-root output that is not `.md`, `.rst` or `.txt`) the absolute path of the Coding worker
+section of [worker-personas.md](worker-personas.md), else null. The coordinator passes the path and
+the worker reads the file.

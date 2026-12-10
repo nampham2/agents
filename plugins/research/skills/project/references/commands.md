@@ -37,8 +37,8 @@ research-project update <project-dir> - --expected-revision 0 --json
 
 New tasks require `id`, `name`, `success_criteria`, `verification` and `effect.kind`. Non-`none`
 effects need a description; destructive/external effects start pending authorization. Roots:
-`target` (repository outputs), `workspace` (project files), `workspace_root` (shared records),
-`external` (remote outputs).
+`target` or a recorded name (repository outputs), `workspace` (project files), `workspace_root`
+(shared records), `external` (remote outputs).
 
 Objects merge; lists/scalars replace. Tasks merge by ID. Project fields: `title`, `status`,
 `review`, `cancellation_reason`, `predecessor`, `tasks`. Include `block_reason` for `BLOCKED`,

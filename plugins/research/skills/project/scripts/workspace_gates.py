@@ -45,6 +45,7 @@ from workspace_lib import (
     is_code_task,
     load_json,
     now_iso,
+    recorded_root_paths,
 )
 from workspace_optin import STANDING_PREFIX, PreRule
 from workspace_selection import Change, select
@@ -556,25 +557,47 @@ def _working_prefix(state: dict[str, Any], found: list[dict[str, Any]]) -> "Pure
     return None
 
 
-def _holds_outputs(
-    entry: dict[str, Any], prefix: "PurePosixPath | None", task: dict[str, Any], base_commit: str
-) -> bool:
-    """Whether the changes in the worktree touch a required `target` output of `task`.
+def _wanted_paths(
+    entry: dict[str, Any], prefix: "PurePosixPath | None", task: dict[str, Any], named_roots: "dict[str, str]"
+) -> list[str]:
+    """The required outputs of `task` that belong to `entry`, as paths relative to that worktree's root.
 
-    Outputs resolve under `working_directory` while `changed_files` paths are relative to the worktree root, so each
-    output is prefixed with the working directory relative to its worktree; a working directory outside every
-    recorded worktree matches nothing. A path below a directory output matches that output.
+    A `target` output resolves under the working directory, so it carries that directory's prefix inside the
+    worktree. An output under a recorded name belongs to the entry the name records, whatever the working
+    directory is, and needs no prefix: a working directory outside every recorded worktree is normal.
     """
-    if prefix is None:
-        return False
-    wanted = [
-        (prefix / item["path"].rstrip("/")).as_posix()
-        for item in task.get("outputs", [])
-        if isinstance(item, dict)
-        and item.get("root") == "target"
-        and item.get("required") is True
-        and isinstance(item.get("path"), str)
-    ]
+    wanted: list[str] = []
+    outputs = task.get("outputs")
+    for item in outputs if isinstance(outputs, list) else []:
+        if not (
+            isinstance(item, dict) and isinstance(item.get("path"), str) and item.get("required") is True
+        ):
+            continue
+        root = item.get("root")
+        relative = item["path"].rstrip("/")
+        if root == "target":
+            if prefix is not None:
+                wanted.append((prefix / relative).as_posix())
+        elif isinstance(root, str) and named_roots.get(root) == entry.get("path"):
+            wanted.append(PurePosixPath(relative).as_posix())
+    return wanted
+
+
+def _holds_outputs(
+    entry: dict[str, Any],
+    prefix: "PurePosixPath | None",
+    task: dict[str, Any],
+    base_commit: str,
+    named_roots: "dict[str, str]",
+) -> bool:
+    """Whether the changes in the worktree touch a required output of `task` that belongs to it.
+
+    Outputs resolve under `working_directory` while `changed_files` paths are relative to the worktree root, so
+    each `target` output is prefixed with the working directory relative to its worktree; a working directory
+    outside every recorded worktree matches no `target` output. A named-root output maps to the entry its name
+    records. A path below a directory output matches that output.
+    """
+    wanted = _wanted_paths(entry, prefix, task, named_roots)
     if not wanted:
         return False
     changed = changed_files(Path(entry["path"]), base_commit)
@@ -608,8 +631,9 @@ def task_worktree(state: dict[str, Any], task: dict[str, Any], base_commit: str)
     if len(kept) == 1:
         return Path(kept[0]["path"])
     prefix = _working_prefix(state, found)
+    named_roots = recorded_root_paths(state)
     try:
-        holders = [entry for entry in kept if _holds_outputs(entry, prefix, task, base_commit)]
+        holders = [entry for entry in kept if _holds_outputs(entry, prefix, task, base_commit, named_roots)]
     except WorkspaceError as error:
         raise WorkspaceError(f"gates-stale: the tree cannot be read ({error}); {REMEDY}") from error
     if len(holders) == 1:
@@ -2911,11 +2935,11 @@ def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float
         )
     if task["status"] != "RUNNING":
         raise WorkspaceError(f"task {task_id} is {task['status']}; start it with `task start` before gate-run")
-    if not is_code_task(task):
+    if not is_code_task(task, named_roots=recorded_root_paths(state)):
         raise WorkspaceError(
             f"gates-not-code-task: task {task_id} is not a code task (a local_write task with a non-prose file in a "
-            "target output), so its outputs are not judged by the gates; if its work has become code, skip the task "
-            "and add a new one that declares the code outputs"
+            "target or named repository root output), so its outputs are not judged by the gates; if its work has "
+            "become code, skip the task and add a new one that declares the code outputs"
         )
     if GATE_NO_REPOSITORY in _waiver_of(gates).get("kinds", []):
         return {
@@ -3027,8 +3051,11 @@ def _scope_problems(project: Path, state: dict[str, Any], task: dict[str, Any]) 
     if record is None or record_scope(record) != "changed":
         return []
     tasks = state.get("tasks", [])
+    named_roots = recorded_root_paths(state)
     if any(
-        item.get("id") != task["id"] and is_code_task(item) and item.get("status") not in ("DONE", "SKIPPED")
+        item.get("id") != task["id"]
+        and is_code_task(item, named_roots=named_roots)
+        and item.get("status") not in ("DONE", "SKIPPED")
         for item in tasks
     ):
         return []
@@ -3046,7 +3073,9 @@ def gate_findings(project_dir: Path, state: dict[str, Any], task: dict[str, Any]
     recorded, pass, match the approved commands and describe the tree as it is now.
     """
     gates = state.get("gates")
-    if not isinstance(gates, dict) or gates.get("enabled") is not True or not is_code_task(task):
+    if not isinstance(gates, dict) or gates.get("enabled") is not True or not is_code_task(
+        task, named_roots=recorded_root_paths(state)
+    ):
         return []
     if _no_repository_waived(gates):
         return []
@@ -3131,8 +3160,11 @@ def record_warnings(project_dir: Path, state: dict[str, Any]) -> list[str]:
     project = project_dir.resolve()
     warnings: list[str] = []
     unsupported: list[str] = []
+    named_roots = recorded_root_paths(state)
     for task in tasks:
-        if not (isinstance(task, dict) and task.get("status") == "DONE" and is_code_task(task)):
+        if not isinstance(task, dict) or task.get("status") != "DONE":
+            continue
+        if not is_code_task(task, named_roots=named_roots):
             continue
         if _finished_before_approval(gates, task):
             continue
@@ -3175,7 +3207,7 @@ def full_run_errors(project: Path, state: dict[str, Any]) -> list[str]:
     describe the target's tree as it is now. `transition_gate_errors` and the `worktree` pre-rule read it.
     """
     gates = state.get("gates")
-    tasks = [task for task in state.get("tasks", []) if is_code_task(task)]
+    tasks = [task for task in state.get("tasks", []) if is_code_task(task, named_roots=recorded_root_paths(state))]
     if delivery_rules(state).policy < FULL_RUN_POLICY or not tasks:
         return []
     if not isinstance(gates, dict) or gates.get("enabled") is not True or _no_repository_waived(gates):

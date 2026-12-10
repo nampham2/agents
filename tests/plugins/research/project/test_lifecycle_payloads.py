@@ -169,7 +169,7 @@ def test_default_instruction_payload_budget() -> None:
         check_budget(f"chain + {reference}.md", counted((*chain, reference)), ceiling)
 
 SKILL_DIR = REPO_ROOT / "plugins/research/skills/project"
-CHAIN_CEILING = 2440
+CHAIN_CEILING = 2441
 CORE = ("SKILL", "commands")
 ALIGNMENT = ("durable-context", "writing-rules", "grill", "planning-review", "memory-operations", "automation",
              "handoff-writing", "goldfish-review")
@@ -216,16 +216,23 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # SKILL.md ("lightweight: end blocked") raised SKILL.md + commands.md 1490 to 1500, alignment-repository 7750 to 7770,
 # alignment-plain 7020 to 7030, alignment-and-handoff 8330 to 8350, material-change-after-resume 8950 to 8970, and
 # chain + automation-execution 3010 to 3020 (it counts SKILL.md and commands.md).
+# T04 of 2026-12-10-018 (named repository output roots): commands.md's root list gained "or a recorded name" (4 words),
+# worktrees.md the diff round's obligation for a recorded repository worktree (21 words, paid for by 16 trimmed
+# words in the same file, so it grew by 5), goldfish-review.md the diff trigger (5 words), and grill.md and
+# planning-review.md the widened root (5 and 3 words). The ceilings rose to their new measurements: chain (SKILL.md,
+# commands.md, automation.md) 2440 to 2441, alignment-repository 7770 to 7790, alignment-plain 7030 to 7050,
+# alignment-and-handoff 8350 to 8370, material-change-after-resume 8970 to 8980 and closure 6250 to 6260, one word
+# under its 0.32.0 size. resume and resume-with-verifier stayed: only commands.md grew there.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7770),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 7030),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7790),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 7050),
     "resume": ((*CORE, *RESUME), 5340),
     "resume-with-verifier": ((*CORE, *RESUME, "handoff-verifiers"), 5530),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8350),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8370),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8970),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8980),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
-                 "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6250),
+                 "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6260),
 }
 BASELINE = {
     "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843, "resume-with-verifier": 6033,

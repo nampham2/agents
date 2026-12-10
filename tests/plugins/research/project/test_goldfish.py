@@ -258,15 +258,17 @@ def test_a_spec_round_needs_only_a_combined_or_design_critic_stage(project: Path
     assert open_round(project, "spec", ("combined",))["round"] == 1
 
 
-def test_design_and_diff_need_a_code_task(project: Path, worktree: Path) -> None:
+def test_a_design_needs_a_code_task_and_a_diff_needs_a_recorded_worktree(project: Path, worktree: Path) -> None:
     tasks = [{**CODE_TASK, "outputs": [{"root": "target", "path": "notes.md", "required": True}]}]
     update_project_data(project, {"tasks": tasks}, expected_revision=load_state(project)["revision"])
     refuses(project, "no code task, so it has no design gate", operation="open", target="design", stages=["combined"])
-    refuses(
-        project, "no code task, so it has no diff gate", operation="open", target="diff", stages=["combined"],
-        worktree=str(worktree),
-    )
-    assert open_round(project, "planning", ("combined",))["round"] == 1
+    # The diff round keys on the recorded repository worktree, not on a code task, so prose work owes it too.
+    assert not goldfish.has_code_task(load_state(project))
+    opened = open_round(project, "diff", ("combined",), worktree=str(worktree))
+    assert opened["round"] == 1
+    (current,) = rounds(project)
+    assert (current.target, current.worktree) == ("diff", str(worktree.resolve()))
+    assert open_round(project, "planning", ("combined",))["round"] == 2
 
 
 def test_a_missing_document_has_no_round(project: Path) -> None:

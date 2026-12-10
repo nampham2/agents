@@ -9,6 +9,7 @@ from typing import Any
 from workspace_lib import (
     CLOSURE_STEPS,
     OBSERVATION_LABEL,
+    WORKTREE_NAME_SOURCE,
     WorkspaceError,
     _done_task_ids,
     _non_empty_string,
@@ -32,9 +33,12 @@ OBSERVATION = re.compile(rf"^- Observation: (?P<label>passed|FAILED) \({re.escap
 COUNTER_LINE = re.compile(r"^- Assignment counter:.*$", re.MULTILINE)
 COUNTER = re.compile(r"- Assignment counter: (?P<n>0|[1-9]\d*)")
 FINGERPRINT_LINE = re.compile(r"^- Fingerprint:.*$", re.MULTILINE)
+# A root is one of the three local built-ins or a recorded worktree name, so a named-root path keeps its
+# hashes rather than the line parsing as malformed. The name's shape is the only check the parser can make.
+LOCAL_ROOT_PATTERN = rf"(?:target|workspace|workspace_root|{WORKTREE_NAME_SOURCE})"
 FINGERPRINT = re.compile(
-    r"- Fingerprint: (?:(?P<kind>file|dir) (?P<root>target|workspace|workspace_root) (?P<sha256>[0-9a-f]{64})"
-    r"|(?P<other>missing|over-budget|unreadable) (?P<other_root>target|workspace|workspace_root) -)"
+    rf"- Fingerprint: (?:(?P<kind>file|dir) (?P<root>{LOCAL_ROOT_PATTERN}) (?P<sha256>[0-9a-f]{{64}})"
+    rf"|(?P<other>missing|over-budget|unreadable) (?P<other_root>{LOCAL_ROOT_PATTERN}) -)"
     r" (?P<path>\S.*)"
 )
 

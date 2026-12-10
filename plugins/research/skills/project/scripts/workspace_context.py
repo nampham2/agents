@@ -32,6 +32,7 @@ from workspace_lib import (
     document_sha256,
     now_iso,
     read_text,
+    recorded_root_paths,
     resolve_workspace_root,
     task_packets_enabled,
 )
@@ -673,12 +674,12 @@ def hash_path(path: Path, budget: Budget) -> tuple[str, "str | None"]:
 
 
 def _hash_declared(
-    project: Path, target: Path, root: str, relative: str, budget: Budget
+    project: Path, target: Path, root: str, relative: str, named_roots: "dict[str, str]", budget: Budget
 ) -> tuple[str, "str | None"]:
     """The kind and hash of one declared path, never raising: `over-budget` and `unreadable` are kinds."""
     if budget.exhausted:
         return "over-budget", None
-    path, error = _resolve_local_reference(project, target, root, relative)
+    path, error = _resolve_local_reference(project, target, root, relative, named_roots=named_roots)
     if path is None or error:
         return "unreadable", None
     try:
@@ -702,12 +703,13 @@ def capture_fingerprint(project: Path, state: dict[str, Any], task: dict[str, An
     declared = [("target", item) for item in task.get("reads", [])]
     declared += [(out["root"], out["path"]) for out in task.get("outputs", []) if out["root"] != "external"]
     budget = Budget()
+    named_roots = recorded_root_paths(state)
     lines = [f"- Assignment counter: {task['assignment_counter']}"]
     for root, relative in dict.fromkeys(declared):
         if not relative.isprintable() or relative != relative.strip():
             lines.append(f"- Fingerprint: unreadable {root} - {relative!r}")
             continue
-        kind, digest = _hash_declared(project, target, root, relative, budget)
+        kind, digest = _hash_declared(project, target, root, relative, named_roots, budget)
         lines.append(f"- Fingerprint: {kind} {root} {digest or '-'} {relative}")
     return lines
 
@@ -748,6 +750,7 @@ def classify_evidence(
     if row["counter"] is None:
         return {**result, "state": "needs-judgement", "reasons": ["no fingerprint was recorded with this entry"]}
     target = Path(state["working_directory"])
+    named_roots = recorded_root_paths(state)
     changed: list[str] = []
     unsure: list[str] = []
     for item in row["fingerprints"]:
@@ -755,7 +758,7 @@ def classify_evidence(
         if item["kind"] in ("over-budget", "unreadable"):
             unsure.append(f"{label}: recorded as {item['kind']}")  # not hashed again: it costs budget for nothing
             continue
-        now_kind, now_digest = _hash_declared(project, target, item["root"], item["path"], budget)
+        now_kind, now_digest = _hash_declared(project, target, item["root"], item["path"], named_roots, budget)
         if now_kind in ("over-budget", "unreadable"):
             unsure.append(f"{label}: {now_kind} now")
         elif (now_kind, now_digest) != (item["kind"], item["sha256"]):

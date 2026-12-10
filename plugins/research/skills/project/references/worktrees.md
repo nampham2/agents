@@ -1,8 +1,8 @@
 # Repository worktrees
 
 Every repository a project writes to gets its own git worktree, recorded in `project.json` before
-the first write. What else it needs depends on the project's delivery target (below); where the
-target demands one, a draft merge request (MR; a GitHub pull request or GitLab merge request) too.
+the first write. The rest depends on the delivery target (below); where the target demands one, a
+draft merge request (MR; a GitHub pull request or GitLab merge request) too.
 The agent runs Git and host commands only after the user confirms them.
 
 ## Delivery target
@@ -20,7 +20,10 @@ words and a reason, and lists the obligations gained and dropped. Ask the user w
 | `merged` | draft MR or `no_remote` exemption | merge record or decision, and the diff round at the merge |
 | `release` | as `merged` | as `merged`, plus a release record or version exemption and the diff round at the release |
 
-A project from before 0.38.0 keeps `policy_version` 0 (owes none of this) or 1 (owes what `release`
+The diff round opens on a recorded repository worktree, which owes it at merge and release even
+with no code task.
+
+A project from before 0.38.0 keeps `policy_version` 0 (owes none) or 1 (owes what `release`
 owes, plus the diff round for a `no_remote` or `local_only` worktree). `research-project
 migrate-policy <project-dir> --to 2 --target <target>` previews the move and writes nothing;
 `--apply --expected-revision N --confirm "<user's words>"` applies it and keeps existing records.
@@ -28,8 +31,8 @@ migrate-policy <project-dir> --to 2 --target <target>` previews the move and wri
 ## Before the first write
 
 The user's confirmation of steps 2-6 is the batched alignment reply ([grill.md](grill.md)). The
-agent asks again only when the proposal changes (a different path, branch, remote or target) or the
-reply did not cover a step.
+agent asks again only when the proposal changes (path, branch, remote or target) or the reply
+missed a step.
 
 1. `task ... start` and `workflow ... resume` return `worktree`; a warning means an unrecorded
    target repository or linked worktree.
@@ -64,15 +67,15 @@ reply did not cover a step.
 7. Record an alpha line only for a test or experiment build, and the version decision before
    closing ([versioning.md](versioning.md)).
 
-Delivery order: release, merge on the host, record the merge, then close/remove. Removal is last and
-refused while the release or merge is unrecorded.
+Delivery order: release, merge on the host, record the merge, then close/remove. Removal is refused
+while the release or merge is unrecorded.
 
 Every record takes `path` and a quoted `confirmation`; `workflow <project-dir> worktree --schema`
 prints each operation's keys.
 
 For targets `pr`, `merged` and `release` (and policy 1), `task start` refuses a task with `target`
-outputs until step 6 is recorded. Target `research` refuses such a task whether or not a worktree
-exists; target `local` does not need step 6.
+outputs until step 6 is recorded. Target `research` refuses such a task always; target `local` does
+not need step 6.
 
 ## Never
 

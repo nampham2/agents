@@ -206,9 +206,9 @@ FIELDS = {
     "dangerous": {"category", "action", "evidence", "undo"},
     "assess": {"topic", "disposition", "reason", "application"},
     "worktree": {
-        "operation", "kind", "role", "repository", "path", "branch", "confirmation", "decision", "continuation",
-        "host", "url", "number", "exempt", "files", "base", "base_moved", "alpha", "reason", "version", "merge_state",
-        "method", "evidence", "merged_head", "fix_commits", "replaces_exemption",
+        "operation", "kind", "role", "repository", "path", "branch", "name", "confirmation", "decision",
+        "continuation", "host", "url", "number", "exempt", "files", "base", "base_moved", "alpha", "reason",
+        "version", "merge_state", "method", "evidence", "merged_head", "fix_commits", "replaces_exemption",
     },
 }
 # Derived, not listed twice: an action is a read action exactly when it has an input table.
@@ -772,6 +772,9 @@ def _record_worktree(
         if role == "additional" and path == working_directory:
             raise WorkspaceError("an additional worktree cannot be the target root")
         entry = {"repository": repository, "branch": branch, "base_commit": seen["head"]}
+    if "name" in request:
+        # A name makes this entry a reference root; the path guard above already refused a second record.
+        entry["name"] = string_input(request["name"], "name")
     entry.update(
         path=path, kind=kind, role=role, status="active", recorded_at=now_iso(),
         confirmation=confirmation, closure=None,
