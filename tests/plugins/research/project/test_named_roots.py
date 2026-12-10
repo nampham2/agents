@@ -128,7 +128,10 @@ def test_a_recorded_name_is_checked_before_the_record_commits(
     """The record path validates before it writes, so a bad name never reaches `project.json`."""
     project = make_project(tmp_path, repository)
     # `refused` asserts the refusal leaves `project.json` byte-identical.
-    refused(project, "name must be lowercase letters, digits and hyphens", record, linked, name="Agents", role="additional")
+    refused(
+        project, "name must be lowercase letters, digits and hyphens",
+        record, linked, name="Agents", role="additional",
+    )
 
 
 @pytest.mark.parametrize("name", sorted(REFERENCE_ROOTS))
