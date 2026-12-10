@@ -2,6 +2,11 @@
 
 ## Releases
 
+### 0.47.1 correct inherits packet references
+
+- `correct` now copies `spec_refs` and `decision_refs` from the corrected task unless the
+  replacement supplies its own, and writes no packet key below policy 5.
+
 ### 0.47.0 repository cleanup
 
 - Removed the `dashboard` skill (`research:dashboard`, `/skill:dashboard`). This is a user-visible

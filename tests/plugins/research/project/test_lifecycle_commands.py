@@ -14,6 +14,7 @@ import pytest
 import workspace_context as context
 import workspace_journal as journal
 import workspace_lib as lib
+from workspace_documents import append_record
 from workspace_operations import task_operation
 from workspace_session import _load_state, update_project_data
 from workspace_workflows import workflow
@@ -113,6 +114,80 @@ def test_round_confirmation_checkpoint_and_bundle(project: Path) -> None:
     before = (project / "handoff.md").read_bytes()
     workflow(project, "checkpoint", request(project, "noop", continuation={}))
     assert (project / "handoff.md").read_bytes() == before
+
+
+SPEC_HEADING = "Objective and audience"
+OTHER_HEADING = "In scope"
+
+
+@pytest.fixture
+def seven(project: Path) -> Path:
+    """The `project` fixture moved to policy 7, as the policy tests rewrite a project's policy."""
+    path = project / "project.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["policy_version"] = 7
+    state["delivery_target"] = "local"
+    state["options"] = {"coordinator": False}
+    path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    return project
+
+
+def packet_planned(project: Path) -> None:
+    """T01 and T02 at policy 7, each carrying packet references; T02 depends on T01."""
+    fill_spec(project)
+    append_record(project, "decision", "Keep the parser small.", entry_id="decision-one")
+    update_project_data(
+        project,
+        {
+            "status": "PLANNING",
+            "tasks": [
+                {**task("T01"), "spec_refs": [SPEC_HEADING], "decision_refs": ["decision-one"]},
+                {**task("T02", depends_on=["T01"]), "spec_refs": [OTHER_HEADING], "decision_refs": ["decision-one"]},
+            ],
+        },
+        expected_revision=0,
+    )
+
+
+def packet_done(project: Path) -> None:
+    packet_planned(project)
+    task_operation(project, "start", "T01", expected_revision=1)
+    result = workflow(
+        project,
+        "verify",
+        {"id": "check-seven", "checks": [{"task": "T01", "argv": [sys.executable, "-c", "print('verified')"]}]},
+    )
+    record = result["attempts"][0]["result"]["record_id"]
+    task_operation(project, "finish", "T01", expected_revision=2, evidence_record_ids=[record])
+    task_operation(project, "skip", "T02", expected_revision=3, reason="Superseded within scope")
+
+
+def test_a_correction_inherits_packet_references(seven: Path) -> None:
+    packet_done(seven)
+    source = {task_["id"]: task_ for task_ in _load_state(seven)["tasks"]}
+    replacement = task("ignored")
+    replacement.pop("id")
+    created = workflow(
+        seven, "correct", request(seven, "inherit", replacement=replacement, task="T01", reason="Follow-up defect")
+    )
+    assert created["assignment"]["spec_refs"] == source["T01"]["spec_refs"]
+    assert created["assignment"]["decision_refs"] == source["T01"]["decision_refs"]
+    overridden = {**replacement, "spec_refs": ["Constraints and important assumptions"]}
+    corrected = workflow(
+        seven, "correct", request(seven, "override", replacement=overridden, task="T02", reason="Override the copy")
+    )
+    assert corrected["assignment"]["spec_refs"] == ["Constraints and important assumptions"]
+    assert corrected["assignment"]["decision_refs"] == source["T02"]["decision_refs"]
+
+
+def test_a_correction_refuses_an_invalid_packet_reference(seven: Path) -> None:
+    packet_done(seven)
+    before = (seven / "project.json").read_bytes()
+    replacement = {**task("ignored"), "spec_refs": ["Renamed heading"]}
+    replacement.pop("id")
+    with pytest.raises(lib.WorkspaceError, match="spec_refs names no"):
+        workflow(seven, "correct", request(seven, "refuse", replacement=replacement, task="T01", reason="Stale"))
+    assert (seven / "project.json").read_bytes() == before
 
 
 def test_corrections_reconciliation_reviews_and_finalization(project: Path) -> None:
