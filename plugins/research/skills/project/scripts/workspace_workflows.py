@@ -111,6 +111,7 @@ from workspace_lib import (
     DELIVERY_TARGETS,
     PLANNING_STATUS_PATTERN,
     PROJECT_TRANSITIONS,
+    TASK_PACKET_FIELDS,
     DeliveryRules,
     WorkspaceConflict,
     WorkspaceError,
@@ -1687,8 +1688,15 @@ def _build(
             raise WorkspaceError("correction source must be terminal")
         replacement = object_input(
             request.get("replacement"),
-            {"name", "success_criteria", "verification", "effect", "outputs", "depends_on", "reads"},
+            {
+                "name", "success_criteria", "verification", "effect", "outputs", "depends_on", "reads",
+                *TASK_PACKET_FIELDS,
+            },
         )
+        if task_packets_enabled(state):
+            for field in TASK_PACKET_FIELDS:
+                if field in old:
+                    replacement.setdefault(field, old[field])
         number = 1
         occupied = {task["id"] for task in state["tasks"]}
         while f"T{number:02d}" in occupied:
