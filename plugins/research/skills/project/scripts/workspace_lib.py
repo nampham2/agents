@@ -2067,11 +2067,15 @@ DESIGN_HEADING = re.compile(r"^(?P<marks>#{1,6})[ \t]+(?P<title>.*?)[ \t]*#*[ \t
 
 
 def _target_code_output(item: object, *, named_roots: "dict[str, str] | None" = None) -> bool:
-    """Whether an output is a file that is not prose in `target` or in a recorded worktree root."""
+    """Whether an output is a file that is not prose in `target` or in a recorded worktree root.
+
+    Only `target` and a recorded name count: the workspace holds plans and reports, and an `external`
+    path is a reference, so neither is code however it is spelled.
+    """
     if not (isinstance(item, dict) and isinstance(item.get("path"), str)):
         return False
     root = item.get("root")
-    if root != "target" and not _is_local_root(root, named_roots or {}):
+    if root != "target" and not (isinstance(root, str) and root in (named_roots or {})):
         return False
     return not item["path"].lower().endswith(PROSE_SUFFIXES)
 

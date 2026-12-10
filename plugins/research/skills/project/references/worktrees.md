@@ -1,8 +1,8 @@
 # Repository worktrees
 
 Every repository a project writes to gets its own git worktree, recorded in `project.json` before
-the first write. The rest depends on the delivery target (below); where the target demands one, a
-draft merge request (MR; a GitHub pull request or GitLab merge request) too.
+the first write. The rest depends on the delivery target (below); where needed, a draft merge
+request (MR; a GitHub pull request or GitLab merge request) too.
 The agent runs Git and host commands only after the user confirms them.
 
 ## Delivery target
@@ -31,8 +31,8 @@ migrate-policy <project-dir> --to 2 --target <target>` previews the move and wri
 ## Before the first write
 
 The user's confirmation of steps 2-6 is the batched alignment reply ([grill.md](grill.md)). The
-agent asks again only when the proposal changes (path, branch, remote or target) or the reply
-missed a step.
+agent asks again only when the proposal changes (a different path, branch, remote or target) or the
+reply did not cover a step.
 
 1. `task ... start` and `workflow ... resume` return `worktree`; a warning means an unrecorded
    target repository or linked worktree.
@@ -43,7 +43,7 @@ missed a step.
    the main checkout must read the same before and after.
 4. Run `git commit --allow-empty`, `git push -u origin <branch>`, then `gh pr create --draft`
    (GitHub) or `glab mr create --draft` (GitLab). Read the host from `git remote get-url origin`;
-   if it is unknown or the CLI is not logged in, stop and ask. List the branch's MRs before a retry.
+   if it is unknown or the CLI is not logged in, stop and ask. List the branch's MRs before retrying.
 5. Record it:
 
    ```json
