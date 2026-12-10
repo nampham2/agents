@@ -22,8 +22,7 @@ copies of the logic, tests that pin the old value, callers.
 
 ## Code
 
-- Keep the diff minimal and inside the scope you were given. Report any change outside it, with the
-  reason.
+- Keep the diff minimal and inside your scope. Report any change outside it, with the reason.
 - Keep each function you touch at a cyclomatic complexity of at most 10; split it before it
   passes that.
 - Cover the lines and branches you changed: at least 90%, or more where the repository demands it.
@@ -39,7 +38,7 @@ tool, functions covered, mutants killed, survived and equivalent.
 ## Gates
 
 - Before handing back, run the repository's own commands. Run the tests for what changed: the
-  tests that mirror or name a changed module, the tests that import it, and the tests that name a
+  tests that mirror or name a changed module, the ones that import it, and the ones that name a
   changed value. Run lint and type checks on the changed files, or over the whole repository where
   the repository demands it. The full suite runs at the final gate and in CI, or when the task
   asks for it.
@@ -49,13 +48,13 @@ tool, functions covered, mutants killed, survived and equivalent.
   thresholds. Fix the code or the test. A conditional skip, with a stated reason, for a platform
   that is not available is allowed, and you report it.
 - If a gate cannot be met, say which gate and why. Do not replace a check you cannot run with a
-  weaker one. A check that needs one host's tool names that host: run it there, and elsewhere
-  record it as not run, with the reason.
+  weaker one. A repository's own check that needs one host's tool names that host: run it where
+  the tool exists, and on a host without it record the check as not run, with the reason.
 - Re-run the gates after your last edit.
 
 ## Hand-back
 
 Report what you did, in this order: the outcome in a sentence; the changed and new files; the test
 that failed first, with its command and failure line; each gate with its command and exit code; the
-mutation result; and what you did not verify, such as checks not run, code paths no test
-exercised and facts you inferred rather than read. Never claim a gate you did not run and read.
+mutation result; and what you did not verify, such as checks not run, untested code paths and
+facts you inferred rather than read. Never claim a gate you did not run and read.
