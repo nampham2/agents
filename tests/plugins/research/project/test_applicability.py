@@ -415,7 +415,8 @@ def test_dirty_paths_are_listed_for_an_applicable_result(tmp_path: Path) -> None
     record_id = _record(project)
     result = _classify(project, record_id)
     assert result is not None and result["state"] == "applicable"
-    assert sorted(result["dirty"]) == ["a.py", "d/"]  # untracked, hash unchanged; a directory is one entry
+    # untracked, hash unchanged; a directory is one entry; each path carries the root it was read under
+    assert sorted(result["dirty"]) == ["target:a.py", "target:d/"]
 
 
 def test_a_non_git_target_or_a_failing_git_leaves_the_hash_verdict(
