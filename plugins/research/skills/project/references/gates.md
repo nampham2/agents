@@ -1,9 +1,9 @@
 # Quality gates
 
 A gated project cannot mark a code task DONE until its approved checks pass. A code task is a
-`local_write` task with a non-prose file in a `target` output.
+`local_write` task with a non-prose file in a `target` or named-root output.
 The design and diff gates also count an `external` or `destructive` task with a required non-prose
-`target` output.
+`target` or named-root output.
 
 ## Actions
 
@@ -78,8 +78,9 @@ edit the tool it runs. The agent waives no gate except `no-repository` (R-GATE5)
 ids of that file.
 
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
-neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A `target`
-worktree may be recorded from a repository subdirectory.
+neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A task whose
+required outputs sit in two worktrees is gated in the `target` one; the other is not gated. A
+`target` worktree may be recorded from a repository subdirectory.
 
 ## Refusal
 
@@ -96,9 +97,9 @@ the tree after a run makes it stale. Floors: diff coverage 90%, complexity 10 pe
 - `gates-no-base`: no recorded worktree holds the approved base commit. Approve the gates again in
   the worktree that holds the work.
 
-`gate-run` refuses a task that is not a code task. Once a task has
-started, its outputs and effect are locked, even after it goes back to TODO. To change them, skip
-the task and add a new one.
+`gate-run` refuses a task that is not a code task: no non-prose file under `target` or a recorded
+name. Once a task has started, its outputs and effect are locked, even after it goes back to TODO.
+To change them, skip the task and add a new one.
 
 ## Waivers
 

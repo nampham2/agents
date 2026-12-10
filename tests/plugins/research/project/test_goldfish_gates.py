@@ -478,11 +478,17 @@ def test_a_waiver_replaces_the_round_but_not_the_checks(gated: None, delivered: 
     op(project, linked, "release", version="0.24.0", files=FILES)
 
 
-def test_a_project_without_a_code_task_has_no_diff_gate(gated: None, delivered: tuple[Path, Path, Path]) -> None:
+def test_a_project_without_a_code_task_still_owes_the_diff_gate(
+    gated: None, delivered: tuple[Path, Path, Path]
+) -> None:
+    """D4: the obligation is the recorded repository worktree, not a code task."""
     project, linked, _ = delivered
     prose_task = {"id": "T01", "outputs": [{"root": "target", "path": "notes.md", "required": True}]}
     update_project_data(project, {"tasks": [prose_task]}, expected_revision=load_state(project)["revision"])
+    assert not goldfish.has_code_task(load_state(project))
     prepare_release(project, linked)
+    refuse_release(project, linked, "goldfish gate 'diff': no round covers the diff version")
+    diff_round(project, linked)
     op(project, linked, "release", version="0.24.0", files=FILES)
 
 
@@ -497,13 +503,19 @@ def test_an_external_task_with_a_required_code_output_has_the_diff_gate(
     op(project, linked, "release", version="0.24.0", files=FILES)
 
 
-def test_an_external_task_with_only_an_optional_log_has_no_diff_gate(
+def test_an_external_task_with_only_an_optional_log_is_not_a_code_task(
     gated: None, delivered: tuple[Path, Path, Path]
 ) -> None:
     project, linked, _ = delivered
     task = external(path="run.log", required=False)
     update_project_data(project, {"tasks": [task]}, expected_revision=load_state(project)["revision"])
+    assert not goldfish.has_code_task(load_state(project))
+    # The design gate keeps the code-task key; the diff obligation is the recorded repository worktree (D4).
+    running = {**task, "status": "RUNNING"}
+    assert design_gate_errors(project, {"tasks": []}, {**load_state(project), "tasks": [running]}) == []
     prepare_release(project, linked)
+    refuse_release(project, linked, "goldfish gate 'diff': no round covers the diff version")
+    diff_round(project, linked)
     op(project, linked, "release", version="0.24.0", files=FILES)
 
 
@@ -747,7 +759,7 @@ def test_an_external_code_task_started_with_no_design_round_is_reported(gated: N
 def test_release_merge_and_closure_events_with_no_round_are_reported(gated: None, project: Path) -> None:
     later = "2026-11-01T10:00:00+00:00"
     entry = {
-        "path": "/w", "version_line": {"release": {"version": "1.0.0", "recorded_at": later}},
+        "path": "/w", "repository": "/r", "version_line": {"release": {"version": "1.0.0", "recorded_at": later}},
         "merge": {"state": "merged", "recorded_at": later}, "pull_request": {"number": 1},
         "closure": {"observed_at": later},
     }
@@ -756,7 +768,7 @@ def test_release_merge_and_closure_events_with_no_round_are_reported(gated: None
         f"the release of /w at {later} has no Goldfish diff round",
         f"the merge of /w at {later} has no Goldfish diff round",
     ]
-    unmerged = {"path": "/w", "pull_request": {"number": 1}, "closure": {"observed_at": later}}
+    unmerged = {"path": "/w", "repository": "/r", "pull_request": {"number": 1}, "closure": {"observed_at": later}}
     assert goldfish_event_warnings(project, {"tasks": [code()], "worktrees": [unmerged]}) == [
         f"worktree /w was closed at {later} with no merge recorded"
     ]
@@ -764,7 +776,10 @@ def test_release_merge_and_closure_events_with_no_round_are_reported(gated: None
     assert goldfish_event_warnings(project, {"tasks": [code()], "worktrees": [declined]}) == []
     early = {**unmerged, "closure": {"observed_at": "1999-01-01T00:00:00+00:00"}}
     assert goldfish_event_warnings(project, {"tasks": [code()], "worktrees": [early]}) == []
-    assert goldfish_event_warnings(project, {"tasks": [prose()], "worktrees": [entry]}) == []
+    # A project with no code task owes the same events (D4), and an entry with no repository owes none.
+    assert len(goldfish_event_warnings(project, {"tasks": [prose()], "worktrees": [entry]})) == 2
+    no_repository = {key: value for key, value in entry.items() if key != "repository"}
+    assert goldfish_event_warnings(project, {"tasks": [code()], "worktrees": [no_repository]}) == []
 
 
 def test_the_events_are_not_reported_before_the_instant(project: Path) -> None:
@@ -845,7 +860,10 @@ def test_hand_edited_records_do_not_crash_the_reporting_or_the_gates(gated: None
     assert goldfish_event_warnings(project, {"tasks": "x", "worktrees": "x"}) == []
     assert design_gate_errors(project, {"tasks": None}, {"tasks": "x"}) == []
     state = {"tasks": [code()]}
-    assert delivery_gate_errors(project, {"tasks": ["x"]}, {"repository": "/r", "path": "/w"}, "release", {}) == []
+    assert delivery_gate_errors(project, {"tasks": "x"}, {"repository": None, "path": "/w"}, "release", {}) == []
+    assert delivery_gate_errors(project, {"tasks": "x"}, {"repository": "/r", "path": "/w"}, "release", {}) == [
+        "goldfish gate 'diff': the worktree record has no branch or path"
+    ]
     assert delivery_gate_errors(project, state, {"repository": "/r", "path": "/w"}, "release", {}) == [
         "goldfish gate 'diff': the worktree record has no branch or path"
     ]

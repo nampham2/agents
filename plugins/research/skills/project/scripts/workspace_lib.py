@@ -188,6 +188,10 @@ def tags_of(state: "dict[str, Any]") -> "list[str]":
     if isinstance(value, list) and _valid_tag_list(value):
         return list(value)
     return []
+# A recorded worktree name is also a reference root, so it is a literal: lowercase letters, digits and
+# hyphens, at most 64 characters. `workspace_evidence` embeds the source to parse a fingerprint line.
+WORKTREE_NAME_SOURCE = r"[a-z0-9][a-z0-9-]{0,63}"
+WORKTREE_NAME_PATTERN = re.compile(rf"^{WORKTREE_NAME_SOURCE}$")
 WORKTREE_FIELDS = {
     "repository",
     "path",
@@ -1283,8 +1287,49 @@ def _missing_fields(value: dict[str, Any], required: set[str] | frozenset[str], 
         report.errors.append(f"{label}: missing fields: {', '.join(missing)}")
 
 
+def recorded_root_paths(state: object) -> "dict[str, str]":
+    """The path of every recorded worktree name, read leniently from a state of any shape.
+
+    A reference's root may be one of the four built-in words or the name recorded on a worktree entry,
+    and that entry's path is the root. Only a well-formed name over an absolute path is a root: a hand
+    edit must reach `_validate_worktrees` as an error rather than widening the vocabulary quietly.
+    """
+    worktrees = state.get("worktrees") if isinstance(state, dict) else None
+    if not isinstance(worktrees, list):
+        return {}
+    roots: dict[str, str] = {}
+    for entry in worktrees:
+        if not isinstance(entry, dict):
+            continue
+        name, path = entry.get("name"), entry.get("path")
+        if (
+            _non_empty_string(name) and name not in REFERENCE_ROOTS and WORKTREE_NAME_PATTERN.fullmatch(name)
+            and _non_empty_string(path) and Path(path).is_absolute()
+            and entry.get("kind") != "none"
+        ):
+            roots.setdefault(name, path)
+    return roots
+
+
+def _is_local_root(root: object, named_roots: "dict[str, str]") -> TypeGuard[str]:
+    """A root is a built-in word or a recorded worktree name; both are looked up, never assumed."""
+    return isinstance(root, str) and (root in REFERENCE_ROOTS or root in named_roots)
+
+
+def _allowed_roots(named_roots: "dict[str, str]") -> str:
+    """What a refusal lists as allowed: the four built-ins, then the recorded names when there are any."""
+    words = ", ".join(sorted(REFERENCE_ROOTS))
+    names = ", ".join(sorted(named_roots))
+    return f"{words} or a recorded name ({names})" if names else f"{words} and no worktree name is recorded"
+
+
 def _resolve_local_reference(
-    project_dir: Path, working_directory: Path, root: str, path: str
+    project_dir: Path,
+    working_directory: Path,
+    root: str,
+    path: str,
+    *,
+    named_roots: "dict[str, str] | None" = None,
 ) -> tuple[Path | None, str | None]:
     relative = Path(path)
     if relative.is_absolute() or ".." in relative.parts:
@@ -1292,14 +1337,19 @@ def _resolve_local_reference(
     # Enumerated rather than defaulted: the previous form resolved anything that was not
     # "workspace" against working_directory, so a new root would have silently pointed at the
     # target repository and a mistyped one would have resolved instead of being refused.
+    named = named_roots or {}
     if root == "workspace":
         base = project_dir
     elif root == "workspace_root":
         base = project_dir.parent
     elif root == "target":
         base = working_directory
+    elif root in named:
+        base = Path(named[root])
     else:
-        return None, f"unknown local reference root {root!r}"
+        names = ", ".join(sorted(named))
+        hint = f"recorded names: {names}" if names else "no worktree name is recorded"
+        return None, f"unknown local reference root {root!r}; {hint}"
     try:
         resolved_base = base.resolve()
         resolved = (base / relative).resolve()
@@ -1339,6 +1389,7 @@ def _validate_output_reference(
     require_exists: bool,
     report: ValidationReport,
     *,
+    named_roots: "dict[str, str] | None" = None,
     missing_is_error: bool = True,
 ) -> None:
     if not isinstance(value, dict):
@@ -1349,8 +1400,9 @@ def _validate_output_reference(
     root = value.get("root")
     path = value.get("path")
     required = value.get("required")
-    if not _enum_string(root, REFERENCE_ROOTS):
-        report.errors.append(f"{label}: invalid root {root!r}; allowed: {', '.join(sorted(REFERENCE_ROOTS))}")
+    named = named_roots or {}
+    if not _is_local_root(root, named):
+        report.errors.append(f"{label}: invalid root {root!r}; allowed: {_allowed_roots(named)}")
         return
     if not _non_empty_string(path):
         report.errors.append(f"{label}: path must be a non-empty string")
@@ -1362,7 +1414,7 @@ def _validate_output_reference(
         if not is_external_reference(path):
             report.errors.append(f"{label}: invalid external reference {path!r}; {EXTERNAL_REFERENCE_RULE}")
         return
-    resolved, error = _resolve_local_reference(project_dir, working_directory, root, path)
+    resolved, error = _resolve_local_reference(project_dir, working_directory, root, path, named_roots=named)
     if error:
         report.errors.append(f"{label}: {error}: {path}")
     elif require_exists and required and resolved is not None and not resolved.exists():
@@ -1385,6 +1437,7 @@ def _validate_evidence_reference(
     require_exists: bool,
     report: ValidationReport,
     *,
+    named_roots: "dict[str, str] | None" = None,
     missing_is_error: bool = True,
 ) -> None:
     if not isinstance(value, dict):
@@ -1395,8 +1448,9 @@ def _validate_evidence_reference(
     root = value.get("root")
     path = value.get("path")
     anchor = value.get("anchor")
-    if not _enum_string(root, REFERENCE_ROOTS):
-        report.errors.append(f"{label}: invalid root {root!r}; allowed: {', '.join(sorted(REFERENCE_ROOTS))}")
+    named = named_roots or {}
+    if not _is_local_root(root, named):
+        report.errors.append(f"{label}: invalid root {root!r}; allowed: {_allowed_roots(named)}")
         return
     if not _non_empty_string(path):
         report.errors.append(f"{label}: path must be a non-empty string")
@@ -1407,7 +1461,7 @@ def _validate_evidence_reference(
         if not is_external_reference(path):
             report.errors.append(f"{label}: invalid external evidence reference {path!r}; {EXTERNAL_REFERENCE_RULE}")
         return
-    resolved, error = _resolve_local_reference(project_dir, working_directory, root, path)
+    resolved, error = _resolve_local_reference(project_dir, working_directory, root, path, named_roots=named)
     if error:
         report.errors.append(f"{label}: {error}: {path}")
     elif require_exists and resolved is not None and not resolved.is_file():
@@ -1993,9 +2047,10 @@ def planning_warnings(project_dir: Path, status: object, state: "dict[str, Any] 
 # The design document, `artifacts/architecture.md`, is written by the first task of a project that
 # writes code and kept current by every code task after it. A Goldfish round gates the first code task;
 # the checks on its shape are warnings for a project created on or after `PLANNING_SPLIT_FROM` and nothing else: a docs-only plan, a
-# closed project and an older project are quiet. A code task is a `local_write` task with a `target`
-# output that is not prose; the test is a heuristic that only drives warnings. `writes_target_code` is that
-# test widened for the design and diff gates: an `external` or `destructive` task counts with a required one.
+# closed project and an older project are quiet. A code task is a `local_write` task with a `target` or
+# recorded-name output that is not prose; the test is a heuristic that only drives warnings.
+# `writes_target_code` is that test widened for the design and diff gates: an `external` or `destructive` task
+# counts with a required one.
 PROSE_SUFFIXES = (".md", ".rst", ".txt")
 # Sections every design carries; a profile named on its `Profiles:` line adds the others.
 DESIGN_CORE_SECTIONS = (
@@ -2012,34 +2067,38 @@ DESIGN_PROFILES_LINE = re.compile(r"^\W*profiles?\W*:(?P<names>.*)$", re.IGNOREC
 DESIGN_HEADING = re.compile(r"^(?P<marks>#{1,6})[ \t]+(?P<title>.*?)[ \t]*#*[ \t]*$", re.MULTILINE)
 
 
-def _target_code_output(item: object) -> bool:
-    """Whether an output is a `target` file that is not prose."""
-    return (
-        isinstance(item, dict)
-        and item.get("root") == "target"
-        and isinstance(item.get("path"), str)
-        and not item["path"].lower().endswith(PROSE_SUFFIXES)
-    )
+def _target_code_output(item: object, *, named_roots: "dict[str, str] | None" = None) -> bool:
+    """Whether an output is a file that is not prose in `target` or in a recorded worktree root.
+
+    Only `target` and a recorded name count: the workspace holds plans and reports, and an `external`
+    path is a reference, so neither is code however it is spelled.
+    """
+    if not (isinstance(item, dict) and isinstance(item.get("path"), str)):
+        return False
+    root = item.get("root")
+    if root != "target" and not (isinstance(root, str) and root in (named_roots or {})):
+        return False
+    return not item["path"].lower().endswith(PROSE_SUFFIXES)
 
 
-def is_code_task(task: object) -> bool:
-    """Whether `task` writes files that are not prose into the target (arbitrary JSON is never one)."""
+def is_code_task(task: object, *, named_roots: "dict[str, str] | None" = None) -> bool:
+    """Whether `task` writes files that are not prose into the target or a named root (JSON is never one)."""
     if not isinstance(task, dict):
         return False
     effect = task.get("effect")
     outputs = task.get("outputs")
     if not isinstance(effect, dict) or effect.get("kind") != "local_write" or not isinstance(outputs, list):
         return False
-    return any(_target_code_output(item) for item in outputs)
+    return any(_target_code_output(item, named_roots=named_roots) for item in outputs)
 
 
-def writes_target_code(task: object) -> bool:
-    """`is_code_task`, or an `external` or `destructive` task with a required non-prose `target` output.
+def writes_target_code(task: object, *, named_roots: "dict[str, str] | None" = None) -> bool:
+    """`is_code_task`, or an `external` or `destructive` task with a required non-prose code output.
 
-    The design and diff gates use this one, so a task that writes target code and also pushes owes them. An
-    optional output (a log, a data file) never counts. The gates, personas and checks keep `is_code_task`.
+    The design and diff gates use this one, so a task that writes target or named-root code and also pushes owes
+    them. An optional output (a log, a data file) never counts. The gates, personas and checks keep `is_code_task`.
     """
-    if is_code_task(task):
+    if is_code_task(task, named_roots=named_roots):
         return True
     if not isinstance(task, dict):
         return False
@@ -2048,7 +2107,7 @@ def writes_target_code(task: object) -> bool:
     if not isinstance(effect, dict) or effect.get("kind") not in ("external", "destructive"):
         return False
     return isinstance(outputs, list) and any(
-        _target_code_output(item) and item.get("required") is True for item in outputs
+        _target_code_output(item, named_roots=named_roots) and item.get("required") is True for item in outputs
     )
 
 
@@ -2076,8 +2135,13 @@ def design_document_warnings(project_dir: Path, status: object, state: "dict[str
     if not _created_on_or_after(state, PLANNING_SPLIT_FROM):
         return []
     tasks = state.get("tasks")
+    named_roots = recorded_root_paths(state)
     code_tasks = (
-        [task for task in tasks if writes_target_code(task) and task.get("status") != "SKIPPED"]
+        [
+            task
+            for task in tasks
+            if writes_target_code(task, named_roots=named_roots) and task.get("status") != "SKIPPED"
+        ]
         if isinstance(tasks, list)
         else []
     )
@@ -2583,20 +2647,27 @@ def _validate_worktrees(
         report.errors.append("project: worktrees must be a list")
         return
     seen_paths: set[str] = set()
+    seen_names: dict[str, str] = {}
     target_entries: list[tuple[str, object, str, str]] = []
     for index, entry in enumerate(value, start=1):
         label = f"worktree #{index}"
         if not isinstance(entry, dict):
             report.errors.append(f"{label}: must be an object")
             continue
-        target = _validate_worktree_entry(entry, label, seen_paths, report, check_files=check_files)
+        target = _validate_worktree_entry(entry, label, seen_paths, seen_names, report, check_files=check_files)
         if target is not None:
             target_entries.append(target)
     _check_target_entries(target_entries, working_directory, report)
 
 
 def _validate_worktree_entry(
-    entry: dict[str, Any], label: str, seen_paths: set[str], report: ValidationReport, *, check_files: bool
+    entry: dict[str, Any],
+    label: str,
+    seen_paths: set[str],
+    seen_names: dict[str, str],
+    report: ValidationReport,
+    *,
+    check_files: bool,
 ) -> "tuple[str, object, str, str] | None":
     """Validate one worktree record; a `target` record that is well enough formed is returned for the root check."""
     _missing_fields(entry, WORKTREE_FIELDS, label, report)
@@ -2613,6 +2684,7 @@ def _validate_worktree_entry(
         if not _enum_string(value, allowed):
             report.errors.append(f"{label}: {name} must be one of {', '.join(sorted(allowed))}")
     path_value = _worktree_path(entry, label, seen_paths, report)
+    _worktree_name(entry, label, seen_names, report)
     target = None
     if kind == "none":
         _validate_non_repository_worktree(entry, label, status, report)
@@ -2636,10 +2708,35 @@ def _worktree_path(entry: dict[str, Any], label: str, seen_paths: set[str], repo
     return str(path_value)
 
 
+def _worktree_name(entry: dict[str, Any], label: str, seen_names: dict[str, str], report: ValidationReport) -> None:
+    """A recorded name is a reference root, so it is a role, a shape, a reserved word and a uniqueness check."""
+    name = entry.get("name")
+    if name is None:
+        return
+    # A name is how a task declares work in a repository the project does not target. On the target entry
+    # it would turn the delivery target into a non-`target` root, and a write declared under it would owe
+    # no merge request; the built-in `target` word already names that repository.
+    if entry.get("role") == "target":
+        report.errors.append(f"{label}: name must be null when role is target")
+        return
+    # The reserved words are refused before the shape, because `workspace_root` carries an underscore and
+    # the caller's answer to it is the vocabulary, not the pattern.
+    if isinstance(name, str) and name in REFERENCE_ROOTS:
+        report.errors.append(f"{label}: name must not be a reference root: {', '.join(sorted(REFERENCE_ROOTS))}")
+        return
+    if not _non_empty_string(name) or not WORKTREE_NAME_PATTERN.fullmatch(name):
+        report.errors.append(f"{label}: name must be lowercase letters, digits and hyphens, at most 64 characters")
+        return
+    if name in seen_names:
+        report.errors.append(f"{label}: duplicate worktree name {name}; {seen_names[name]} already holds it")
+        return
+    seen_names[name] = label
+
+
 def _validate_non_repository_worktree(
     entry: dict[str, Any], label: str, status: object, report: ValidationReport
 ) -> None:
-    for field_name in ("repository", "branch", "base_commit"):
+    for field_name in ("repository", "branch", "base_commit", "name"):
         if entry.get(field_name) is not None:
             report.errors.append(f"{label}: {field_name} must be null when kind is none")
     if status != "active" or entry.get("closure") is not None:
@@ -2788,6 +2885,7 @@ def validate_v3_state(
         errors_before = len(report.errors)
         _validate_worktrees(state["worktrees"], working_directory, report, check_files=check_files)
         worktrees_valid = len(report.errors) == errors_before
+    named_roots = recorded_root_paths(state)
 
     current_tasks = state.get("current_tasks")
     if not isinstance(current_tasks, list) or not all(_non_empty_string(item) for item in current_tasks):
@@ -2827,6 +2925,7 @@ def validate_v3_state(
             working_directory,
             require_exists=check_files,
             report=report,
+            named_roots=named_roots,
         )
     if _enum_string(review_status, {"accepted", "recorded"}) and (review_cycle < 1 or not review_evidence):
         report.errors.append(f"review: status {review_status!r} requires a cycle and evidence")
@@ -2885,6 +2984,7 @@ def validate_v3_state(
                 working_directory,
                 require_exists=check_files and task_status == "DONE",
                 report=report,
+                named_roots=named_roots,
                 missing_is_error=already_done is None or task_id not in already_done,
             )
 
@@ -2900,6 +3000,7 @@ def validate_v3_state(
                 working_directory,
                 require_exists=check_files and task_status == "DONE",
                 report=report,
+                named_roots=named_roots,
                 missing_is_error=already_done is None or task_id not in already_done,
             )
         if task_status == "DONE" and not evidence:
@@ -3432,6 +3533,7 @@ def validate_v4_state(
         errors_before = len(report.errors)
         _validate_worktrees(state["worktrees"], working_directory, report, check_files=check_files)
         worktrees_valid = len(report.errors) == errors_before
+    named_roots = recorded_root_paths(state)
 
     current_tasks = state.get("current_tasks")
     if not isinstance(current_tasks, list) or not all(_non_empty_string(item) for item in current_tasks):
@@ -3471,6 +3573,7 @@ def validate_v4_state(
             working_directory,
             require_exists=check_files,
             report=report,
+            named_roots=named_roots,
         )
     if _enum_string(review_status, {"accepted", "recorded"}) and (review_cycle < 1 or not review_evidence):
         report.errors.append(f"review: status {review_status!r} requires a cycle and evidence")
@@ -3593,6 +3696,7 @@ def validate_v4_state(
                 working_directory,
                 require_exists=check_files and task_status == "DONE",
                 report=report,
+                named_roots=named_roots,
                 missing_is_error=already_done is None or task_id not in already_done,
             )
 
@@ -3608,6 +3712,7 @@ def validate_v4_state(
                 working_directory,
                 require_exists=check_files and task_status == "DONE",
                 report=report,
+                named_roots=named_roots,
                 missing_is_error=already_done is None or task_id not in already_done,
             )
         if task_status == "DONE" and not evidence:
@@ -6893,13 +6998,20 @@ def _gate_profile_errors(project_dir: Path, previous: dict[str, Any], candidate:
         if isinstance(task, dict) and isinstance(task.get("id"), str)
     }
     errors: list[str] = []
+    named_roots = recorded_root_paths(candidate)
+    before_roots = recorded_root_paths(previous)
     for task in tasks:
         if not isinstance(task, dict) or not isinstance(task.get("id"), str) or task.get("status") != "DONE":
             continue
         old = before.get(task["id"], {})
         if old.get("status") != "DONE":
             # A task that was a code task before is judged even when this patch rewrote its outputs or effect.
-            judged = task if is_code_task(task) or not is_code_task(old) else {**old, "status": "DONE"}
+            # Each state is classified from its own names: the previous one may have recorded fewer.
+            judged = (
+                task
+                if is_code_task(task, named_roots=named_roots) or not is_code_task(old, named_roots=before_roots)
+                else {**old, "status": "DONE"}
+            )
             errors.extend(f"task {task['id']}: {finding}" for finding in gate_findings(project_dir, candidate, judged))
     return errors
 

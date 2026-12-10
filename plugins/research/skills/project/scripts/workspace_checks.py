@@ -27,6 +27,7 @@ from workspace_lib import (
     is_code_task,
     load_json,
     record_evidence_result,
+    recorded_root_paths,
 )
 from workspace_session import _load_state
 
@@ -291,7 +292,8 @@ def control_warnings(project: Path, state: "dict[str, Any] | None" = None) -> li
     as never observed. Unreadable journals are skipped rather than repaired at finalize.
     """
     if state is not None and has_review_rules(delivery_rules(state).policy) and not any(
-        is_code_task(task) and task.get("status") in ("RUNNING", "DONE") for task in state.get("tasks", [])
+        is_code_task(task, named_roots=recorded_root_paths(state)) and task.get("status") in ("RUNNING", "DONE")
+        for task in state.get("tasks", [])
     ):
         return []  # policy 3 or later: a project with no code task started or done has no check to prove can fail
     project = project.resolve()

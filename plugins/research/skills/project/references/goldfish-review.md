@@ -4,8 +4,9 @@ A Goldfish is a fresh agent with no history; it reads one target, writes nothing
 Self-review never counts.
 
 Each gate needs a current round: `spec` before the requirements confirmation; `planning` before
-the planning confirmation; `design` before the first code task; `diff` before release and
-merge records and, per target, closure. Edit before closing; a later edit stales the round.
+the planning confirmation; `design` before the first code task; `diff` on a recorded repository
+worktree, before release and merge records and, per target, closure. Edit before closing; a later
+edit stales the round.
 
 1. Run `workflow <project-dir> goldfish`, `operation: open`, with `target` (`diff` adds
    `worktree`, its recorded path) and `stages`. Keep `round`, `token`, `reviewed`; report_paths

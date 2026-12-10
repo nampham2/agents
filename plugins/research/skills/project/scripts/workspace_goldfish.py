@@ -31,6 +31,7 @@ from workspace_lib import (
     planning_path,
     proposal_digest,
     read_text,
+    recorded_root_paths,
     writes_target_code,
 )
 from workspace_occupancy import _query
@@ -186,7 +187,11 @@ def _objects(value: object) -> "list[dict[str, Any]]":
 
 def has_code_task(state: "dict[str, Any]") -> bool:
     """Whether the project has a code task that is not skipped."""
-    return any(writes_target_code(task) and task.get("status") != "SKIPPED" for task in _objects(state.get("tasks")))
+    named_roots = recorded_root_paths(state)
+    return any(
+        writes_target_code(task, named_roots=named_roots) and task.get("status") != "SKIPPED"
+        for task in _objects(state.get("tasks"))
+    )
 
 
 def worktree_entry(state: "dict[str, Any]", path: object) -> "dict[str, Any]":
@@ -264,8 +269,8 @@ def _target_fields(state: "dict[str, Any]", request: "dict[str, Any]") -> "tuple
         if target == "design" and not has_code_task(state):
             raise WorkspaceError("this project has no code task, so it has no design gate")
         return target, None, None
-    if not has_code_task(state):
-        raise WorkspaceError("this project has no code task, so it has no diff gate")
+    # A diff round covers a recorded repository worktree, not a code task: `worktree_entry` refuses a
+    # project that records none, which is the only reason an open is refused.
     entry = worktree_entry(state, request.get("worktree"))
     commit = request.get("commit")
     return target, entry["path"], commit
@@ -917,8 +922,9 @@ def confirm_gate_errors(
 def _code_started(state: "dict[str, Any]") -> bool:
     # A task that ran leaves a status, a start stamp or evidence. An in-flight project from before the
     # stamps may show none of them for a blocked task, and then its resume asks for a design round once.
+    named_roots = recorded_root_paths(state)
     return any(
-        writes_target_code(task)
+        writes_target_code(task, named_roots=named_roots)
         and (task.get("status") in ("RUNNING", "DONE") or task.get("started_at") or task.get("evidence"))
         for task in _objects(state.get("tasks"))
     )
@@ -932,8 +938,9 @@ def design_gate_errors(project: Path, previous: "dict[str, Any]", candidate: "di
     """
     if not workspace_lib.is_goldfish_gated(candidate) or _code_started(previous):
         return []
+    named_roots = recorded_root_paths(candidate)
     running = any(
-        writes_target_code(task) and task.get("status") in ("RUNNING", "DONE")
+        writes_target_code(task, named_roots=named_roots) and task.get("status") in ("RUNNING", "DONE")
         for task in _objects(candidate.get("tasks"))
     )
     if not running:
@@ -1109,9 +1116,11 @@ def delivery_gate_errors(
 
     A project with no delivery target (policy 0 and 1, or policy 2 before one is set) keeps the 0.37 order:
     the record check runs first, whatever the event. With a target, an event that owes nothing returns first.
+    The obligation keys on a recorded repository worktree, not on a code task: a project that holds no code
+    task still owes the round for the branch it delivers.
     A merge request may list `fix_commits`: the commits after the reviewed head, checked by ancestry.
     """
-    if not workspace_lib.is_goldfish_gated(state) or not has_code_task(state) or not entry.get("repository"):
+    if not workspace_lib.is_goldfish_gated(state) or not entry.get("repository"):
         return []
     rules = workspace_lib.delivery_rules(state)
     incomplete = not entry.get("branch") or not entry.get("path")
@@ -1293,11 +1302,14 @@ def _object(value: object) -> "dict[str, Any]":
 def _worktree_event_warnings(
     entry: "dict[str, Any]", passed: "set[Any]", rules: "workspace_lib.DeliveryRules"
 ) -> "list[str]":
-    """Release, merge and closure events of one worktree at or after the instant with no diff round.
+    """Release, merge and closure events of one recorded repository worktree with no diff round.
 
     A release or merge record stores no commit, so the check is that the worktree has a passing diff round
-    at all, not that the round covers the commit that shipped.
+    at all, not that the round covers the commit that shipped. A `kind: none` entry, or one with no recorded
+    repository, has no branch and owes nothing.
     """
+    if not entry.get("repository"):
+        return []
     path = entry.get("path")
     merge = _object(entry.get("merge"))
     release = _object(_object(entry.get("version_line")).get("release"))
@@ -1348,12 +1360,18 @@ def goldfish_event_warnings(project: Path, state: "dict[str, Any]") -> "list[str
             )
     if has_code_task(state):
         designed = any(item[0] == "design" for item in passed)
+        named_roots = recorded_root_paths(state)
         for task in _objects(state.get("tasks")):
-            if writes_target_code(task) and _at_or_after_instant(task.get("started_at"), policy) and not designed:
+            if (
+                writes_target_code(task, named_roots=named_roots)
+                and _at_or_after_instant(task.get("started_at"), policy)
+                and not designed
+            ):
                 found.append(f"code task {task.get('id')} started at {task['started_at']} with no design round")
-        rules = workspace_lib.delivery_rules(state)
-        for entry in _objects(state.get("worktrees")):
-            found += _worktree_event_warnings(entry, passed, rules)
+    # The worktree obligation is the recorded repository, so it runs for a project with no code task.
+    rules = workspace_lib.delivery_rules(state)
+    for entry in _objects(state.get("worktrees")):
+        found += _worktree_event_warnings(entry, passed, rules)
     return found
 
 

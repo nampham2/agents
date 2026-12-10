@@ -125,9 +125,9 @@ question.
   ### Destructive and external actions
   ```
 
-  Deliverables carry their `target`, `workspace` or `external` root; destructive and external
-  actions carry their authorization state. An empty section is not yet grilled: say so there, do
-  not delete the heading.
+  Deliverables carry their root (`target`, a recorded worktree name, `workspace`, `workspace_root`
+  or `external`); destructive and external actions carry their authorization state. An empty
+  section is not yet grilled: say so there, do not delete the heading.
 - Append one dated `## Decision history` entry per settled branch, plus one recording the user's
   confirmation and what it covered. History is append-only; the specification is kept current.
 - A new project does not leave `ALIGNING` until this confirmation and the planning agreement are

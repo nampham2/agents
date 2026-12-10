@@ -101,8 +101,8 @@ unrelated changes. It must stand without the chat transcript, with these section
 10. Lessons applied, with rejection or deferral reasons.
 11. Agreement record: the confirmation block the tool appends.
 
-**Design task.** When any task writes code (`local_write` with a `target` output that is not `.md`,
-`.rst` or `.txt`), the first task is the design task: no dependencies, output
+**Design task.** When any task writes code (`local_write` with a `target` or named-root output that
+is not `.md`, `.rst` or `.txt`), the first task is the design task: no dependencies, output
 `artifacts/architecture.md` under root `workspace`. Every later code task's success criteria include
 "update `artifacts/architecture.md` and its status row". Validation warns, never blocks, when the
 document is missing, lacks a section or lacks a row for a `DONE` code task.

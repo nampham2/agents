@@ -24,6 +24,8 @@ from workspace_lib import DeliveryRules, WorkspaceError
 from workspace_workflows import workflow
 
 from tests.plugins.research.project.test_delivery import FILES, URL, entry_of, fetched, op, write_versions
+from tests.plugins.research.project.test_goldfish import close as close_round
+from tests.plugins.research.project.test_goldfish import open_round, report
 from tests.plugins.research.project.test_lifecycle_commands import request
 from tests.plugins.research.project.test_lightweight_opt_in import opt_in
 from tests.plugins.research.project.test_packets import HEADING, _set
@@ -98,6 +100,14 @@ def _send(project: Path, linked: Path, operation: str, **fields: Any) -> Callabl
     return lambda words: op(project, linked, operation, **{**fields, "confirmation": words})
 
 
+def _diff_round(project: Path, linked: Path) -> str:
+    """Record a passing diff round on the worktree's head and return it; the release and the merge owe one."""
+    head = git(linked, "rev-parse", "HEAD")
+    opened = open_round(project, "diff", ("combined",), worktree=str(linked), commit=head)
+    close_round(project, opened, reports=report(("combined",)))
+    return head
+
+
 def site_12_no_remote(tmp_path: Path, light: bool) -> Env:
     project, linked = _delivery(tmp_path, light, remote=False)
     return Env(
@@ -135,6 +145,9 @@ def site_15_release_replacing_exemption(tmp_path: Path, light: bool) -> Env:
     project, linked = _delivery(tmp_path, light)
     op(project, linked, "alpha", exempt=True, reason="docs-only project", confirmation=USER)
     write_versions(linked, "0.24.0", None)
+    git(linked, "add", "pyproject.toml", "plugin.json")
+    git(linked, "commit", "-q", "-m", "release 0.24.0")
+    _diff_round(project, linked)
     return Env(
         project,
         _send(project, linked, "release", version="0.24.0", files=FILES, replaces_exemption=True),
@@ -145,9 +158,11 @@ def site_15_release_replacing_exemption(tmp_path: Path, light: bool) -> Env:
 def site_16_merge(tmp_path: Path, light: bool) -> Env:
     project, linked = _delivery(tmp_path, light)
     op(project, linked, "pull_request", host="github", url=URL, number=7, confirmation=USER)
+    merged_head = _diff_round(project, linked)
     return Env(
         project,
-        _send(project, linked, "merge", merge_state="merged", method="squash", evidence="abc123"),
+        _send(project, linked, "merge", merge_state="merged", method="squash", evidence="abc123",
+              merged_head=merged_head),
         lambda: entry_of(project)["merge"],
     )
 

@@ -41,9 +41,9 @@ _PROMOTION = frozenset({"topic", "body", "description", "kind", "scope", "expect
 _PROMOTION_REQUIRED = frozenset({"topic", "body", "expected_sha256"})
 _AUTHORIZATION = frozenset({"required", "status", "scope", "source", "authorized_at"})
 
-# The optional delivery records of a worktree entry.
+# The optional delivery records of a worktree entry, and the name that makes it a reference root.
 WORKTREE_OPTIONAL_FIELDS = frozenset({
-    "pull_request", "pr_exemption", "version_line", "version_exemption", "merge", "version_exemption_replaced",
+    "name", "pull_request", "pr_exemption", "version_line", "version_exemption", "merge", "version_exemption_replaced",
     "pr_exemption_replaced",
 })
 # The keys of the record a release leaves when it replaces a version exemption: the old exemption, then the release.

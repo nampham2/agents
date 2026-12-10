@@ -435,6 +435,18 @@ class ChangesReleaseEntryTests(unittest.TestCase):
         self.assertIn("Update every machine before opening a policy 7 project", entry)
         self.assertNotIn("0.45.x hint release", entry)
 
+    def test_the_048_compatibility_bullet_states_what_an_older_copy_refuses(self) -> None:
+        text = self.changes()
+        start = text.index("### 0.48.0 ")
+        end = text.index("### 0.47.2 ")
+        entry = " ".join(text[start:end].split())
+        self.assertIn(
+            "an older plugin copy refuses a project record whose worktree entry carries `name`", entry
+        )
+        self.assertIn("unexpected fields: name; allowed: ...", entry)
+        self.assertIn("with the newer-plugin hint", entry)
+        self.assertIn("That is why this release is a minor, not a patch", entry)
+
 
 if __name__ == "__main__":
     unittest.main()
