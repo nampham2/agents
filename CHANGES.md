@@ -2,6 +2,14 @@
 
 ## Releases
 
+### 0.47.2 the manifest validation is host-specific
+
+- `AGENTS.md` now says the `claude plugin validate --strict` commands run where the `claude` CLI
+  is installed, and that a host without it records the validation as not run, with the reason.
+- The project skill's coding standard says a repository check that needs one host's tool names
+  that host, runs it where the tool exists and records it as not run elsewhere with the reason.
+- The standard's sentences were reworded to stay under its 600-word ceiling.
+
 ### 0.47.1 correct inherits packet references
 
 - `correct` now copies `spec_refs` and `decision_refs` from the corrected task unless the
