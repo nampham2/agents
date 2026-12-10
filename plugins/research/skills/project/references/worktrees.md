@@ -43,7 +43,8 @@ reply did not cover a step.
    the main checkout must read the same before and after.
 4. Run `git commit --allow-empty`, `git push -u origin <branch>`, then `gh pr create --draft`
    (GitHub) or `glab mr create --draft` (GitLab). Read the host from `git remote get-url origin`;
-   if it is unknown or the CLI is not logged in, stop and ask. List the branch's MRs before retrying.
+   if it is unknown or the CLI is not logged in, stop and ask. List the branch's MRs before
+   retrying.
 5. Record it:
 
    ```json
