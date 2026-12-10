@@ -109,11 +109,17 @@ def test_the_worktree_schema_lists_name() -> None:
 
 def test_a_recorded_name_is_stored_and_repeats_no_record(tmp_path: Path, repository: Path, linked: Path) -> None:
     project = make_project(tmp_path, repository)
-    record(project, linked, name="agents")
+    record(project, linked, name="agents", role="additional")
     assert load_state(project)["worktrees"][0]["name"] == "agents"
     # The path guard fires before any name rule, so a second record is never a rename.
-    refused(project, "already recorded", record, linked, name="other")
+    refused(project, "already recorded", record, linked, name="other", role="additional")
     assert load_state(project)["worktrees"][0]["name"] == "agents"
+
+
+def test_the_target_entry_refuses_a_name(tmp_path: Path, repository: Path, linked: Path) -> None:
+    """A name is for a repository the project does not target; on the target it would escape the MR gate."""
+    project = make_project(tmp_path, repository)
+    refused(project, "name must be null when role is target", record, linked, name="agents")
 
 
 def test_a_recorded_name_is_checked_before_the_record_commits(
@@ -122,7 +128,7 @@ def test_a_recorded_name_is_checked_before_the_record_commits(
     """The record path validates before it writes, so a bad name never reaches `project.json`."""
     project = make_project(tmp_path, repository)
     # `refused` asserts the refusal leaves `project.json` byte-identical.
-    refused(project, "name must be lowercase letters, digits and hyphens", record, linked, name="Agents")
+    refused(project, "name must be lowercase letters, digits and hyphens", record, linked, name="Agents", role="additional")
 
 
 @pytest.mark.parametrize("name", sorted(REFERENCE_ROOTS))
@@ -346,7 +352,7 @@ def test_a_named_root_check_reports_its_dirty_paths(tmp_path: Path) -> None:
     }
     verdict = classify_evidence(project, state, row, Budget())
     assert verdict is not None
-    assert (verdict["state"], verdict["dirty"]) == ("applicable", ["src/app.py"]), verdict
+    assert (verdict["state"], verdict["dirty"]) == ("applicable", ["agents:src/app.py"]), verdict
 
 
 # --- code-ness, the gate worktree and the diff round (T03) ---------------------------------------------------

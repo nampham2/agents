@@ -78,8 +78,9 @@ edit the tool it runs. The agent waives no gate except `no-repository` (R-GATE5)
 ids of that file.
 
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
-neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A `target`
-worktree may be recorded from a repository subdirectory.
+neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A task whose
+required outputs sit in two worktrees is gated in the `target` one; the other is not gated. A
+`target` worktree may be recorded from a repository subdirectory.
 
 ## Refusal
 

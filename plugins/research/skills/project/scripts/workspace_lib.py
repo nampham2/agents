@@ -1303,7 +1303,7 @@ def recorded_root_paths(state: object) -> "dict[str, str]":
             continue
         name, path = entry.get("name"), entry.get("path")
         if (
-            _non_empty_string(name) and WORKTREE_NAME_PATTERN.fullmatch(name)
+            _non_empty_string(name) and name not in REFERENCE_ROOTS and WORKTREE_NAME_PATTERN.fullmatch(name)
             and _non_empty_string(path) and Path(path).is_absolute()
             and entry.get("kind") != "none"
         ):
@@ -2712,6 +2712,12 @@ def _worktree_name(entry: dict[str, Any], label: str, seen_names: dict[str, str]
     """A recorded name is a reference root, so it is a shape, a reserved word and a uniqueness check."""
     name = entry.get("name")
     if name is None:
+        return
+    # A name is how a task declares work in a repository the project does not target. On the target entry
+    # it would turn the delivery target into a non-`target` root, and a write declared under it would owe
+    # no merge request; the built-in `target` word already names that repository.
+    if entry.get("role") == "target":
+        report.errors.append(f"{label}: name must be null when role is target")
         return
     # The reserved words are refused before the shape, because `workspace_root` carries an underscore and
     # the caller's answer to it is the vocabulary, not the pattern.

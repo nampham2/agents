@@ -771,7 +771,7 @@ def classify_evidence(
     for root, paths in _paths_by_root(row["fingerprints"]).items():
         base = named_roots.get(root, str(target) if root == "target" else None)
         if base is not None:
-            dirty.extend(_dirty_paths(Path(base), paths))
+            dirty.extend(f"{root}:{path}" for path in _dirty_paths(Path(base), paths))
     return {**result, "state": "applicable", "reasons": [], "dirty": dirty}
 
 

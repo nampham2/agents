@@ -48,15 +48,15 @@ reply did not cover a step.
 
    ```json
    {"id":"worktree-target","expected_revision":N,"tokens":{"handoff":"<sha>"},
-    "operation":"record","role":"target","path":"<path>","branch":"<branch>","name":"<slug>",
+    "operation":"record","role":"target","path":"<path>","branch":"<branch>",
     "repository":"<repo>","confirmation":{"source":"user reply <date>","response":"<quoted>"},
     "continuation":{"next":"..."}}
    ```
 
    `workflow <project-dir> worktree -` stores the head as `base_commit` and repoints
-   `working_directory` (the `target` root) to the worktree; use absolute paths after. Repeat
-   with `"role":"additional"` per further repository (no repoint); `"name":"<slug>"` roots a further
-   repository's outputs, and `--schema` lists it.
+   `working_directory` (the `target` root) to the worktree; use absolute paths after. Repeat with
+   `"role":"additional"` per further repository (no repoint); `"name":"<slug>"` there roots that
+   repository's outputs; only that role takes one.
    `"kind":"existing"` records a target that already is a linked worktree; `"kind":"none"` records
    a non-repository target once. Fix refusals in the worktree, not the request.
 6. Record the MR with `"operation":"pull_request"`, `host` (`github` or `gitlab`), `url` and
