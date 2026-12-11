@@ -537,10 +537,8 @@ def attach_sessions(
                 for session in sessions
                 if not (session.get("host") == owner.key and session["id"] == recorded["id"])
             ]
-            labels = {"running": "", "prompt": ""}
-            for candidate in (index, pi_index):
-                if candidate is not None and candidate.host is owner:
-                    labels = candidate.labels(recorded["id"])
+            # Only the tally host's index supplies row labels; other hosts' recorded sessions stay unlabeled.
+            labels = index.labels(recorded["id"]) if owner.tool_call_tally else {"running": "", "prompt": ""}
             sessions.insert(
                 0,
                 {

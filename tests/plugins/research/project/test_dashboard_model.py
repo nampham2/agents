@@ -759,13 +759,13 @@ def test_a_recorded_pi_session_is_listed_once(tmp_path: Path) -> None:
     assert [(item["host"], item["id"], item["exact"]) for item in sessions] == [("pi", "p1", True)]
 
 
-def test_a_recorded_pi_session_gets_labels_from_its_transcript(tmp_path: Path) -> None:
+def test_a_recorded_pi_session_has_no_labels(tmp_path: Path) -> None:
     pi_session(tmp_path, ID, "p1", 5)
     projects = [row(ID, recorded_session={"host": "pi", "id": "p1", "cwd": "/git/agents"})]
     sessions = dash.attach_sessions(
         projects, dash.SessionIndex(tmp_path / "claude"), dash.PiSessionIndex(tmp_path)
     )[0]["sessions"]
-    assert (sessions[0]["host"], sessions[0]["running"], sessions[0]["prompt"]) == ("pi", "", "the prompt")
+    assert (sessions[0]["host"], sessions[0]["running"], sessions[0]["prompt"]) == ("pi", "", "")
 
 
 # --- sessions on the projects --------------------------------------------------------------------
