@@ -72,8 +72,10 @@ def test_the_persona_file_has_its_sections() -> None:
 
 
 def test_the_persona_tells_the_worker_to_read_the_repository_instructions() -> None:
-    # Design section 10.6 gives the sentence without code marks; the file may mark the two names.
-    assert "Read the repository's AGENTS.md or CLAUDE.md before you edit." in _flat().replace("`", "")
+    # A target repository's instruction-file names stay as examples: they are a convention, not a host.
+    text = _flat().replace("`", "")
+    assert "Read the repository's agent instruction files at the root and in the folders you will change" in text
+    assert "(for example AGENTS.md or CLAUDE.md)" in text
 
 
 def test_the_persona_holds_no_project_id_and_no_home_path() -> None:

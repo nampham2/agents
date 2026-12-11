@@ -2,6 +2,20 @@
 
 ## Releases
 
+### 0.49.0 one host adapter and capability prose
+
+- The project skill names the capability it needs -- a fresh agent, a launcher, a transcript root,
+  an instruction file -- and never the agent host that supplies it. A target repository's
+  instruction-file names stay as examples.
+- One adapter, `hosts.py`, holds each supported host's session variables, transcript root, session
+  readers, resume command, config root and tool-call tally capability; the dashboard page receives
+  its label and resume command from the model and names no host.
+- `--transcript-dir <host>=<path>` on the commands that read transcripts, repeatable across hosts;
+  `--claude-dir` and `--pi-dir` stay as aliases, and for the same host the host-specific flag wins.
+  `retro batch` refuses a host it does not tally, naming the host it tallies.
+- `tests/plugins/research/test_host_agnostic.py` guards the shipped Markdown and the scripts against a
+  host name coming back, checks the README allowlist and the `AGENTS.md` maintenance line.
+
 ### 0.48.0 named repository roots and a diff round without a code task
 
 - A recorded worktree entry may carry `name`: lowercase letters, digits and hyphens, at most 64
