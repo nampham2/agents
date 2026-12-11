@@ -2,6 +2,13 @@
 
 ## Releases
 
+### 0.50.0 the version line above the delivered release
+
+- No behaviour change. The version line moves past 0.49.0, which project 2026-12-11-002 already
+  delivered and merged, so the next change starts from a free base and records its own release
+  instead of an exemption.
+- Compatibility: nothing to migrate; every install surface reads the same version.
+
 ### 0.49.0 one host adapter and capability prose
 
 - The project skill names the capability it needs -- a fresh agent, a launcher, a transcript root,
