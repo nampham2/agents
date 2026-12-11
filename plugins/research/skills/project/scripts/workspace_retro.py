@@ -241,15 +241,15 @@ def transcript_signals(project_id: str, claude_dir: Path) -> "list[dict[str, Any
         sessions = SessionIndex(claude_dir, owner).find().get(project_id, [])
     except Exception:  # the transcript layout is not an interface; any failure means no transcripts
         return []
-    paths = [path for path in owner.session_files(claude_dir) if path.suffix == ".jsonl"]
+    paths = {path.stem: path for path in owner.session_files(claude_dir)}
     result = []
     for session in sessions[:TRANSCRIPT_LIMIT]:
-        for path in paths:
-            if path.stem != session["id"]:
-                continue
-            tally = _tally_transcript(path)
-            if tally is not None:
-                result.append({"id": session["id"], "path": str(path), "last": session.get("last"), **tally})
+        path = paths.get(session["id"])
+        if path is None:
+            continue
+        tally = _tally_transcript(path)
+        if tally is not None:
+            result.append({"id": session["id"], "path": str(path), "last": session.get("last"), **tally})
     return result
 
 

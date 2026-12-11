@@ -427,7 +427,8 @@ class SessionIndex:
     layout is not a documented interface: every failure to read it yields fewer sessions, never
     an error.
 
-    A transcript is read once and kept until its modification time or size changes.
+    A transcript is read once and kept until its modification time or size changes. Running
+    state and prompts are read on every call: those files change without the transcript.
     """
 
     def __init__(self, host_dir: Path, host_record: Host = CLAUDE) -> None:
@@ -454,6 +455,8 @@ class SessionIndex:
 
     def find(self) -> dict[str, list[dict[str, Any]]]:
         """Map project id to its sessions, the one that moved last first."""
+        running = self.host.running(self.host_dir)
+        prompts = self.host.prompts(self.host_dir)
         found: dict[str, list[dict[str, Any]]] = {}
         for transcript in self.host.session_files(self.host_dir):
             entry = self._scan(transcript)
@@ -471,8 +474,8 @@ class SessionIndex:
                         "mentions": count,
                         "commanded": name in entry["commanded"],
                         "exact": False,
-                        "running": entry["running"],
-                        "prompt": entry["prompt"],
+                        "running": running.get(entry["id"], ""),
+                        "prompt": prompts.get(entry["id"], entry.get("prompt", "")),
                         "host": self.host.key,
                     }
                 )
@@ -484,11 +487,16 @@ class SessionIndex:
 
     def labels(self, session: str) -> dict[str, str]:
         """Running state and last prompt of one session, for a session a checkpoint recorded."""
+        running = self.host.running(self.host_dir)
+        prompts = self.host.prompts(self.host_dir)
         for transcript in self.host.session_files(self.host_dir):
             entry = self._scan(transcript)
             if entry and entry["id"] == session:
-                return {"running": entry["running"], "prompt": entry["prompt"]}
-        return {"running": "", "prompt": ""}
+                return {
+                    "running": running.get(session, entry.get("running", "")),
+                    "prompt": prompts.get(session, entry.get("prompt", "")),
+                }
+        return {"running": running.get(session, ""), "prompt": prompts.get(session, "")}
 
 
 class PiSessionIndex(SessionIndex):

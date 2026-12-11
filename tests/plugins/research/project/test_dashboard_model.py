@@ -510,6 +510,29 @@ def test_running_sessions_and_prompts_label_a_session(tmp_path: Path) -> None:
     assert (found["s2"]["running"], found["s2"]["prompt"]) == ("running", "")
 
 
+def test_running_state_and_prompt_refresh_without_a_transcript_change(tmp_path: Path) -> None:
+    path = transcript(tmp_path, "-git", "s1", mentions(ID, 5), when=1_000)
+    index = dash.SessionIndex(tmp_path)
+    assert (index.find()[ID][0]["running"], index.find()[ID][0]["prompt"]) == ("", "")
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    (sessions / "1.json").write_text(json.dumps({"sessionId": "s1", "status": "busy"}), encoding="utf-8")
+    (tmp_path / "history.jsonl").write_text(
+        json.dumps({"sessionId": "s1", "timestamp": 1, "display": "first"}) + "\n", encoding="utf-8"
+    )
+    found = index.find()[ID][0]
+    assert (found["running"], found["prompt"]) == ("busy", "first")
+    assert index.labels("s1") == {"running": "busy", "prompt": "first"}
+    (sessions / "1.json").write_text(json.dumps({"sessionId": "s1", "status": "idle"}), encoding="utf-8")
+    (tmp_path / "history.jsonl").write_text(
+        json.dumps({"sessionId": "s1", "timestamp": 2, "display": "second"}) + "\n", encoding="utf-8"
+    )
+    found = index.find()[ID][0]
+    assert (found["running"], found["prompt"]) == ("idle", "second")
+    path.unlink()
+    assert index.labels("s1") == {"running": "idle", "prompt": "second"}
+
+
 def test_a_missing_history_means_no_prompts(tmp_path: Path) -> None:
     transcript(tmp_path, "-git", "s1", mentions(ID, 5))
     assert dash.SessionIndex(tmp_path).find()[ID][0]["prompt"] == ""
@@ -734,6 +757,15 @@ def test_a_recorded_pi_session_is_listed_once(tmp_path: Path) -> None:
         projects, dash.SessionIndex(tmp_path / "claude"), dash.PiSessionIndex(tmp_path)
     )[0]["sessions"]
     assert [(item["host"], item["id"], item["exact"]) for item in sessions] == [("pi", "p1", True)]
+
+
+def test_a_recorded_pi_session_gets_labels_from_its_transcript(tmp_path: Path) -> None:
+    pi_session(tmp_path, ID, "p1", 5)
+    projects = [row(ID, recorded_session={"host": "pi", "id": "p1", "cwd": "/git/agents"})]
+    sessions = dash.attach_sessions(
+        projects, dash.SessionIndex(tmp_path / "claude"), dash.PiSessionIndex(tmp_path)
+    )[0]["sessions"]
+    assert (sessions[0]["host"], sessions[0]["running"], sessions[0]["prompt"]) == ("pi", "", "the prompt")
 
 
 # --- sessions on the projects --------------------------------------------------------------------

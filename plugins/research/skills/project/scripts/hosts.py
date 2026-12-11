@@ -28,6 +28,7 @@ WRITE_COMMAND = re.compile(
 SessionEntry = dict[str, Any]
 SessionFiles = Callable[[Path], list[Path]]
 ReadSession = Callable[[Path], "SessionEntry | None"]
+SessionLabels = Callable[[Path], dict[str, str]]
 ConfigRoot = Callable[[], Path]
 
 
@@ -40,6 +41,8 @@ class Host:
     transcript_root: Path
     session_files: SessionFiles
     read_session: ReadSession
+    running: SessionLabels
+    prompts: SessionLabels
     resume_command: str
     config_root: ConfigRoot
     tool_call_tally: bool
@@ -89,6 +92,10 @@ def _prompts(root: Path) -> dict[str, str]:
     return {session: label for session, (_, label) in latest.items()}
 
 
+def _no_labels(root: Path) -> dict[str, str]:
+    return {}
+
+
 def _claude_session_files(root: Path) -> list[Path]:
     return sorted((root / "projects").glob("*/*.jsonl"))
 
@@ -99,13 +106,10 @@ def _read_claude_session(path: Path) -> "SessionEntry | None":
         data = path.read_bytes()
     except OSError:
         return None
-    root = path.parents[2]
     cwd = CWD.search(data[:CWD_SCAN_BYTES])
     return {
         "id": path.stem,
         "cwd": cwd.group(1).decode("utf-8", "replace") if cwd else "",
-        "prompt": _prompts(root).get(path.stem, ""),
-        "running": _running(root).get(path.stem, ""),
         "mentions": _mentions(data),
         "commanded": _commanded(data),
         "last": info.st_mtime,
@@ -194,6 +198,8 @@ CLAUDE = Host(
     transcript_root=Path("~/.claude"),
     session_files=_claude_session_files,
     read_session=_read_claude_session,
+    running=_running,
+    prompts=_prompts,
     resume_command="claude --resume {id}",
     config_root=partial(_config_root, "CLAUDE_CONFIG_DIR", ".claude"),
     tool_call_tally=True,
@@ -205,6 +211,8 @@ PI = Host(
     transcript_root=Path("~/.pi/agent"),
     session_files=_pi_session_files,
     read_session=_read_pi_session,
+    running=_no_labels,
+    prompts=_no_labels,
     resume_command="pi --session {id}",
     config_root=partial(_config_root, "PI_CONFIG_DIR", ".pi"),
     tool_call_tally=False,
