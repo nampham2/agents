@@ -13,11 +13,14 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import manage_workspace
+from hosts import tally_host
+from workspace_dashboard import SessionIndex
 from workspace_documents import append_record
 from workspace_lib import WorkspaceError, allocate_project
 from workspace_retro import (
@@ -241,6 +244,26 @@ class TranscriptTests(_Root):
         self.assertEqual([], result["projects"][0]["transcripts"])
         result = retro_batch(self.root, transcripts=False, claude_dir=self.claude)
         self.assertNotIn("transcripts", result["projects"][0])
+
+    def test_a_session_whose_transcript_vanishes_before_the_paths_index_is_skipped(self) -> None:
+        path = self._transcript("gone", [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {}}]}},
+        ])
+        host = tally_host()
+        found = SessionIndex(self.claude, host).find()[self.layered.name]
+        self.assertEqual(["gone"], [session["id"] for session in found])
+        calls = 0
+
+        def session_files(root: Path) -> list[Path]:
+            # The real race: the transcript is listed by the session index, then deleted before the
+            # paths index is built from a second scan.
+            nonlocal calls
+            calls += 1
+            return [path] if calls == 1 else []
+
+        with patch("workspace_retro.tally_host", return_value=replace(host, session_files=session_files)):
+            self.assertEqual([], transcript_signals(self.layered.name, self.claude))
+        self.assertEqual(2, calls)
 
     def test_a_session_tree_shaped_like_the_other_host_yields_no_tally(self) -> None:
         pi_root = self.claude.parent / "pi"
