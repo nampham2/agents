@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import hosts
 import pytest
 import workspace_dashboard as dash
 import workspace_lib as lib
@@ -219,6 +220,13 @@ def test_concurrent_requests_share_one_build(dashboard: dash.Dashboard, monkeypa
     assert len(results) == 8 and {result["fingerprint"] for result in results} == {results[0]["fingerprint"]}
 
 
+def test_a_transcript_that_cannot_be_read_yields_no_session(dashboard: dash.Dashboard, tmp_path: Path) -> None:
+    claude = tmp_path / "claude"
+    transcript(claude, "-git", "s1", mentions(ID, 5))
+    (claude / "projects" / "-git" / "gone.jsonl").symlink_to(claude / "projects" / "-git" / "missing.jsonl")
+    assert [session["id"] for session in dashboard.payload()["projects"][0]["sessions"]] == ["s1"]
+
+
 def test_sessions_refresh_without_a_project_change(dashboard: dash.Dashboard, tmp_path: Path) -> None:
     claude = tmp_path / "claude"
     assert dashboard.payload()["projects"][0]["sessions"] == []
@@ -302,6 +310,80 @@ def test_the_claude_directory_is_passed_through(fake_server: dict[str, Any], wor
 def test_the_pi_directory_is_passed_through(fake_server: dict[str, Any], workspace: Path, tmp_path: Path) -> None:
     dash.main([str(workspace), "--no-browser", "--pi-dir", str(tmp_path / "elsewhere")])
     assert fake_server["dashboard"]._pi_index.pi_dir == tmp_path / "elsewhere"
+
+
+def test_a_transcript_directory_names_one_host(
+    fake_server: dict[str, Any], workspace: Path, tmp_path: Path
+) -> None:
+    dash.main(
+        [
+            str(workspace),
+            "--no-browser",
+            "--transcript-dir",
+            f"claude={tmp_path / 'claude'}",
+            "--transcript-dir",
+            f"pi={tmp_path / 'pi'}",
+        ]
+    )
+    assert fake_server["dashboard"]._index.host_dir == tmp_path / "claude"
+    assert fake_server["dashboard"]._pi_index.host_dir == tmp_path / "pi"
+
+
+def test_the_host_specific_flag_wins_over_the_generic_one(
+    fake_server: dict[str, Any], workspace: Path, tmp_path: Path
+) -> None:
+    dash.main(
+        [
+            str(workspace),
+            "--no-browser",
+            "--transcript-dir",
+            f"claude={tmp_path / 'generic'}",
+            "--claude-dir",
+            str(tmp_path / "specific"),
+        ]
+    )
+    assert fake_server["dashboard"]._index.host_dir == tmp_path / "specific"
+
+
+@pytest.mark.parametrize("value", ["claude", "claude=", "=path"])
+def test_a_transcript_directory_needs_both_sides(
+    fake_server: dict[str, Any], workspace: Path, tmp_path: Path, value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        dash.main([str(workspace), "--no-browser", "--transcript-dir", value])
+    assert raised.value.code == 2
+    assert "expected HOST=PATH" in capsys.readouterr().err
+
+
+def test_an_unknown_transcript_host_names_the_valid_ones(
+    fake_server: dict[str, Any], workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        dash.main([str(workspace), "--no-browser", "--transcript-dir", "nope=/tmp/x"])
+    assert raised.value.code == 2
+    error = capsys.readouterr().err
+    assert "unknown host 'nope'" in error
+    assert ", ".join(hosts.host_keys()) in error
+
+
+def test_a_host_given_twice_names_the_duplicate(
+    fake_server: dict[str, Any], workspace: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        dash.main(
+            [
+                str(workspace),
+                "--no-browser",
+                "--transcript-dir",
+                f"claude={tmp_path / 'a'}",
+                "--transcript-dir",
+                f"claude={tmp_path / 'b'}",
+            ]
+        )
+    assert raised.value.code == 2
+    error = capsys.readouterr().err
+    assert "host 'claude' given more than once" in error
+    assert ", ".join(hosts.host_keys()) in error
 
 
 def test_the_root_comes_from_the_environment(

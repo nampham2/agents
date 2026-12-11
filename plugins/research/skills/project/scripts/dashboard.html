@@ -432,7 +432,7 @@ function routeHtml(p) {
 function statusHtml(p) { return `<span class="stat">${ic(pick(STATUS_ICON, p.status) || "alert")}${esc(p.status.toLowerCase())}</span>`; }
 function waitText(w) { return w ? `Blocked, waits on ${esc(w.on)}${w.until ? ` until ${esc(w.until)}` : ""}${w.due ? " (due)" : ""}` : ""; }
 function firstWait(p) { return (p.tasks || []).map(t => waitText(t.wait)).find(Boolean) || ""; }
-function sessionCmd(s) { return s.resume || `${s.cwd ? `cd ${shq(s.cwd)} && ` : ""}claude --resume ${shq(s.id)}`; }
+function sessionCmd(s) { return s.resume || ""; }
 function isOpen(id) { return state.last === id && state.open.has(id); }
 function resumePrompt(p) { return `Use the project skill to resume ${p.path}.`; }
 function copyBtn(p) { return `<button class="copybtn" data-copy="${esc(resumePrompt(p))}" data-what="resume prompt" title="Copy the prompt that resumes this project" aria-label="Copy resume prompt for ${esc(p.title)}">${ic("copy")}Resume prompt</button>`; }
@@ -491,7 +491,7 @@ function sessionHtml(s, i) {
   const live = s.running === "busy" ? `<span class="stat s-EXECUTING">${ic("play")}running now</span>` : s.running ? `<span class="stat s-PLANNING">${ic("play")}open</span>` : "";
   const tag = s.exact ? "recorded" : i === 0 ? "latest" : "";
   const facts = [s.last ? `active ${rel(s.last)}` : "", s.mentions ? `named ${s.mentions} times` : "", s.cwd ? `in ${s.cwd.split("/").pop()}` : ""].filter(Boolean).join(", ");
-  const host = s.host === "pi" ? "Pi" : s.host === "claude" ? "Claude" : "";
+  const host = s.host_label || "";
   const cmd = sessionCmd(s);
   return `<li><div><b>${esc(s.id.slice(0, 8))}</b> ${live} <span class="mute">${esc([tag, host, facts].filter(Boolean).join(", "))}</span></div>
     ${s.prompt ? `<div class="prompt">"${esc(s.prompt)}"</div>` : ""}

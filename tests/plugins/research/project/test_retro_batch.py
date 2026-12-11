@@ -242,6 +242,23 @@ class TranscriptTests(_Root):
         result = retro_batch(self.root, transcripts=False, claude_dir=self.claude)
         self.assertNotIn("transcripts", result["projects"][0])
 
+    def test_a_session_tree_shaped_like_the_other_host_yields_no_tally(self) -> None:
+        pi_root = self.claude.parent / "pi"
+        directory = pi_root / "sessions" / "--git--"
+        directory.mkdir(parents=True)
+        (directory / "2026-01-01T00-00-00-000Z_p1.jsonl").write_text(
+            json.dumps({"type": "session", "id": "p1", "cwd": str(self.target)})
+            + "\n"
+            + "".join(f"research-project update {self.root}/{self.layered.name}\n" for _ in range(5))
+            + json.dumps(
+                {"type": "message", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "name": "Bash", "input": {}}]}}
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        self.assertEqual([], transcript_signals(self.layered.name, pi_root))
+
 
 class CliTests(_Root):
     def test_the_subcommand_prints_the_batch(self) -> None:
@@ -253,6 +270,35 @@ class CliTests(_Root):
         code, out = _manage(["retro", "batch", self.root, "--claude-dir", self.claude, "--project", self.layered.name])
         self.assertEqual([], json.loads(out)["projects"][0]["transcripts"])
         self.assertEqual(1, _manage(["retro", "batch", self.root, "--since", "not-a-date"])[0])
+
+    def test_the_host_specific_flag_wins_over_the_generic_one(self) -> None:
+        with patch("manage_workspace.retro_batch", return_value={}) as batch:
+            code, _ = _manage([
+                "retro", "batch", self.root,
+                "--transcript-dir", f"claude={self.claude}",
+                "--claude-dir", self.claude / "alias",
+            ])
+        self.assertEqual(0, code)
+        self.assertEqual(self.claude / "alias", batch.call_args.kwargs["claude_dir"])
+
+    def test_a_transcript_dir_for_a_host_the_retro_does_not_tally_is_refused(self) -> None:
+        error = io.StringIO()
+        with patch("sys.stderr", error), self.assertRaises(SystemExit) as raised:
+            _manage(["retro", "batch", self.root, "--transcript-dir", "pi=/tmp/pi"])
+        self.assertEqual(2, raised.exception.code)
+        self.assertIn("'pi'", error.getvalue())
+        self.assertIn("'claude'", error.getvalue())
+
+    def test_a_transcript_dir_given_twice_names_the_duplicate(self) -> None:
+        error = io.StringIO()
+        with patch("sys.stderr", error), self.assertRaises(SystemExit) as raised:
+            _manage([
+                "retro", "batch", self.root,
+                "--transcript-dir", "claude=/tmp/a",
+                "--transcript-dir", "claude=/tmp/b",
+            ])
+        self.assertEqual(2, raised.exception.code)
+        self.assertIn("host 'claude' given more than once", error.getvalue())
 
 
 class InstantTests(unittest.TestCase):
