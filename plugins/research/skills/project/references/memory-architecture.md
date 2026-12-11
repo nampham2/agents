@@ -403,7 +403,7 @@ is migrated implicitly.
 Two prior architectures informed this design, and most of what makes each of them powerful is
 absent here. The reason is almost always the same, so it is worth stating once:
 
-A shared plugin change must work in **Claude Code and Pi**, and shipped scripts must run on
+A shared plugin change must work on **every supported host**, and shipped scripts must run on
 Python 3.11 or later using **only the standard library**. Anything that needs a host-specific
 hook, a background process, a model, or a compiled extension either works on one host or works
 nowhere.

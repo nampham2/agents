@@ -24,22 +24,8 @@ context omits shared-memory candidates. Return new reusable observations to the 
 
 Use a fresh native agent. Preserve the configured model.
 
-- Claude Code: the non-fork `Agent` tool (`general-purpose`), one per worker or reviewer.
-- Pi: the `subagent` tool of the `pi-subagents` package, one call per worker or reviewer, with
-  `context: "fresh"`:
-
-  ```text
-  subagent({ agent: "worker", task: "<assignment>", async: false, options: { context: "fresh" } })
-  subagent({ agent: "reviewer", task: "<persona and target paths>", async: false,
-    options: { context: "fresh" } })
-  ```
-
-  Checked against `pi-subagents` 0.89.0 and Pi 1.5.2; a later release may rename the tool or a
-  parameter, so check its documentation.
-
-  If only `subagents_enable` is listed, call `subagents_enable({})` first (the package gates it on
-  authorized delegation). If neither is listed, the package is not installed or not enabled and the
-  host has no fresh agents.
+- Start one fresh agent per worker or reviewer, with isolated context.
+- If the host gates delegation behind an explicit enable step, take it first.
 - An assessor starts like a worker, with the decision brief as the task.
 
 At policy 6 with coordinator on, a host that cannot start a fresh agent stops the work: checkpoint

@@ -1,6 +1,6 @@
 # agents
 
-Cross-host research plugins for Claude Code and Pi.
+Cross-host research plugins for agents.
 
 ## Install through a marketplace
 
