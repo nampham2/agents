@@ -1,4 +1,4 @@
-"""A clear, small implementation under the lighter policy-3 rules, driven through each real launcher (T07).
+"""A clear, small implementation under the lighter policy-3 rules, driven through the CLI in process (T07).
 
 The run sets a `low` review risk, a standing review fallback and the default options with `settings`, covers
 the spec with a standing waiver and the planning with one combined round, amends a typo instead of reviewing
@@ -22,8 +22,8 @@ from tests.plugins.research.project.test_current_lifecycle import (
     CODE_TASK,
     DESIGN,
     PLANNING,
-    SURFACES,
     Cli,
+    InProcessCli,
     review,
     state_of,
 )
@@ -33,9 +33,8 @@ USER = {"source": "user reply in the test", "response": "Use low risk and the st
 STANDING = {"mode": "waive-recorded", "reason": "the test host has no fresh subagent"}
 
 
-def run_light(tmp_path: Path, surface: str) -> dict[str, Any]:
+def run_light(tmp_path: Path, cli: Cli) -> dict[str, Any]:
     """Drive one policy-3 project to DONE under `low` risk; return what the run observed."""
-    cli = Cli(surface)
     repository = make_repository(tmp_path)
     created = json.loads(cli.ok(
         "init", "--tag", "test", tmp_path / "workspace", "--create-root", "--title", "Lighter rules",
@@ -149,9 +148,9 @@ def alignment(project: Path) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-def test_a_small_implementation_closes_under_the_lighter_rules(tmp_path: Path, surface: str) -> None:
-    seen = run_light(tmp_path, surface)
+@pytest.mark.usefixtures("production_constants")
+def test_a_small_implementation_closes_under_the_lighter_rules(tmp_path: Path) -> None:
+    seen = run_light(tmp_path, InProcessCli())
     state = seen["state"]
     assert state["status"] == "DONE" and state["policy_version"] == 7 and state["review_risk"] == "low"
     assert state["review_fallback"] == STANDING
@@ -162,9 +161,9 @@ def test_a_small_implementation_closes_under_the_lighter_rules(tmp_path: Path, s
     assert "confirm-after-edit" in seen["refused"]
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-def test_the_lighter_run_needs_fewer_review_rounds_than_the_ladder(tmp_path: Path, surface: str) -> None:
-    seen = run_light(tmp_path, surface)
+@pytest.mark.usefixtures("production_constants")
+def test_the_lighter_run_needs_fewer_review_rounds_than_the_ladder(tmp_path: Path) -> None:
+    seen = run_light(tmp_path, InProcessCli())
     rounds = sorted((seen["project"] / "reviews").glob("goldfish_*.md"))
     texts = [path.read_text(encoding="utf-8") for path in rounds]
     markers = [json.loads(text.split("<!-- research-goldfish ", 1)[1].split(" -->", 1)[0]) for text in texts]

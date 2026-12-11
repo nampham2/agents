@@ -4,17 +4,28 @@ Most of the suite holds the gate cutoff in 2099, so its projects are legacy and 
 never run end to end. A launcher process reads the production cutoff, so a project created now is a
 current project there: this drives one from init to a validated close, hitting each refusal the
 review found with the real command, and executing the repair each message advises.
+
+The full lifecycle runs once through each launcher surface, and the two surfaces are compared step for step.
+The variants (a reviewable PR, a legacy project, a research project) are about the commands, not the
+launchers, so they call the CLI in process (`InProcessCli`) on the cutoffs a launcher process reads.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
+import traceback
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
+import manage_workspace
 import pytest
+import validate_workspace
 import workspace_lib as lib
 from workspace_journal import snapshot
 
@@ -65,6 +76,47 @@ class Cli:
         return self.run("workflow", project, action, "-", stdin=json.dumps(payload))
 
 
+class InProcessCli(Cli):
+    """`Cli` without the launcher processes: each command calls the script's `main()` in this process.
+
+    For lifecycles whose subject is the commands, not the launcher: the two `Cli` surfaces keep one full
+    lifecycle each. Request the `production_constants` fixture with it, so the commands read the cutoffs a
+    launcher process reads. Output and exit status come back as a `subprocess.CompletedProcess`, as from `Cli`.
+    """
+
+    def __init__(self) -> None:
+        self.project_tool = "research-project"
+        self.validator = "research-validate"
+
+    def run(self, *args: object, stdin: str | None = None, tool: str | None = None) -> subprocess.CompletedProcess[str]:
+        name = tool or self.project_tool
+        entry = validate_workspace.main if name == self.validator else manage_workspace.main
+        argv = [name, *map(str, args)]
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(sys, "stdin", io.StringIO(stdin or "")),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = call_main(entry, err)
+        return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
+
+
+def call_main(entry: Callable[[], int], err: io.StringIO) -> int:
+    """Run `entry` as a process would: its return value or `SystemExit` is the status; a crash is status 1."""
+    try:
+        return entry()
+    except SystemExit as stop:
+        if stop.code is None or isinstance(stop.code, int):
+            return stop.code or 0
+        print(stop.code, file=err)
+        return 1
+    except Exception:
+        traceback.print_exc(file=err)
+        return 1
+
+
 def state_of(project: Path) -> dict[str, Any]:
     return json.loads((project / "project.json").read_text(encoding="utf-8"))  # type: ignore[no-any-return]
 
@@ -99,14 +151,13 @@ def review(cli: Cli, project: Path, target: str, identity: str, **fields: Any) -
 
 
 def run_lifecycle(
-    tmp_path: Path, surface: str, *, target: str = "merged", real_pull_request: bool = False
+    tmp_path: Path, cli: Cli, *, target: str = "merged", real_pull_request: bool = False
 ) -> list[tuple[str, bool]]:
     """Drive one current project to DONE; return each step with whether it was refused.
 
     `real_pull_request` records a host pull request instead of the `no_remote` exemption and, with no merge
     or release owed by its target, no alpha exemption either.
     """
-    cli = Cli(surface)
     repository = make_repository(tmp_path)
     if real_pull_request:
         git(repository, "remote", "add", "origin", "https://github.com/o/r.git")
@@ -252,7 +303,7 @@ def run_lifecycle(
 
 @pytest.mark.parametrize("surface", SURFACES)
 def test_a_current_project_runs_from_init_to_a_validated_close(tmp_path: Path, surface: str) -> None:
-    steps = run_lifecycle(tmp_path, surface)
+    steps = run_lifecycle(tmp_path, Cli(surface))
     assert [name for name, refused in steps if refused] == [
         "plan-before-alignment", "confirm-without-round", "plan-with-stale-agreement", "start-without-design-round",
         "failing-check", "update-done-on-failed-record", "close-with-undecided-worktree", "keep-without-diff-round",
@@ -260,15 +311,15 @@ def test_a_current_project_runs_from_init_to_a_validated_close(tmp_path: Path, s
 
 
 def test_both_launcher_surfaces_agree_step_for_step(tmp_path: Path) -> None:
-    outcomes = [run_lifecycle(tmp_path / label, surface) for label, surface in zip("ab", SURFACES, strict=True)]
+    outcomes = [run_lifecycle(tmp_path / label, Cli(surface)) for label, surface in zip("ab", SURFACES, strict=True)]
     assert outcomes[0] == outcomes[1]
     assert len(outcomes[0]) == 26, "a shortened run would agree trivially"
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-def test_a_reviewable_pr_completes_at_closure_with_the_merge_deferred(tmp_path: Path, surface: str) -> None:
+@pytest.mark.usefixtures("production_constants")
+def test_a_reviewable_pr_completes_at_closure_with_the_merge_deferred(tmp_path: Path) -> None:
     """Target pr: a host pull request, a closure diff round, and no merge, release or alpha record owed."""
-    steps = run_lifecycle(tmp_path, surface, target="pr", real_pull_request=True)
+    steps = run_lifecycle(tmp_path, InProcessCli(), target="pr", real_pull_request=True)
     assert [name for name, refused in steps if refused] == [
         "plan-before-alignment", "confirm-without-round", "plan-with-stale-agreement", "start-without-design-round",
         "failing-check", "update-done-on-failed-record", "close-with-undecided-worktree", "keep-without-diff-round",
@@ -281,10 +332,14 @@ def test_a_reviewable_pr_completes_at_closure_with_the_merge_deferred(tmp_path: 
     assert "pull_request" in kept and "merge" not in kept and "version_line" not in kept
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-def test_a_legacy_project_keeps_the_old_permissive_behaviour(tmp_path: Path, surface: str) -> None:
+@pytest.mark.usefixtures("production_constants")
+def test_a_legacy_project_keeps_the_old_permissive_behaviour(tmp_path: Path) -> None:
     """The same `update` that a current project refuses is accepted for one created before the cutoff."""
-    cli = Cli(surface)
+    assert run_legacy(tmp_path, InProcessCli())["tasks"][0]["status"] == "DONE"
+
+
+def run_legacy(tmp_path: Path, cli: Cli) -> dict[str, Any]:
+    """Init a project, backdate it before the cutoff, and plan, start and finish a task without any gate."""
     target = tmp_path / "target"
     target.mkdir()
     project = Path(json.loads(cli.ok(
@@ -301,12 +356,11 @@ def test_a_legacy_project_keeps_the_old_permissive_behaviour(tmp_path: Path, sur
     done = {"tasks": [{"id": "T01", "status": "DONE", "evidence": [
         {"root": "workspace", "path": "evidence.md", "anchor": "T01"}]}]}
     cli.ok("update", project, "-", "--expected-revision", 2, stdin=json.dumps(done))
-    assert state_of(project)["tasks"][0]["status"] == "DONE"
+    return state_of(project)
 
 
-def run_research(tmp_path: Path, surface: str) -> dict[str, Any]:
+def run_research(tmp_path: Path, cli: Cli) -> dict[str, Any]:
     """A research project over a repository target: no worktree, no software gate, closes without one."""
-    cli = Cli(surface)
     repository = make_repository(tmp_path)
     created = json.loads(cli.ok(
         "init", "--tag", "test", tmp_path / "workspace", "--create-root", "--title", "Research only",
@@ -356,8 +410,8 @@ def run_research(tmp_path: Path, surface: str) -> dict[str, Any]:
     return state_of(project)
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-def test_a_research_project_owes_no_software_delivery_ritual(tmp_path: Path, surface: str) -> None:
-    state = run_research(tmp_path, surface)
+@pytest.mark.usefixtures("production_constants")
+def test_a_research_project_owes_no_software_delivery_ritual(tmp_path: Path) -> None:
+    state = run_research(tmp_path, InProcessCli())
     assert state["status"] == "DONE" and state["delivery_target"] == "research"
     assert not state.get("worktrees"), "no worktree, merge request, release or diff round was ever recorded"

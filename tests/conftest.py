@@ -13,13 +13,18 @@ because every copy had to be found and repointed by hand.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 # New projects are gated by default (the gate profile). The variable is read when `workspace_lib` is first
 # imported, so it is set before any test module imports it; subprocesses inherit it. The tests of the gate
 # profile set both this and the constant back.
 os.environ["RESEARCH_NEW_PROJECT_GATES"] = "0"
+
+# PATH as the session found it, before the macOS git fixture below prepends its directory.
+ORIGINAL_PATH = os.environ.get("PATH", "")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SKILL_SCRIPTS = REPO_ROOT / "plugins/research/skills/project/scripts"
@@ -144,3 +149,103 @@ def backdate_project(project_dir: Path, created: str = "2020-01-01T00:00:00+00:0
     # A project made before policies existed carries none; init now writes policy 2.
     state.pop("policy_version", None)
     path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def xcrun_git() -> str | None:
+    """The real git binary behind macOS's `/usr/bin/git` shim, from `xcrun -f git`; None when xcrun fails."""
+    try:
+        found = subprocess.run(["xcrun", "-f", "git"], capture_output=True, text=True, check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    path = found.stdout.strip()
+    return path if path and Path(path).is_file() else None
+
+
+def link_git_prefix(real: Path, prefix: Path) -> Path:
+    """Make `prefix/bin/git` a symlink to `real` and return `prefix/bin`, which holds nothing else.
+
+    Git finds its helpers (`libexec/git-core`: `git submodule`, ...) and `share/git-core/templates` from the
+    directory it was started from, `<prefix>/bin`. A lone symlink in a directory not named `bin` makes it
+    fall back to a compiled-in Xcode path that need not exist, so the siblings of the real `bin` are linked
+    beside it. Only `prefix/bin` goes on PATH.
+    """
+    for sibling in real.parent.parent.iterdir():
+        if sibling.name != "bin":
+            (prefix / sibling.name).symlink_to(sibling)
+    directory = prefix / "bin"
+    directory.mkdir()
+    (directory / "git").symlink_to(real)
+    return directory
+
+
+@pytest.fixture(scope="session", autouse=True)
+def real_git_on_macos(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path | None]:
+    """Put the real git first on PATH for the session on macOS; yield its directory, or None when inactive.
+
+    `/usr/bin/git` there is an `xcrun` shim that looks the binary up again on every call, about twice the
+    cost of the real binary, and the suite starts tens of thousands of git children. The directory on PATH
+    holds only a `git` symlink: the Command Line Tools `bin` itself also holds an old `python3`, which would
+    change the interpreter the launcher tests pick. Children inherit the PATH; it is restored at the end.
+    A silent no-op elsewhere and when xcrun is missing or fails. `tests/test_git_fixture.py` checks it.
+    """
+    real = xcrun_git() if sys.platform == "darwin" else None
+    if real is None:
+        yield None
+        return
+    directory = link_git_prefix(Path(real), tmp_path_factory.mktemp("git-prefix"))
+    saved = os.environ.get("PATH", "")
+    os.environ["PATH"] = f"{directory}{os.pathsep}{saved}"
+    try:
+        yield directory
+    finally:
+        os.environ["PATH"] = saved
+
+
+@pytest.fixture(scope="session", autouse=True)
+def repository_templates(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Build each scratch repository template once per worker (`tests/templates.py`) and copy it per test."""
+    from tests import templates
+
+    templates.configure(tmp_path_factory.mktemp("templates"))
+    try:
+        yield
+    finally:
+        templates.configure(None)
+
+
+# The names the autouse fixtures above hold away from their shipped values.
+PRODUCTION_NAMES = (
+    "GATES_ENFORCED_FROM",
+    "DELIVERY_GATES_FROM",
+    "NEW_PROJECT_GATES",
+    "NEW_PROJECT_POLICY",
+    "GOLDFISH_FROM",
+    "RETRO_SECTION_FROM",
+    "STYLE_CHECKED_FROM",
+)
+
+
+@pytest.fixture(scope="session")
+def shipped_constants() -> dict[str, object]:
+    """The values of `PRODUCTION_NAMES` as `workspace_lib` ships them, read before any test patches them.
+
+    A session fixture is set up before the function-scoped autouse fixtures of the first test that needs it,
+    and every monkeypatch is undone between tests, so the module holds the shipped values here. The import
+    saw `RESEARCH_NEW_PROJECT_GATES=0`, as a launcher subprocess does, so `NEW_PROJECT_GATES` is False.
+    """
+    import workspace_lib
+
+    return {name: getattr(workspace_lib, name) for name in PRODUCTION_NAMES if hasattr(workspace_lib, name)}
+
+
+@pytest.fixture
+def production_constants(monkeypatch: pytest.MonkeyPatch, shipped_constants: dict[str, object]) -> None:
+    """Run the test on the cutoffs a launcher process reads: the shipped values, not the far-future ones.
+
+    For tests that call a CLI `main()` in process in place of a launcher subprocess (`InProcessCli` in
+    test_current_lifecycle.py). Autouse fixtures run first within a scope, so this undoes them for the test.
+    """
+    import workspace_lib
+
+    for name, value in shipped_constants.items():
+        monkeypatch.setattr(workspace_lib, name, value)

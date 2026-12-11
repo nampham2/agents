@@ -25,6 +25,7 @@ from workspace_lib import WorkspaceError, allocate_project, validate_v3_state, v
 from workspace_session import _load_state, update_project_data
 from workspace_workflows import workflow
 
+from tests import templates
 from tests.conftest import SKILL_SCRIPTS
 from tests.plugins.research.project.test_lifecycle_commands import request
 from tests.plugins.research.project.test_workflow_automation import fill_spec
@@ -65,11 +66,20 @@ TESTS = {"id": "tests", "kind": "tests", "argv": [sys.executable, "-m", "pytest"
 
 
 def git(cwd: Path, *arguments: str) -> str:
-    done = subprocess.run(["git", "-C", str(cwd), *arguments], check=True, capture_output=True, text=True, env=GIT_ENV)
+    # PATH is read now, not from the import-time snapshot: the session's macOS git fixture changes it.
+    env = {**GIT_ENV, "PATH": os.environ.get("PATH", "")}
+    done = subprocess.run(["git", "-C", str(cwd), *arguments], check=True, capture_output=True, text=True, env=env)
     return done.stdout.strip()
 
 
 def make_repo(root: Path, files: "dict[str, str] | None" = None) -> Path:
+    """`root / "repo"` with `files` (or the default four) in one commit; the default set is a template copy."""
+    if files:
+        return build_repo(root, files)
+    return templates.repository(root, "gates", build_repo)
+
+
+def build_repo(root: Path, files: "dict[str, str] | None" = None) -> Path:
     repo = root / "repo"
     repo.mkdir(parents=True)
     git(repo, "init", "-q", "-b", "main")

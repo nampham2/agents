@@ -203,15 +203,25 @@ def test_the_model_is_built_once_until_something_changes(
 def test_concurrent_requests_share_one_build(dashboard: dash.Dashboard, monkeypatch: pytest.MonkeyPatch) -> None:
     builds: list[int] = []
     original = dash.build_model
+    started: list[int] = []
+    arrived = threading.Condition()
 
     def slow(root: Path) -> dict[str, Any]:
         builds.append(1)
-        time.sleep(0.1)
+        # Hold the build until every request has started, so the others arrive while it runs.
+        with arrived:
+            arrived.wait_for(lambda: len(started) == 8, timeout=10)
         return original(root)
+
+    def request() -> None:
+        with arrived:
+            started.append(1)
+            arrived.notify_all()
+        results.append(dashboard.payload())
 
     monkeypatch.setattr(dash, "build_model", slow)
     results: list[dict[str, Any]] = []
-    threads = [threading.Thread(target=lambda: results.append(dashboard.payload())) for _ in range(8)]
+    threads = [threading.Thread(target=request) for _ in range(8)]
     for thread in threads:
         thread.start()
     for thread in threads:
