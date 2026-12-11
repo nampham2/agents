@@ -54,6 +54,7 @@ GIT_ENV = {
     "GIT_COMMITTER_EMAIL": "test@example.com",
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_SYSTEM": os.devnull,
+    **templates.NO_MAINTENANCE,
 }
 USER = {"source": "user reply 2026-11-23", "response": "Yes, run those"}
 JUNIT_MISSING = "gate-failed: tests tests left a junit report that is missing or not XML, so no test case was counted"

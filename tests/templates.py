@@ -19,6 +19,20 @@ from pathlib import Path
 ROOT: Path | None = None
 CACHE: dict[str, Path] = {}
 
+# `git commit` starts a detached `git maintenance run --auto`, which can create and remove
+# `.git/objects/maintenance.lock` (and `gc.pid`, `gc.log`) while a test copies the template it just built:
+# copytree then fails on a file that vanished. The builders' git calls take this environment, which turns
+# automatic maintenance and gc off for those calls without writing any setting into the repository.
+NO_MAINTENANCE = {
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "maintenance.auto",
+    "GIT_CONFIG_VALUE_0": "false",
+    "GIT_CONFIG_KEY_1": "gc.auto",
+    "GIT_CONFIG_VALUE_1": "0",
+}
+# A copy never carries a lock or a gc record, even one left behind or vanishing mid-copy.
+TRANSIENT = shutil.ignore_patterns("*.lock", "gc.pid", "gc.log")
+
 
 def configure(root: Path | None) -> None:
     """Point the cache at a fresh directory, or switch it off with None; built templates are forgotten."""
@@ -38,5 +52,5 @@ def repository(parent: Path, key: str, build: Callable[[Path], Path]) -> Path:
     if source is None:
         source = CACHE[key] = build(ROOT / key)
     destination = parent / "repo"
-    shutil.copytree(source, destination, symlinks=True)
+    shutil.copytree(source, destination, symlinks=True, ignore=TRANSIENT)
     return destination

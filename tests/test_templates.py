@@ -29,3 +29,23 @@ def test_a_copied_template_is_clean_and_holds_no_template_path(tmp_path: Path) -
         assert git(copies[1], "status", "--porcelain") == "", "copies do not share a work tree"
         with pytest.raises(FileExistsError):
             builder(tmp_path / key / "a")
+
+
+def test_a_copy_carries_no_lock_and_the_template_no_maintenance_setting(tmp_path: Path) -> None:
+    make_repository(tmp_path / "first")
+    source = templates.CACHE["worktrees"]
+    # A lock, pid file or log left in the template (by a maintenance run) is never copied.
+    for leftover in (source / ".git" / "objects" / "maintenance.lock", source / ".git" / "gc.pid"):
+        leftover.write_text("1\n", encoding="utf-8")
+    (source / ".git" / "gc.log").write_text("log\n", encoding="utf-8")
+    try:
+        copy = make_repository(tmp_path / "second")
+    finally:
+        for name in ("objects/maintenance.lock", "gc.pid", "gc.log"):
+            (source / ".git" / name).unlink()
+    names = {path.name for path in (copy / ".git").rglob("*")}
+    assert not any(name.endswith(".lock") for name in names) and not names & {"gc.pid", "gc.log"}
+    assert git(copy, "status", "--porcelain") == ""
+    # Maintenance is off through the builders' environment, not through the repository's own config.
+    config = (source / ".git" / "config").read_text(encoding="utf-8")
+    assert "maintenance" not in config and "[gc]" not in config and "auto" not in config
