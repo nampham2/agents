@@ -78,6 +78,9 @@ directory placement. Keep these surfaces aligned:
 - Installed plugins are copied into host-managed caches. A release change needs a canonical version
   bump and a host update/reinstall; editing the working tree does not modify an installed copy.
 
+Delegation was verified 2026-12-11 against `pi-subagents` 0.89.0 on Pi and Claude Code; re-verify
+when a host renames its tool.
+
 ## Python and tests
 
 - The dev toolchain and the shipped plugin scripts both require Python 3.11+. The three launchers

@@ -34,7 +34,7 @@ def run(command: list[str]) -> subprocess.CompletedProcess[str]:
 def test_the_launcher_serves_and_stops_on_ctrl_c(surface: Path, workspace: Path, tmp_path: Path) -> None:
     command = [str(surface / "research-dashboard"), str(workspace), "--no-browser", "--port", "0"]
     server = subprocess.Popen(
-        [*command, "--claude-dir", str(tmp_path / "claude")],
+        [*command, "--claude-dir", str(tmp_path / "claude"), "--pi-dir", str(tmp_path / "pi")],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

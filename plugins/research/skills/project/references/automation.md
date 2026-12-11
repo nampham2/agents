@@ -1,6 +1,6 @@
 # Lifecycle automation
 
-Use launchers beside the loaded skill (Pi) or on PATH (Claude). Examples use
+Use launchers beside the loaded skill, else `PATH`. Examples use
 `research-project`; substitute the resolved executable, never a Python module.
 
 ```sh

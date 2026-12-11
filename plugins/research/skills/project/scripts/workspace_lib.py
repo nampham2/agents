@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+from hosts import CLAUDE
 from workspace_fields import (
     DECISION_OUTCOMES,
     DECISION_RECORD_FIELDS,
@@ -4084,11 +4085,13 @@ def launcher_version_warning(
     wrong. The failures looked like data problems (a size budget, an unknown field) and cost a
     project each time before anyone compared versions.
 
-    Silent unless it is sure: only when this copy lives under the host's plugin cache and the host's
-    own record names a different install path for the plugin. A working tree, a host with no such record (Pi), an unreadable or unfamiliar file all produce nothing, so the line can be trusted.
+    Silent unless it is sure: only when this copy lives under an installed plugin's cache and
+    that install's own record names a different path for the plugin. A working tree, a host with
+    no such record, an unreadable or unfamiliar file all produce nothing, so the line can be
+    trusted.
     """
     try:
-        config = config_dir or Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        config = config_dir or CLAUDE.config_root()
         root = (running_root or Path(__file__).resolve().parents[3]).resolve()
         cache = (config / "plugins" / "cache").resolve()
         if cache not in root.parents:

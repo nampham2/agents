@@ -8,8 +8,8 @@ description: >
 
 # Project
 
-Invoke with `/research:project [problem statement]`; in Pi, `/skill:project`. In lightweight mode
-(the prompt opts in, or `options.mode` is `lightweight`) read
+Invoke with `/research:project [problem statement]`, or the host's equivalent name for the skill.
+In lightweight mode (the prompt opts in, or `options.mode` is `lightweight`) read
 [lightweight.md](references/lightweight.md) first.
 
 ## Durable context
@@ -32,9 +32,8 @@ checkpoint. Never end a turn by asking whether to continue. Restart on user requ
 
 ## Resolve once
 
-Use the launchers beside this `SKILL.md`; `PATH` only for a Claude plugin (Pi omits
-`bin`). Never search caches, infer the plugin root from cwd, use `CLAUDE_PLUGIN_ROOT`, or call
-modules directly.
+Use the launchers beside this `SKILL.md`, else `PATH`. Never search caches, infer the plugin root
+from cwd, or call modules directly.
 
 Use the supplied workspace, else `$RESEARCH_WORKSPACE`, else `find-roots`. State a unique root; ask
 if none or several exist (lightweight: end blocked). New roots need the user's location and `init

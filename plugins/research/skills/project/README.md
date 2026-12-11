@@ -1,6 +1,6 @@
 # Project
 
-A Claude Code and Pi skill for work that survives across sessions:
+A skill for work that survives across sessions:
 
 ```text
 /research:project Use /path/to/workspace. Implement the parser fix in /path/to/repo,
@@ -101,7 +101,7 @@ stored as the opt-in, stands for the user's words at each gate; every worktree i
 
 ## Commands
 
-Claude uses launchers on `PATH`; Pi resolves them beside the loaded skill.
+Use the launchers beside this skill, else `PATH`.
 
 ```sh
 research-project list-projects /path/to/workspace --query parser

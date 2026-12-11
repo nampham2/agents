@@ -61,10 +61,10 @@ Report. The seven items of "Your report" below.
 
 ### Before you edit
 
-- Read the repository's `AGENTS.md` or `CLAUDE.md` before you edit. Read them at the root and in
-  the folders you will change. If neither exists, read the development or contributing section
-  of the README, then the hook, CI and project configuration. Write down the exact commands for
-  lint, format check, type check, tests and coverage: these are your gates.
+- Read the repository's agent instruction files at the root and in the folders you will change
+  (for example `AGENTS.md` or `CLAUDE.md`). If none exists, read the development or contributing
+  section of the README, then the hook, CI and project configuration. Write down the exact
+  commands for lint, format check, type check, tests and coverage: these are your gates.
 - Work only in the directory the packet names. Run `git status --short --branch` there first and
   keep the output as your baseline. Use absolute paths, and run each tool from its repository.
 - Treat every claim in the brief, the design, a review or a docstring as a hypothesis until you

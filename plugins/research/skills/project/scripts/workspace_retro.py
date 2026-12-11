@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from hosts import tally_host
 from workspace_documents import ENTRY_MARKER_PATTERN, FRICTION_FILENAME, friction_entries
 from workspace_evidence import _entry_rows
 from workspace_invocations import INVOCATIONS_FILENAME, summarize_invocations
@@ -232,19 +233,23 @@ def _staged_lesson_count(directory: Path) -> int:
 
 
 def transcript_signals(project_id: str, claude_dir: Path) -> "list[dict[str, Any]]":
-    """Tool-call tallies of the Claude Code transcripts that worked on the project; nothing on failure."""
+    """Tool-call tallies of the tally host's transcripts that worked on the project; nothing on failure."""
+    owner = tally_host()
     try:
         from workspace_dashboard import SessionIndex
 
-        sessions = SessionIndex(claude_dir).find().get(project_id, [])
+        sessions = SessionIndex(claude_dir, owner).find().get(project_id, [])
     except Exception:  # the transcript layout is not an interface; any failure means no transcripts
         return []
+    paths = {path.stem: path for path in owner.session_files(claude_dir)}
     result = []
     for session in sessions[:TRANSCRIPT_LIMIT]:
-        for path in (claude_dir / "projects").glob(f"*/{session['id']}.jsonl"):
-            tally = _tally_transcript(path)
-            if tally is not None:
-                result.append({"id": session["id"], "path": str(path), "last": session.get("last"), **tally})
+        path = paths.get(session["id"])
+        if path is None:
+            continue
+        tally = _tally_transcript(path)
+        if tally is not None:
+            result.append({"id": session["id"], "path": str(path), "last": session.get("last"), **tally})
     return result
 
 

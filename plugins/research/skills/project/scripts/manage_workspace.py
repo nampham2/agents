@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from hosts import host_keys, tally_host, transcript_dirs
 from memory_search import creation_gate, rank_topics, search_postmortems
 from workspace_context import compact_context, start_project
 from workspace_doctor import run_doctor
@@ -638,8 +639,24 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     batch.add_argument("--since", help="ISO date or instant; replaces the cursor of the last run")
     batch.add_argument("--project", action="append", dest="projects", help="an explicit project id; repeatable")
-    batch.add_argument("--no-transcripts", action="store_true", help="skip the Claude Code transcript tallies")
-    batch.add_argument("--claude-dir", type=Path, default=Path("~/.claude"), help="where Claude Code keeps transcripts")
+    batch.add_argument(
+        "--no-transcripts", action="store_true", help="skip the transcript tallies of the host that records tool calls"
+    )
+    batch.add_argument(
+        "--transcript-dir",
+        action="append",
+        dest="transcript_dirs",
+        default=[],
+        metavar="HOST=PATH",
+        help="transcript root for one host; repeatable, but only the tally host is read",
+    )
+    batch.add_argument(
+        "--claude-dir",
+        dest="legacy_claude",
+        type=Path,
+        default=None,
+        help="legacy alias for --transcript-dir claude=PATH; wins for that host",
+    )
     batch.add_argument("--limit", type=int, default=20)
     batch.add_argument("--offset", type=int, default=0)
     record_run_parser = retro_actions.add_parser("record", help="write one run to retro/<id>.md and refresh RETRO.md")
@@ -1242,9 +1259,23 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, command_argv
             return 0
         root = resolve_workspace_root(args.workspace_root)
         if args.retro_action == "batch":
+            owner = tally_host()
+            try:
+                roots = transcript_dirs(args.transcript_dirs)
+            except ValueError as error:
+                parser.error(str(error))
+            for key in roots:
+                if key != owner.key:
+                    parser.error(
+                        f"--transcript-dir names {key!r}, but the retro tallies only {owner.key!r}; "
+                        f"valid hosts: {', '.join(host_keys())}"
+                    )
+            tally_dir = roots.get(owner.key, owner.transcript_root)
+            if args.legacy_claude is not None:
+                tally_dir = args.legacy_claude
             print(json.dumps(retro_batch(
                 root, since=args.since, projects=args.projects, limit=args.limit, offset=args.offset,
-                transcripts=not args.no_transcripts, claude_dir=args.claude_dir.expanduser(),
+                transcripts=not args.no_transcripts, claude_dir=tally_dir.expanduser(),
             ), indent=2))
             return 0
         if args.input_json is None:

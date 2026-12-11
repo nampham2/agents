@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from hosts import HOSTS, host
 from memory_search import memory_health
 from workspace_documents import ENTRY_MARKER_PATTERN, _section_span
 from workspace_durability import context_view, durability_view, durable_move
@@ -358,7 +359,7 @@ def checkpoint_data(project: Path) -> dict[str, Any] | None:
         object_input(session, SESSION_FIELDS, SESSION_FIELDS, where="checkpoint session")
         if not all(isinstance(session[field], str) and session[field] for field in SESSION_FIELDS):
             raise WorkspaceError("invalid checkpoint session")
-        if session["host"] not in ("claude", "pi"):
+        if host(session["host"]) is None:
             raise WorkspaceError("invalid checkpoint session host")
     return value
 
@@ -366,15 +367,16 @@ def checkpoint_data(project: Path) -> dict[str, Any] | None:
 def session_observation() -> dict[str, str] | None:
     """Name the agent session that writes this checkpoint, when the host says which one it is.
 
-    Pi sets `PI_SESSION_ID` in every shell tool call. Claude Code sets `CLAUDE_CODE_SESSION_ID`.
-    Pi wins when both are set, because a Pi session can inherit a Claude variable from its parent
-    shell. No time: the checkpoint's own `recorded` dates the save, and a per-call stamp would make
-    every checkpoint look changed.
+    Each host names its session variable in the adapter table, tried in the table's precedence
+    order: a session can inherit another host's variable from its parent shell, so the order is
+    part of the contract. No time: the checkpoint's own `recorded` dates the save, and a per-call
+    stamp would make every checkpoint look changed.
     """
-    for variable, host in (("PI_SESSION_ID", "pi"), ("CLAUDE_CODE_SESSION_ID", "claude")):
-        identity = os.environ.get(variable, "").strip()
-        if identity:
-            return {"host": host, "id": identity, "cwd": os.getcwd()}
+    for candidate in HOSTS:
+        for variable in candidate.session_variables:
+            identity = os.environ.get(variable, "").strip()
+            if identity:
+                return {"host": candidate.key, "id": identity, "cwd": os.getcwd()}
     return None
 
 

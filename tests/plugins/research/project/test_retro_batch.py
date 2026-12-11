@@ -13,11 +13,14 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import manage_workspace
+from hosts import tally_host
+from workspace_dashboard import SessionIndex
 from workspace_documents import append_record
 from workspace_lib import WorkspaceError, allocate_project
 from workspace_retro import (
@@ -242,6 +245,43 @@ class TranscriptTests(_Root):
         result = retro_batch(self.root, transcripts=False, claude_dir=self.claude)
         self.assertNotIn("transcripts", result["projects"][0])
 
+    def test_a_session_whose_transcript_vanishes_before_the_paths_index_is_skipped(self) -> None:
+        path = self._transcript("gone", [
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {}}]}},
+        ])
+        host = tally_host()
+        found = SessionIndex(self.claude, host).find()[self.layered.name]
+        self.assertEqual(["gone"], [session["id"] for session in found])
+        calls = 0
+
+        def session_files(root: Path) -> list[Path]:
+            # The real race: the transcript is listed by the session index, then deleted before the
+            # paths index is built from a second scan.
+            nonlocal calls
+            calls += 1
+            return [path] if calls == 1 else []
+
+        with patch("workspace_retro.tally_host", return_value=replace(host, session_files=session_files)):
+            self.assertEqual([], transcript_signals(self.layered.name, self.claude))
+        self.assertEqual(2, calls)
+
+    def test_a_session_tree_shaped_like_the_other_host_yields_no_tally(self) -> None:
+        pi_root = self.claude.parent / "pi"
+        directory = pi_root / "sessions" / "--git--"
+        directory.mkdir(parents=True)
+        (directory / "2026-01-01T00-00-00-000Z_p1.jsonl").write_text(
+            json.dumps({"type": "session", "id": "p1", "cwd": str(self.target)})
+            + "\n"
+            + "".join(f"research-project update {self.root}/{self.layered.name}\n" for _ in range(5))
+            + json.dumps(
+                {"type": "message", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "name": "Bash", "input": {}}]}}
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        self.assertEqual([], transcript_signals(self.layered.name, pi_root))
+
 
 class CliTests(_Root):
     def test_the_subcommand_prints_the_batch(self) -> None:
@@ -253,6 +293,35 @@ class CliTests(_Root):
         code, out = _manage(["retro", "batch", self.root, "--claude-dir", self.claude, "--project", self.layered.name])
         self.assertEqual([], json.loads(out)["projects"][0]["transcripts"])
         self.assertEqual(1, _manage(["retro", "batch", self.root, "--since", "not-a-date"])[0])
+
+    def test_the_host_specific_flag_wins_over_the_generic_one(self) -> None:
+        with patch("manage_workspace.retro_batch", return_value={}) as batch:
+            code, _ = _manage([
+                "retro", "batch", self.root,
+                "--transcript-dir", f"claude={self.claude}",
+                "--claude-dir", self.claude / "alias",
+            ])
+        self.assertEqual(0, code)
+        self.assertEqual(self.claude / "alias", batch.call_args.kwargs["claude_dir"])
+
+    def test_a_transcript_dir_for_a_host_the_retro_does_not_tally_is_refused(self) -> None:
+        error = io.StringIO()
+        with patch("sys.stderr", error), self.assertRaises(SystemExit) as raised:
+            _manage(["retro", "batch", self.root, "--transcript-dir", "pi=/tmp/pi"])
+        self.assertEqual(2, raised.exception.code)
+        self.assertIn("'pi'", error.getvalue())
+        self.assertIn("'claude'", error.getvalue())
+
+    def test_a_transcript_dir_given_twice_names_the_duplicate(self) -> None:
+        error = io.StringIO()
+        with patch("sys.stderr", error), self.assertRaises(SystemExit) as raised:
+            _manage([
+                "retro", "batch", self.root,
+                "--transcript-dir", "claude=/tmp/a",
+                "--transcript-dir", "claude=/tmp/b",
+            ])
+        self.assertEqual(2, raised.exception.code)
+        self.assertIn("host 'claude' given more than once", error.getvalue())
 
 
 class InstantTests(unittest.TestCase):

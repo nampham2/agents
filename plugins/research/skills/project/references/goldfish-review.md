@@ -12,10 +12,9 @@ edit stales the round.
    `worktree`, its recorded path) and `stages`. Keep `round`, `token`, `reviewed`; report_paths
    names one reviews/ file per stage. From round 5 (8 for diff) an advisory asks whether to stop at
    accepted-residual: ask the user (lightweight: standing consent).
-2. Start one fresh agent per reviewer (Claude: non-fork `Agent`; Pi: `subagent`,
-   `context: "fresh"`); [task-workers.md](task-workers.md). Give each
-   [goldfish-personas.md](goldfish-personas.md) whole, its persona, absolute paths to the target and
-   its links. Write each returned report to its report_paths file.
+2. Start one fresh agent per reviewer with isolated context; [task-workers.md](task-workers.md).
+   Give each [goldfish-personas.md](goldfish-personas.md) whole, its persona, absolute paths to
+   the target and its links. Write each returned report to its report_paths file.
    Write each rule once; fuzz a prototype before writing prose.
 3. Stages: [review-risk.md](review-risk.md), which also holds the policy 0 to 2 rules.
 4. Triage each finding: `FIX`, `CONTEST` (cite evidence the reviewer could read), `ESCALATE` (the

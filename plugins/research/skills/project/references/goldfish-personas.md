@@ -65,8 +65,8 @@ are realized, or a requirement that makes the work disproportionately complex.
 You are the engineer who will implement this next. Decide go or no-go: could you start from the
 target without making a decision it should have made? Check that every named file exists or is
 marked new, that interfaces, inputs, outputs and errors are specified, that each task has an
-output and a check, and that the target follows the repository's rules (`AGENTS.md`). Begin your
-answer with `GO` or `NO-GO` and one sentence.
+output and a check, and that the target follows the repository's rules as its agent instruction
+files state them. Begin your answer with `GO` or `NO-GO` and one sentence.
 
 ## Combined
 

@@ -167,7 +167,7 @@ standing consent write no entry.
   the bump and before `gh pr merge`: the merge record gate blocks only the record. The tool does not
   enforce this order. Then record the merge. A trailing non-code task that changes the tree needs a
   new code task for a full run: `gate-run` refuses non-code tasks.
-- Set the delivery target to `release` when the repository's `AGENTS.md` or `CLAUDE.md` requires a
+- Set the delivery target to `release` when the repository's agent instruction files require a
   release record, else `merged` with a remote, else `local`. For `release`, bump the version as the
   repository requires and record the release.
 - Merge each MR after green CI. Merge with the repository default method, read from its recent

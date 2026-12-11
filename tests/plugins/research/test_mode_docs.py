@@ -62,23 +62,16 @@ def test_task_workers_keeps_the_inline_fallback_for_policy_five_and_below() -> N
     ) in flat("references/task-workers.md")
 
 
-def test_the_worker_reference_names_the_claude_and_pi_start() -> None:
-    text = raw("references/task-workers.md")
-    assert "`Agent`" in text and "non-fork" in text
-    for token in ("`pi-subagents`", "`subagent`", '`context: "fresh"`', "`subagents_enable`"):
-        assert token in text, token
-    assert 'subagent({ agent: "worker", task: "<assignment>", async: false, options: { context: "fresh" } })' in (
-        " ".join(text.split())
-    )
-    assert 'subagent({ agent: "reviewer", task: "<persona and target paths>", async: false, options: {' in (
-        " ".join(text.split())
-    )
-    assert "pi.dev/packages" not in text
+def test_the_worker_reference_names_the_capability_start() -> None:
+    # The policy-6 stop is asserted above; this pins the capability, not the host that supplies it.
+    text = flat("references/task-workers.md")
+    assert "Start one fresh agent per worker or reviewer, with isolated context." in text
+    assert "An assessor starts like a worker, with the decision brief as the task." in text
 
 
-def test_the_reviewer_reference_names_the_claude_and_pi_start() -> None:
+def test_the_reviewer_reference_names_the_capability_start() -> None:
     text = raw("references/goldfish-review.md")
-    assert '(Claude: non-fork `Agent`; Pi: `subagent`, `context: "fresh"`)' in " ".join(text.split())
+    assert "Start one fresh agent per reviewer with isolated context" in " ".join(text.split())
     assert "task-workers.md" in text
     assert len(text.split()) <= 300
 
@@ -86,6 +79,29 @@ def test_the_reviewer_reference_names_the_claude_and_pi_start() -> None:
 def test_the_two_rewritten_references_do_not_name_the_removed_host() -> None:
     for relative in ("references/task-workers.md", "references/goldfish-review.md", "references/modes.md"):
         assert REMOVED_HOST not in raw(relative).lower(), relative
+
+
+# The exact replacement sentences that tell a worker which instruction files to read. Each names a
+# target repository's convention, never a host.
+INSTRUCTION_FILE_SENTENCES = {
+    "references/worker-personas.md": (
+        "Read the repository's agent instruction files at the root and in the folders you will change "
+        "(for example AGENTS.md or CLAUDE.md). If none exists, read the development or contributing "
+        "section of the README, then the hook, CI and project configuration."
+    ),
+    "references/lightweight.md": (
+        "Set the delivery target to release when the repository's agent instruction files require a "
+        "release record, else merged with a remote, else local."
+    ),
+    "references/goldfish-personas.md": (
+        "that the target follows the repository's rules as its agent instruction files state them"
+    ),
+}
+
+
+def test_the_instruction_file_sentences_are_generalized() -> None:
+    for relative, sentence in INSTRUCTION_FILE_SENTENCES.items():
+        assert sentence in flat(relative), relative
 
 
 def test_task_workers_documents_the_persona_the_replan_link_and_the_policy_five_limit() -> None:
@@ -272,8 +288,8 @@ PROSE_RULES = {
     "ci-merge-waits": "Only the merge waits for green CI. A red run adds a fix task.",
     "merge-method": "Merge with the repository default method, read from its recent merges, else squash.",
     "delivery-target": (
-        "Set the delivery target to release when the repository's AGENTS.md or CLAUDE.md requires a release "
-        "record, else merged with a remote, else local."
+        "Set the delivery target to release when the repository's agent instruction files require a "
+        "release record, else merged with a remote, else local."
     ),
     "context-pressure": (
         "On context-pressure write the checkpoint and the resume prompt; the automation agent opens the next "

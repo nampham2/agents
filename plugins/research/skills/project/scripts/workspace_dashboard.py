@@ -1,8 +1,8 @@
 """Read-only model behind the research dashboard.
 
 `build_model` turns one workspace root into the JSON the page shows. `fingerprint` says whether
-anything the page shows has changed. `SessionIndex` finds Claude Code sessions and `PiSessionIndex`
-finds Pi sessions. Nothing here writes to the workspace, `~/.claude` or `~/.pi`.
+anything the page shows has changed. `SessionIndex` finds the sessions one host recorded, reading
+the layout from the host adapter. Nothing here writes to the workspace or to a host's transcripts.
 """
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from hosts import CLAUDE, PI, Host, host, transcript_dirs
+from hosts import PROMPT_CHARS as PROMPT_CHARS
 from workspace_context import checkpoint_data
 from workspace_durability import active_wait, invocation_lines, utcnow
 from workspace_goldfish import parse_round, round_name, round_numbers
@@ -54,15 +56,6 @@ SESSION_LIMIT = 3
 # a dump mentions many projects once or twice.
 MIN_MENTIONS = 3
 MENTION_SHARE = 0.25
-CWD_SCAN_BYTES = 200_000
-PROMPT_CHARS = 140
-MENTION = re.compile(rb"workspace/(\d{4}-\d{2}-\d{2}-\d{3})")
-# Only a write command proves work on the project. A read (context, read, list-projects) does not.
-WRITE_COMMAND = re.compile(
-    rb"research-project\s+(?:init|workflow|update|edit|append|task|close|commit|record-evidence"
-    rb"|record-observation|stage)\s+(?:\S*/)?workspace/(\d{4}-\d{2}-\d{2}-\d{3})"
-)
-CWD = re.compile(rb'"cwd":"([^"]+)"')
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 PAGE = Path(__file__).with_name("dashboard.html")
@@ -426,76 +419,46 @@ def _with_waits(files: str, projects: list[dict[str, Any]]) -> str:
 
 
 class SessionIndex:
-    """Find the Claude Code sessions that worked on a project, from their transcripts.
+    """Find the sessions of one host that worked on a project, from their transcripts.
 
-    Claude Code files each session as `<claude dir>/projects/<cwd>/<session id>.jsonl`. Whatever
-    session works on a research project writes the project directory into its transcript, so the
-    transcripts are the only record that links a project to a session. The layout is not a
-    documented interface: every failure to read it yields fewer sessions, never an error.
+    Each host files its sessions differently; `hosts.SessionIndex` readers own that difference.
+    Whatever session works on a research project writes the project directory into its
+    transcript, so the transcripts are the only record that links a project to a session. The
+    layout is not a documented interface: every failure to read it yields fewer sessions, never
+    an error.
 
-    A transcript is read once and kept until its modification time or size changes.
+    A transcript is read once and kept until its modification time or size changes. Running
+    state and prompts are read on every call: those files change without the transcript.
     """
 
-    def __init__(self, claude_dir: Path) -> None:
-        self.claude_dir = claude_dir
-        self._seen: dict[Path, tuple[int, int, dict[str, Any]]] = {}
+    def __init__(self, host_dir: Path, host_record: Host = CLAUDE) -> None:
+        self.host_dir = host_dir
+        self.host = host_record
+        self._seen: dict[Path, tuple[int, int, dict[str, Any] | None]] = {}
+
+    @property
+    def claude_dir(self) -> Path:
+        """The host directory under its historical name; the adapter owns the real name."""
+        return self.host_dir
 
     def _scan(self, transcript: Path) -> dict[str, Any] | None:
         try:
             info = transcript.stat()
-            cached = self._seen.get(transcript)
-            if cached and cached[:2] == (info.st_mtime_ns, info.st_size):
-                return cached[2]
-            data = transcript.read_bytes()
         except OSError:
             return None
-        mentions: dict[str, int] = {}
-        for found in MENTION.findall(data):
-            name = found.decode()
-            mentions[name] = mentions.get(name, 0) + 1
-        cwd = CWD.search(data[:CWD_SCAN_BYTES])
-        entry = {
-            "mentions": mentions,
-            "commanded": {found.decode() for found in WRITE_COMMAND.findall(data)},
-            "cwd": cwd.group(1).decode("utf-8", "replace") if cwd else "",
-            "last": info.st_mtime,
-        }
+        cached = self._seen.get(transcript)
+        if cached and cached[:2] == (info.st_mtime_ns, info.st_size):
+            return cached[2]
+        entry = self.host.read_session(transcript)
         self._seen[transcript] = (info.st_mtime_ns, info.st_size, entry)
         return entry
 
-    def _running(self) -> dict[str, str]:
-        running: dict[str, str] = {}
-        for path in (self.claude_dir / "sessions").glob("*.json"):
-            try:
-                value = json.loads(read_text(path))
-            except (WorkspaceError, ValueError):
-                continue
-            if isinstance(value, dict) and isinstance(value.get("sessionId"), str):
-                running[value["sessionId"]] = _text(value.get("status")) or "running"
-        return running
-
-    def _prompts(self) -> dict[str, str]:
-        """Last prompt of each session, to label it. A line that cannot be read is skipped."""
-        latest: dict[str, tuple[int, str]] = {}
-        try:
-            text = read_text(self.claude_dir / "history.jsonl")
-        except WorkspaceError:
-            return {}
-        for line in text.splitlines():
-            try:
-                value = json.loads(line)
-                session, stamp = value["sessionId"], int(value.get("timestamp") or 0)
-            except (ValueError, KeyError, TypeError):
-                continue
-            if stamp >= latest.get(session, (0, ""))[0]:
-                latest[session] = (stamp, _text(value.get("display"))[:PROMPT_CHARS])
-        return {session: label for session, (_, label) in latest.items()}
-
     def find(self) -> dict[str, list[dict[str, Any]]]:
         """Map project id to its sessions, the one that moved last first."""
-        running, prompts = self._running(), self._prompts()
+        running = self.host.running(self.host_dir)
+        prompts = self.host.prompts(self.host_dir)
         found: dict[str, list[dict[str, Any]]] = {}
-        for transcript in sorted((self.claude_dir / "projects").glob("*/*.jsonl")):
+        for transcript in self.host.session_files(self.host_dir):
             entry = self._scan(transcript)
             if not entry or not entry["mentions"]:
                 continue
@@ -505,15 +468,15 @@ class SessionIndex:
                     continue
                 found.setdefault(name, []).append(
                     {
-                        "id": transcript.stem,
+                        "id": entry["id"],
                         "cwd": entry["cwd"],
                         "last": datetime.fromtimestamp(entry["last"]).astimezone().isoformat(timespec="seconds"),
                         "mentions": count,
                         "commanded": name in entry["commanded"],
                         "exact": False,
-                        "running": running.get(transcript.stem, ""),
-                        "prompt": prompts.get(transcript.stem, ""),
-                        "host": "claude",
+                        "running": running.get(entry["id"], ""),
+                        "prompt": prompts.get(entry["id"], entry.get("prompt", "")),
+                        "host": self.host.key,
                     }
                 )
         for sessions in found.values():
@@ -524,131 +487,36 @@ class SessionIndex:
 
     def labels(self, session: str) -> dict[str, str]:
         """Running state and last prompt of one session, for a session a checkpoint recorded."""
-        return {"running": self._running().get(session, ""), "prompt": self._prompts().get(session, "")}
+        running = self.host.running(self.host_dir)
+        prompts = self.host.prompts(self.host_dir)
+        for transcript in self.host.session_files(self.host_dir):
+            entry = self._scan(transcript)
+            if entry and entry["id"] == session:
+                return {
+                    "running": running.get(session, entry.get("running", "")),
+                    "prompt": prompts.get(session, entry.get("prompt", "")),
+                }
+        return {"running": running.get(session, ""), "prompt": prompts.get(session, "")}
 
 
-def _pi_header(data: bytes) -> dict[str, Any] | None:
-    """Read the session header from the first JSONL line, or None when it is unusable."""
-    try:
-        header = json.loads(data.splitlines()[0])
-    except (IndexError, ValueError):
-        return None
-    if not isinstance(header, dict) or header.get("type") != "session":
-        return None
-    identity = header.get("id")
-    if not isinstance(identity, str) or not identity:
-        return None
-    if not isinstance(header.get("cwd"), str):
-        header["cwd"] = ""
-    return header
-
-
-def _user_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, list):
-        parts = [
-            block.get("text")
-            for block in content
-            if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
-        ]
-        return " ".join(parts).strip()
-    return ""
-
-
-def _pi_prompt(data: bytes) -> str:
-    """The last user message in a Pi session, trimmed for a row label."""
-    prompt = ""
-    for line in data.splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict) or entry.get("type") != "message":
-            continue
-        message = entry.get("message")
-        if not isinstance(message, dict) or message.get("role") != "user":
-            continue
-        text = _user_text(message.get("content"))
-        if text:
-            prompt = text[:PROMPT_CHARS]
-    return prompt
-
-
-class PiSessionIndex:
-    """Find the Pi sessions that worked on a project, from their JSONL transcripts.
-
-    Pi files each session as `<pi dir>/sessions/--<cwd>--/<timestamp>_<id>.jsonl`. The header
-    names the session and its working directory. The layout is not a documented interface: every
-    failure to read it yields fewer sessions, never an error.
-    """
+class PiSessionIndex(SessionIndex):
+    """The session index for the Pi host, kept under its historical name."""
 
     def __init__(self, pi_dir: Path) -> None:
-        self.pi_dir = pi_dir
-        self._seen: dict[Path, tuple[int, int, dict[str, Any]]] = {}
+        super().__init__(pi_dir, PI)
 
-    def _scan(self, transcript: Path) -> dict[str, Any] | None:
-        try:
-            info = transcript.stat()
-            cached = self._seen.get(transcript)
-            if cached and cached[:2] == (info.st_mtime_ns, info.st_size):
-                return cached[2]
-            data = transcript.read_bytes()
-        except OSError:
-            return None
-        header = _pi_header(data)
-        if header is None:
-            return None
-        mentions: dict[str, int] = {}
-        for found in MENTION.findall(data):
-            name = found.decode()
-            mentions[name] = mentions.get(name, 0) + 1
-        entry = {
-            "header": header,
-            "mentions": mentions,
-            "commanded": {found.decode() for found in WRITE_COMMAND.findall(data)},
-            "prompt": _pi_prompt(data),
-            "last": info.st_mtime,
-        }
-        self._seen[transcript] = (info.st_mtime_ns, info.st_size, entry)
-        return entry
-
-    def find(self) -> dict[str, list[dict[str, Any]]]:
-        """Map project id to its Pi sessions, the one that moved last first."""
-        found: dict[str, list[dict[str, Any]]] = {}
-        for transcript in sorted((self.pi_dir / "sessions").glob("*/*.jsonl")):
-            entry = self._scan(transcript)
-            if not entry or not entry["mentions"]:
-                continue
-            busiest = max(entry["mentions"].values())
-            for name, count in entry["mentions"].items():
-                if count < MIN_MENTIONS or (name not in entry["commanded"] and count < MENTION_SHARE * busiest):
-                    continue
-                found.setdefault(name, []).append(
-                    {
-                        "id": entry["header"]["id"],
-                        "cwd": entry["header"]["cwd"],
-                        "last": datetime.fromtimestamp(entry["last"]).astimezone().isoformat(timespec="seconds"),
-                        "mentions": count,
-                        "commanded": name in entry["commanded"],
-                        "exact": False,
-                        "running": "",
-                        "prompt": entry["prompt"],
-                        "host": "pi",
-                    }
-                )
-        for sessions in found.values():
-            sessions.sort(key=lambda session: session["last"], reverse=True)
-            del sessions[SESSION_LIMIT:]
-        return found
+    @property
+    def pi_dir(self) -> Path:
+        """The host directory under its historical name; the adapter owns the real name."""
+        return self.host_dir
 
 
 def _resume(session: dict[str, Any]) -> str:
     """The command that resumes one session in its own working directory."""
     cwd = _text(session.get("cwd"))
     prefix = f"cd {shlex.quote(cwd)} && " if cwd else ""
-    command = "pi --session" if session.get("host") == "pi" else "claude --resume"
-    return f"{prefix}{command} {shlex.quote(_text(session.get('id')))}"
+    owner = host(_text(session.get("host"))) or CLAUDE
+    return f"{prefix}{owner.resume_command.format(id=shlex.quote(_text(session.get('id'))))}"
 
 
 def attach_sessions(
@@ -663,13 +531,14 @@ def attach_sessions(
         sessions += [dict(session) for session in pi_found.get(project["id"], [])]
         recorded = project.get("recorded_session")
         if recorded and recorded.get("id"):
-            host = _text(recorded.get("host")) or "claude"
+            owner = host(_text(recorded.get("host"))) or CLAUDE
             sessions = [
                 session
                 for session in sessions
-                if not (session.get("host") == host and session["id"] == recorded["id"])
+                if not (session.get("host") == owner.key and session["id"] == recorded["id"])
             ]
-            labels = index.labels(recorded["id"]) if host == "claude" else {"running": "", "prompt": ""}
+            # Only the tally host's index supplies row labels; other hosts' recorded sessions stay unlabeled.
+            labels = index.labels(recorded["id"]) if owner.tool_call_tally else {"running": "", "prompt": ""}
             sessions.insert(
                 0,
                 {
@@ -679,12 +548,13 @@ def attach_sessions(
                     "mentions": 0,
                     "commanded": True,
                     "exact": True,
-                    "host": host,
+                    "host": owner.key,
                     **labels,
                 },
             )
         sessions.sort(key=lambda session: (bool(session.get("exact")), session.get("last") or ""), reverse=True)
         for session in sessions:
+            session["host_label"] = (host(_text(session.get("host"))) or CLAUDE).key.title()
             session["resume"] = _resume(session)
         result.append({**project, "sessions": sessions[:SESSION_LIMIT]})
     return result
@@ -823,13 +693,43 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("root", nargs="?", help="workspace root; default $RESEARCH_WORKSPACE, else the one root found")
     parser.add_argument("--port", type=_port, default=DEFAULT_PORT, help="default 8765; 0 takes any free port")
     parser.add_argument("--no-browser", action="store_true", help="print the URL and do not open it")
-    parser.add_argument("--claude-dir", default="~/.claude", help="where Claude Code keeps its sessions")
-    parser.add_argument("--pi-dir", default="~/.pi/agent", help="where Pi keeps its sessions")
+    parser.add_argument(
+        "--transcript-dir",
+        action="append",
+        dest="transcript_dirs",
+        default=[],
+        metavar="HOST=PATH",
+        help="transcript root for one host; repeatable across hosts",
+    )
+    parser.add_argument(
+        "--claude-dir",
+        dest="legacy_claude",
+        type=Path,
+        default=None,
+        help=f"legacy alias for --transcript-dir {CLAUDE.key}=PATH; wins for that host",
+    )
+    parser.add_argument(
+        "--pi-dir",
+        dest="legacy_pi",
+        type=Path,
+        default=None,
+        help=f"legacy alias for --transcript-dir {PI.key}=PATH; wins for that host",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    roots = {candidate.key: candidate.transcript_root for candidate in (PI, CLAUDE)}
+    try:
+        roots.update(transcript_dirs(args.transcript_dirs))
+    except ValueError as error:
+        parser.error(str(error))
+    if args.legacy_claude is not None:
+        roots[CLAUDE.key] = args.legacy_claude
+    if args.legacy_pi is not None:
+        roots[PI.key] = args.legacy_pi
     try:
         root = resolve_root(args.root)
     except WorkspaceError as error:
@@ -839,8 +739,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         server = make_server(
             Dashboard(
                 root,
-                Path(args.claude_dir).expanduser(),
-                pi_dir=Path(args.pi_dir).expanduser(),
+                roots[CLAUDE.key].expanduser(),
+                pi_dir=roots[PI.key].expanduser(),
             ),
             args.port,
         )
