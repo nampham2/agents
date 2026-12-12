@@ -418,6 +418,7 @@ def citations(project: Path) -> tuple[list[str], list[str]]:
     return [item for item in found if item == SOURCE], [item for item in found if item != SOURCE]
 
 
+@pytest.mark.timeout(50)
 def test_a_lightweight_project_runs_from_start_to_done_without_a_stop_for_the_user(world: World) -> None:
     started = world.start_light()
     assert started["opt_in"] == {"opt_in": "optin-1", "replayed": False}
@@ -617,6 +618,7 @@ def test_a_turn_off_in_the_middle_of_a_run_hands_the_rest_back_to_the_user(world
 # --- the open-Blocker path and the cancel path ----------------------------------------------------------------
 
 
+@pytest.mark.timeout(40)
 def test_a_blocker_still_open_after_the_third_diff_round_merges_and_leaves_one_follow_up(world: World) -> None:
     world.start_light()
     world.advance("diff-round")

@@ -12,9 +12,11 @@ because every copy had to be found and repointed by hand.
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -249,3 +251,64 @@ def production_constants(monkeypatch: pytest.MonkeyPatch, shipped_constants: dic
 
     for name, value in shipped_constants.items():
         monkeypatch.setattr(workspace_lib, name, value)
+
+
+# Suite budget. CI sets RESEARCH_TEST_BUDGET_SECONDS so a return to a slow suite fails the run with a
+# named line, where a job timeout would only cancel it. The hooks run in the process that owns the
+# session: with xdist that is the controller, without it the single process (so `-n 0` checks too).
+# A worker sees only its share of the tests and never judges the budget.
+BUDGET_ENV = "RESEARCH_TEST_BUDGET_SECONDS"
+BUDGET = pytest.StashKey[float | None]()
+STARTED = pytest.StashKey[float]()
+EXCESS = pytest.StashKey[str]()
+
+
+def is_controller(config: pytest.Config) -> bool:
+    """xdist sets `workerinput` on workers only; a run without xdist is its own controller."""
+    return not hasattr(config, "workerinput")
+
+
+def parse_budget(raw: str) -> float | None:
+    """The budget in seconds; None when unset or empty, a UsageError when not a finite number above zero."""
+    raw = raw.strip()
+    if not raw:
+        return None
+    try:
+        budget = float(raw)
+    except ValueError:
+        raise pytest.UsageError(f"{BUDGET_ENV}={raw!r} is not a number of seconds") from None
+    if not math.isfinite(budget) or budget <= 0:
+        raise pytest.UsageError(f"{BUDGET_ENV}={raw!r} must be a finite number of seconds above zero")
+    return budget
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if is_controller(config):
+        config.stash[BUDGET] = parse_budget(os.environ.get(BUDGET_ENV, ""))
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    session.config.stash[STARTED] = time.monotonic()
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    config = session.config
+    budget = config.stash.get(BUDGET, None)
+    if budget is None or STARTED not in config.stash:
+        return
+    elapsed = time.monotonic() - config.stash[STARTED]
+    if elapsed <= budget:
+        return
+    config.stash[EXCESS] = (
+        f"the suite took {elapsed:.1f} s, {elapsed - budget:.1f} s over the {budget:g} s budget set by {BUDGET_ENV}"
+    )
+    # Only a passing run becomes a failing one: interrupted (2), usage (4) and no-tests (5) keep their status.
+    if session.exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, config: pytest.Config) -> None:
+    message = config.stash.get(EXCESS, None)
+    if message:
+        terminalreporter.section("suite budget", red=True)
+        terminalreporter.line(message, red=True)

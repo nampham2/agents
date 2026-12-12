@@ -302,6 +302,7 @@ def run_lifecycle(
 
 
 @pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.timeout(70)
 def test_a_current_project_runs_from_init_to_a_validated_close(tmp_path: Path, surface: str) -> None:
     steps = run_lifecycle(tmp_path, Cli(surface))
     assert [name for name, refused in steps if refused] == [
@@ -310,6 +311,7 @@ def test_a_current_project_runs_from_init_to_a_validated_close(tmp_path: Path, s
     ]
 
 
+@pytest.mark.timeout(120)
 def test_both_launcher_surfaces_agree_step_for_step(tmp_path: Path) -> None:
     outcomes = [run_lifecycle(tmp_path / label, Cli(surface)) for label, surface in zip("ab", SURFACES, strict=True)]
     assert outcomes[0] == outcomes[1]
