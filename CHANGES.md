@@ -6,7 +6,7 @@
 
 - The test suite runs in parallel with pytest-xdist (`-n auto --dist loadgroup`). Local run
   without coverage: 994 s serial before, 217 to 239 s now (median 225 s, 5974 passed, 11 skipped).
-  CI `Test` step: 136 to 228 s over 8 runs (median about 170 s), against 471 s serial.
+  CI `Test` step: 136 to 228 s over 11 runs (median about 185 s), against 471 s serial.
 - Repository templates (`tests/templates.py`): a scratch repository is built once per worker and
   copied per test. Five lifecycle test pairs run in process instead of through a launcher. On
   macOS the session links the real `git` ahead of the `xcrun` shim (only `git`, never the Command
@@ -24,8 +24,8 @@
   `@pytest.mark.timeout(n)`, four test functions do today), a suite budget
   (`RESEARCH_TEST_BUDGET_SECONDS`, 300 in CI, exit 1 over it, exit 4 for a bad value) and a report
   of the 10 slowest tests of 1 s or more. `log_cli` is off because xdist shows no live logs. The
-  budget guards against a return toward 470 s; the 180 s CI target is met by the median and missed
-  by about half of single runs.
+  budget guards against a return toward 470 s. The 180 s CI target is not met reliably: 5 of 11
+  CI runs were at or under it, and the median is about 185 s.
 - Compatibility: no change for users of the plugins. Contributors get the commands and budgets in
   the `AGENTS.md` Development block.
 

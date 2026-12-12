@@ -34,7 +34,8 @@ Tests:
   set in `addopts`).
 - `uv run pytest --no-cov` is the fast loop: the same run without coverage. It takes about 270 s
   on a 10-core Mac (median of three runs 225 s, times 1.2); a loaded machine can be twice as slow.
-  CI took 136 to 228 s over 8 runs (median about 170 s), against 471 s serial before xdist.
+  CI took 136 to 228 s over 11 runs (median about 185 s; 157 to 197 s on the final tree), against
+  471 s serial before xdist.
 - `-n 0` runs serially in one process. Use it to debug, so `pdb` and output work as usual.
 - A test has 30 s by default (`timeout` in `pyproject.toml`, from pytest-timeout). One that
   truly needs more carries `@pytest.mark.timeout(n)`, so a reviewer sees every override in the
@@ -45,7 +46,8 @@ Tests:
   exits 1 and prints a line that names the budget and the seconds. Unset or empty means no
   budget; a value that is not a number above zero is a usage error (exit 4). CI sets 300: that is
   1.3 times the slowest CI `Test` step seen (228 s), rounded up. It is a guard against a return
-  to the old 470 s, not the 180 s target, which the median meets and single runs sometimes miss.
+  to the old 470 s, not the 180 s target. CI met 180 s in 5 of 11 runs, so the target is not met
+  reliably; the same code swings between 136 s and 228 s on a shared runner.
 - Tests that share an external resource take `@pytest.mark.xdist_group("name")` so one worker
   runs them together. None needs it today.
 - On macOS the session puts a directory on `PATH` that holds a `git` link to `xcrun -f git`
