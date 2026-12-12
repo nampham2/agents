@@ -215,7 +215,9 @@ def repository_templates(tmp_path_factory: pytest.TempPathFactory) -> Iterator[N
         templates.configure(None)
 
 
-# The names the autouse fixtures above hold away from their shipped values.
+# The names the autouse fixtures above hold away from their shipped values. The reset patches attributes of
+# `workspace_lib`, so a script that does `from workspace_lib import <one of these names>` would keep a stale
+# value: it must be added to the guard (tests/test_templates.py checks that none does).
 PRODUCTION_NAMES = (
     "GATES_ENFORCED_FROM",
     "DELIVERY_GATES_FROM",

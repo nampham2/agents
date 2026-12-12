@@ -30,8 +30,17 @@ NO_MAINTENANCE = {
     "GIT_CONFIG_KEY_1": "gc.auto",
     "GIT_CONFIG_VALUE_1": "0",
 }
-# A copy never carries a lock or a gc record, even one left behind or vanishing mid-copy.
-TRANSIENT = shutil.ignore_patterns("*.lock", "gc.pid", "gc.log")
+GIT_TRANSIENT = shutil.ignore_patterns("*.lock", "gc.pid", "gc.log")
+
+
+def transient(directory: str, names: list[str]) -> set[str]:
+    """A copy never carries a lock or a gc record of `.git`, even one left behind or vanishing mid-copy.
+
+    Only inside `.git`: a `uv.lock` or any other lock file of the template's work tree is copied.
+    """
+    if ".git" in Path(directory).parts:
+        return GIT_TRANSIENT(directory, names)
+    return set()
 
 
 def configure(root: Path | None) -> None:
@@ -52,5 +61,5 @@ def repository(parent: Path, key: str, build: Callable[[Path], Path]) -> Path:
     if source is None:
         source = CACHE[key] = build(ROOT / key)
     destination = parent / "repo"
-    shutil.copytree(source, destination, symlinks=True, ignore=TRANSIENT)
+    shutil.copytree(source, destination, symlinks=True, ignore=transient)
     return destination

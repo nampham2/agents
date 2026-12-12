@@ -32,10 +32,11 @@ Tests:
 - `uv run pytest -q` is the full run with the coverage gate (`uv run pytest` is the same with more
   output). It spreads the tests over a pool of pytest-xdist workers (`-n auto --dist loadgroup`,
   set in `addopts`).
-- `uv run pytest --no-cov` is the fast loop: the same run without coverage. It takes about 270 s
-  on a 10-core Mac (median of three runs 225 s, times 1.2); a loaded machine can be twice as slow.
-  CI took 136 to 228 s over 11 runs (median about 185 s; 157 to 197 s on the final tree), against
-  471 s serial before xdist.
+- `uv run pytest --no-cov` is the fast loop: the same run without coverage. It takes 225 s median
+  of three runs (217 to 239 s) on a loaded 10-core Mac; allow about 270 s. A loaded machine can be
+  twice as slow. CI took 136 to 228 s over 12 runs (median 186.5 s; 157 to 202 s on the final tree
+  f0c1007/dc54d12), against 471 s serial before xdist. The runs are in `artifacts/ci-timings.md` of
+  the project workspace.
 - `-n 0` runs serially in one process. Use it to debug, so `pdb` and output work as usual.
 - A test has 30 s by default (`timeout` in `pyproject.toml`, from pytest-timeout). One that
   truly needs more carries `@pytest.mark.timeout(n)`, so a reviewer sees every override in the
@@ -44,10 +45,12 @@ Tests:
   not show live logs.
 - `RESEARCH_TEST_BUDGET_SECONDS` sets a wall-time budget for the whole run. Over it, the run
   exits 1 and prints a line that names the budget and the seconds. Unset or empty means no
-  budget; a value that is not a number above zero is a usage error (exit 4). CI sets 300: that is
-  1.3 times the slowest CI `Test` step seen (228 s), rounded up. It is a guard against a return
-  to the old 470 s, not the 180 s target. CI met 180 s in 5 of 11 runs, so the target is not met
-  reliably; the same code swings between 136 s and 228 s on a shared runner.
+  budget; a value that is not a number above zero is a usage error (exit 4). CI sets 360 (1.6 x
+  the slowest CI `Test` step seen, 228 s, rounded). It is a guard against a return to the old
+  470 s, not the 180 s target. A budget failure on a slow runner is rerun once before it is
+  treated as a regression; a second failure is one. CI met 180 s in 5 of 12 runs (1 of 4 on the
+  final tree), so the target is not met reliably; the same code swings between 136 s and 228 s on
+  a shared runner.
 - Tests that share an external resource take `@pytest.mark.xdist_group("name")` so one worker
   runs them together. None needs it today.
 - On macOS the session puts a directory on `PATH` that holds a `git` link to `xcrun -f git`
@@ -94,7 +97,7 @@ directory placement. Keep these surfaces aligned:
 - `pyproject.toml` `[project].version` is canonical. It must match the `agents` package in
   `uv.lock`, the Claude plugin manifest and `package.json`, after the alpha spellings normalize.
   Committed manifests use SemVer. Run `uv lock` after a bump and the focused CI check:
-  `uv run pytest -q --no-cov tests/plugins/research/test_plugin_versions.py`.
+  `PYTEST_ADDOPTS="-n 0" uv run pytest -q --no-cov tests/plugins/research/test_plugin_versions.py`.
 - A project branch records an alpha line only when it needs a test or experiment build; a project
   that never tests a build needs none, but closes with a release record or a user-granted
   exemption. An alpha line is one per base: the release version with an alpha number that rises
