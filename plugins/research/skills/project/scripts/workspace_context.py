@@ -133,6 +133,21 @@ def git_observation(target: Path) -> dict[str, Any]:
     return {"available": True, **result}
 
 
+def _rev_parse(path: Path, *queries: str) -> "list[str | None]":
+    """The answer to each `rev-parse` query, as `_git` gives it for that query alone.
+
+    The queries go to Git in one call. When that call fails (a repository with no commit has no `HEAD`, and Git
+    then prints the others and exits 128) or its output is not one line per query (a path that holds a newline),
+    the answer is no longer attributable, so the queries are asked again in halves, down to one at a time.
+    """
+    together = _git(path, "rev-parse", *queries)
+    if len(queries) == 1:
+        return [together]
+    if together is not None and len(together.split("\n")) == len(queries):
+        return [*together.split("\n")]
+    return [*_rev_parse(path, *queries[:-1]), *_rev_parse(path, queries[-1])]
+
+
 def worktree_observation(path: Path) -> dict[str, Any]:
     """Describe a directory as Git sees it: repository, linked worktree, branch, head, dirty paths.
 
@@ -160,10 +175,9 @@ def worktree_observation(path: Path) -> dict[str, Any]:
         inside = _git(path, "rev-parse", "--is-inside-work-tree")
         if inside != "true":
             return result
-        toplevel = _git(path, "rev-parse", "--show-toplevel")
-        git_dir = _git(path, "rev-parse", "--absolute-git-dir")
-        common = _git(path, "rev-parse", "--git-common-dir")
-        head = _git(path, "rev-parse", "HEAD")
+        toplevel, git_dir, common, head = _rev_parse(
+            path, "--show-toplevel", "--absolute-git-dir", "--git-common-dir", "HEAD"
+        )
         branch = _git(path, "branch", "--show-current")
         status = _git(path, "status", "--porcelain=v1", "--untracked-files=normal")
         if None in (toplevel, git_dir, common, branch, status):
