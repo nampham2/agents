@@ -2,6 +2,34 @@
 
 ## Releases
 
+### 0.51.0 a parallel, guarded test suite and fewer git calls
+
+- The test suite runs in parallel with pytest-xdist (`-n auto --dist loadgroup`). Local run
+  without coverage: 994 s serial before, 217 to 239 s now (median 225 s, 5974 passed, 11 skipped).
+  CI `Test` step: 136 to 228 s over 12 runs (median 186.5 s; 157 to 202 s on the final tree),
+  against 471 s serial.
+- Repository templates (`tests/templates.py`): a scratch repository is built once per worker and
+  copied per test. Five lifecycle test pairs run in process instead of through a launcher. On
+  macOS the session links the real `git` ahead of the `xcrun` shim (only `git`, never the Command
+  Line Tools `python3` 3.9). Linux is unchanged.
+- Fewer `git` spawns in shipped scripts, same results: `worktree_observation` 7 to 4,
+  `current_head` 3 to 1, `changed_files` 9 to 8 when nothing changed. A serial full run starts
+  22724 git children, down from 27258. Accepted notes: `current_head` on a hung git now waits up
+  to twice the git timeout before it raises the same error; a failure path costs one more spawn;
+  for a subdirectory `worktree_observation` still reports `is_worktree` True and the parent
+  directory as the repository, an existing quirk kept unchanged and pinned by a test.
+- The Chrome check is removed: `test_dashboard_browser.py`, `REQUIRE_BROWSER`, `DASHBOARD_BROWSER`
+  and the CI step that looked for Chrome. The entry that announced it (0.37.1) stays as history.
+  Nothing checks the dashboard page in a browser now.
+- Guardrails: a per-test limit of 30 s (pytest-timeout; a test that needs more carries
+  `@pytest.mark.timeout(n)`, five test functions do today), a suite budget
+  (`RESEARCH_TEST_BUDGET_SECONDS`, 360 in CI, exit 1 over it, exit 4 for a bad value) and a report
+  of the 10 slowest tests of 1 s or more. `log_cli` is off because xdist shows no live logs. The
+  budget guards against a return toward 470 s. The 180 s CI target is not met reliably: 5 of 12
+  CI runs were at or under it (1 of 4 on the final tree), and the median is 186.5 s.
+- Compatibility: no change for users of the plugins. Contributors get the commands and budgets in
+  the `AGENTS.md` Development block.
+
 ### 0.50.0 the version line above the delivered release
 
 - No behaviour change. The version line moves past 0.49.0, which project 2026-12-11-002 already

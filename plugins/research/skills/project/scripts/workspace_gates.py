@@ -422,8 +422,28 @@ def _add_forced(repo: Path, base_commit: str, environment: dict[str, str]) -> No
         _git_bytes(repo, "add", "-A", "-f", "--", *ordered[start : start + PATH_CHUNK], environment=literal)
 
 
+def _head_of_root(repo: Path) -> str:
+    """The commit of `repo` when one Git call shows all three checks of `current_head` pass; else an empty string.
+
+    One `rev-parse` asks for the Git directory, the top level and the commit. It succeeds only if each query would
+    have succeeded alone, so a success is the answer of the three checks below it. Anything else (a refusal, a
+    subdirectory, a path that holds a newline, so that the output is not three lines) is left to those checks, which
+    then raise their own messages.
+    """
+    try:
+        answers = _git(repo, "rev-parse", "--git-dir", "--show-toplevel", "HEAD^{commit}").split("\n")
+    except WorkspaceError:
+        return ""
+    if len(answers) != 3 or not _same_directory(Path(answers[1].strip()), repo):
+        return ""
+    return answers[2]
+
+
 def current_head(repo: Path) -> str:
     """The commit `repo` is at. An unborn repository and a directory that is no repository are refused."""
+    head = _head_of_root(repo)
+    if head:
+        return head
     try:
         _git(repo, "rev-parse", "--git-dir")
     except WorkspaceError as error:
@@ -1399,6 +1419,23 @@ def _oversized(repo: Path, changes: list[RawChange], environment: dict[str, str]
     return [item for item in changes if any(size.get(oid, 0) > MAX_DIFF_BYTES for oid in (item.old_oid, item.new_oid))]
 
 
+def _text_diff(repo: Path, base_commit: str, environment: dict[str, str], excluded: list[str]) -> str:
+    """The `-U0` text diff of the snapshot against the base, without the `excluded` pathspecs."""
+    return _git_bytes(
+        repo,
+        "diff",
+        "--cached",
+        "-U0",
+        "--find-renames",
+        *DIFF_OPTIONS,
+        base_commit,
+        "--",
+        ".",
+        *excluded,
+        environment=environment,
+    ).decode("utf-8", "replace")
+
+
 def changed_files(repo: Path, base_commit: str) -> list[FileChange]:
     """Everything changed since `base_commit`, committed or not; an untracked file is a wholly added one.
 
@@ -1411,19 +1448,8 @@ def changed_files(repo: Path, base_commit: str) -> list[FileChange]:
         raw = _raw_changes(repo, base_commit, environment)
         large = _oversized(repo, raw, environment)
         excluded = [f":(literal,exclude){item.path}" for item in large]
-        text = _git_bytes(
-            repo,
-            "diff",
-            "--cached",
-            "-U0",
-            "--find-renames",
-            *DIFF_OPTIONS,
-            base_commit,
-            "--",
-            ".",
-            *excluded,
-            environment=environment,
-        ).decode("utf-8", "replace")
+        # No raw change means the index equals the base tree, and a diff of that prints nothing.
+        text = _text_diff(repo, base_commit, environment, excluded) if raw else ""
     changes = parse_diff(text)
     if large:
         changes += (

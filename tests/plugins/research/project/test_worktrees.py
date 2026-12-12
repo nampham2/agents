@@ -15,6 +15,8 @@ import workspace_context
 from workspace_context import git_observation, worktree_observation, worktree_registered
 from workspace_lib import allocate_project, delivery_rules, validate_v3_state, validate_v4_state
 
+from tests import templates
+
 GIT_ENV = {
     **os.environ,
     "GIT_AUTHOR_NAME": "Test",
@@ -23,6 +25,7 @@ GIT_ENV = {
     "GIT_COMMITTER_EMAIL": "test@example.com",
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_SYSTEM": os.devnull,
+    **templates.NO_MAINTENANCE,
 }
 
 REFLECTION = (
@@ -35,13 +38,23 @@ REFLECTION = (
 
 
 def git(cwd: Path, *arguments: str) -> str:
+    # PATH is read now, not from the import-time snapshot: the session's macOS git fixture changes it.
     completed = subprocess.run(
-        ["git", "-C", str(cwd), *arguments], check=True, capture_output=True, text=True, env=GIT_ENV
+        ["git", "-C", str(cwd), *arguments],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={**GIT_ENV, "PATH": os.environ.get("PATH", "")},
     )
     return completed.stdout.strip()
 
 
 def make_repository(root: Path) -> Path:
+    """`root / "repo"`: a repository with README.md and one commit, copied from the worker's template."""
+    return templates.repository(root, "worktrees", build_repository)
+
+
+def build_repository(root: Path) -> Path:
     repository = root / "repo"
     repository.mkdir(parents=True)
     git(repository, "init", "-q", "-b", "main")

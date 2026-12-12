@@ -420,6 +420,8 @@ class TestThisRepositoryConfig:
     ) -> None:
         pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
         assert f"--cov={REPOSITORY_SOURCE}" in pyproject and "fail_under = 100" in pyproject
+        # The copied addopts carry `-n auto`: the nested runs below take one process, not a worker pool each.
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-n 0")
         files = {
             ".gitignore": "__pycache__/\n.coverage\n",
             "AGENTS.md": "# Agents\n\n```bash\nuv run pytest -q\n```\n",

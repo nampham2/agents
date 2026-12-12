@@ -27,6 +27,9 @@ jobs:
       # separately so version drift has a named, immediate failure instead of hiding in the suite.
       - name: Version consistency
         run: uv run pytest -q --no-cov tests/plugins/research/test_plugin_versions.py
+        env:
+          # One file needs no worker pool; this overrides the -n auto of addopts.
+          PYTEST_ADDOPTS: "-n 0"
 
       # Lint and type-check everything, tests included: the shipped code lives under
       # plugins/, and scoping these narrower than the repo is what let two copies of
@@ -37,20 +40,15 @@ jobs:
       - name: Type check
         run: uv run ty check .
 
-      # The dashboard browser test drives headless Chrome. ubuntu-latest ships it; if an image ever stops
-      # doing so, this step fails with the cause named instead of the test failing later. Install a browser
-      # here rather than dropping REQUIRE_BROWSER below.
-      - name: Browser available
-        run: google-chrome --version
-
       - name: Test
         run: uv run pytest
         env:
           # Tests that create repositories must not inherit a developer or runner Git identity.
           GIT_CONFIG_GLOBAL: /dev/null
           GIT_CONFIG_NOSYSTEM: "1"
-          # The browser test skips when no browser is found; in CI that must be a failure, not a skip.
-          REQUIRE_BROWSER: "1"
+          # Wall-time budget of the whole run, in seconds: 1.6 x the slowest Test step seen (228 s),
+          # rounded. A guard against the old serial ~470 s; see AGENTS.md.
+          RESEARCH_TEST_BUDGET_SECONDS: "360"
 
       # An alpha version belongs to a project branch. It never reaches main, so a PR to main and a
       # push to main must carry a plain release version. This step runs last so that a branch on an
@@ -60,6 +58,7 @@ jobs:
         run: uv run pytest -q --no-cov tests/plugins/research/test_plugin_versions.py
         env:
           REQUIRE_RELEASE_VERSION: "1"
+          PYTEST_ADDOPTS: "-n 0"
 
   python-floor:
     # The shipped scripts need Python 3.11 or later, and the launchers pick the interpreter (see

@@ -122,6 +122,7 @@ def lifecycle(root: Path, *, lean: bool, history: int, interrupted: bool) -> dic
 @pytest.mark.parametrize("scenario,history,interrupted", [
     ("small", 0, False), ("history", 200, False), ("resumed", 200, True),
 ])
+@pytest.mark.timeout(60)
 def test_before_after_lifecycle_payloads(tmp_path: Path, scenario: str, history: int, interrupted: bool) -> None:
     before = lifecycle(tmp_path / "before", lean=False, history=history, interrupted=interrupted)
     after = lifecycle(tmp_path / "after", lean=True, history=history, interrupted=interrupted)

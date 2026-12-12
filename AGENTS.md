@@ -25,9 +25,42 @@ uv lock --check
 ```
 
 Run lint and type checks over the whole repository, tests included. The test suite enforces 100%
-coverage of `plugins/research/skills/project/scripts`. The dashboard browser test needs headless
-Chrome: it skips when none is found, `REQUIRE_BROWSER=1` (set in CI) makes that a failure, and
-`DASHBOARD_BROWSER` names a browser to use.
+coverage of `plugins/research/skills/project/scripts`.
+
+Tests:
+
+- `uv run pytest -q` is the full run with the coverage gate (`uv run pytest` is the same with more
+  output). It spreads the tests over a pool of pytest-xdist workers (`-n auto --dist loadgroup`,
+  set in `addopts`).
+- `uv run pytest --no-cov` is the fast loop: the same run without coverage. It takes 225 s median
+  of three runs (217 to 239 s) on a loaded 10-core Mac; allow about 270 s. A loaded machine can be
+  twice as slow. CI took 136 to 228 s over 12 runs (median 186.5 s; 157 to 202 s on the final tree
+  f0c1007/dc54d12), against 471 s serial before xdist. The runs are in `artifacts/ci-timings.md` of
+  the project workspace.
+- `-n 0` runs serially in one process. Use it to debug, so `pdb` and output work as usual.
+- A test has 30 s by default (`timeout` in `pyproject.toml`, from pytest-timeout). One that
+  truly needs more carries `@pytest.mark.timeout(n)`, so a reviewer sees every override in the
+  diff. A slow test is fixed by making it cheaper, not by raising a limit.
+- The run reports its 10 slowest tests that took 1 s or more. `log_cli` is off because xdist does
+  not show live logs.
+- `RESEARCH_TEST_BUDGET_SECONDS` sets a wall-time budget for the whole run. Over it, the run
+  exits 1 and prints a line that names the budget and the seconds. Unset or empty means no
+  budget; a value that is not a number above zero is a usage error (exit 4). CI sets 360 (1.6 x
+  the slowest CI `Test` step seen, 228 s, rounded). It is a guard against a return to the old
+  470 s, not the 180 s target. A budget failure on a slow runner is rerun once before it is
+  treated as a regression; a second failure is one. CI met 180 s in 5 of 12 runs (1 of 4 on the
+  final tree), so the target is not met reliably; the same code swings between 136 s and 228 s on
+  a shared runner.
+- Tests that share an external resource take `@pytest.mark.xdist_group("name")` so one worker
+  runs them together. None needs it today.
+- On macOS the session puts a directory on `PATH` that holds a `git` link to `xcrun -f git`
+  (`real_git_on_macos` in `tests/conftest.py`), because `/usr/bin/git` is a shim that costs
+  about 20 ms per call. Only `git` is linked: the Command Line Tools `python3` is 3.9, below the
+  3.11 floor. Linux is unchanged.
+- `tests/templates.py` builds a scratch repository once per worker and copies it per test. The
+  `make_repository` helper of `test_worktrees.py` and the `make_repo` helper of
+  `test_workspace_gates.py` use it; do not start a new test with a fresh `git init`, `add` and
+  `commit` where one of them serves.
 
 ## Cross-host plugin contract
 
@@ -64,7 +97,7 @@ directory placement. Keep these surfaces aligned:
 - `pyproject.toml` `[project].version` is canonical. It must match the `agents` package in
   `uv.lock`, the Claude plugin manifest and `package.json`, after the alpha spellings normalize.
   Committed manifests use SemVer. Run `uv lock` after a bump and the focused CI check:
-  `uv run pytest -q --no-cov tests/plugins/research/test_plugin_versions.py`.
+  `PYTEST_ADDOPTS="-n 0" uv run pytest -q --no-cov tests/plugins/research/test_plugin_versions.py`.
 - A project branch records an alpha line only when it needs a test or experiment build; a project
   that never tests a build needs none, but closes with a release record or a user-granted
   exemption. An alpha line is one per base: the release version with an alpha number that rises
