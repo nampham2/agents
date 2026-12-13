@@ -652,7 +652,7 @@ def test_a_closure_names_a_branch_that_exists(gated: None, tmp_path: Path) -> No
 def test_the_findings_name_an_open_round_and_a_pending_re_audit(project: Path) -> None:
     assert goldfish_findings(project) == []
     opened = open_round(project, "planning", ("combined",))
-    assert goldfish_findings(project) == ["Goldfish round 01 (planning) is open; close it or open a new round"]
+    assert goldfish_findings(project) == ["Goldfish round 01 (planning) is open; close it"]
     edit_planning(project)
     close(project, opened, [finding("F1", "Blocker", "FIX")], reports=report(("combined",)))
     assert goldfish_findings(project) == ["Goldfish round 01 (planning) needs its re-audit; open a round"]
@@ -687,7 +687,7 @@ def test_a_round_that_changed_the_spec_is_reported(project: Path) -> None:
 def test_a_confirmation_result_carries_the_findings(project: Path) -> None:
     open_round(project, "design", ("combined",))  # an open round for another target
     result = confirm(project, "requirements")
-    assert result["goldfish_findings"] == ["Goldfish round 01 (design) is open; close it or open a new round"]
+    assert result["goldfish_findings"] == ["Goldfish round 01 (design) is open; close it"]
 
 
 def test_a_round_result_carries_the_findings(project: Path) -> None:
@@ -697,7 +697,7 @@ def test_a_round_result_carries_the_findings(project: Path) -> None:
         "id": "round-note", "expected_revision": revision,
         "decisions": [{"id": "a-note", "body": "A decision."}], "tokens": {"spec": snapshot(project / "spec.md")[1]},
     })
-    assert result["goldfish_findings"] == ["Goldfish round 01 (planning) is open; close it or open a new round"]
+    assert result["goldfish_findings"] == ["Goldfish round 01 (planning) is open; close it"]
 
 
 ENTRY = "<!-- research-entry: {i} -->\n<!-- research-body-sha256: x -->\n<a id=\"{i}\"></a>\n### {stamp} — {i}\n\n"
@@ -791,9 +791,9 @@ def test_validation_carries_the_warnings_and_never_an_error(gated: None, project
     open_round(project, "planning", ("combined",))
     report_ = workspace_lib.validate_project(project)
     assert report_.valid, report_.errors
-    assert "Goldfish round 01 (planning) is open; close it or open a new round" in report_.warnings
+    assert "Goldfish round 01 (planning) is open; close it" in report_.warnings
     assert goldfish.goldfish_warnings(project, load_state(project)) == [
-        "Goldfish round 01 (planning) is open; close it or open a new round"
+        "Goldfish round 01 (planning) is open; close it"
     ]
     revision = json.loads((project / "project.json").read_text(encoding="utf-8"))["revision"]
     assert revision == load_state(project)["revision"]
@@ -875,7 +875,7 @@ def test_hand_edited_records_do_not_crash_the_reporting_or_the_gates(gated: None
 
 def test_resume_and_readiness_carry_a_goldfish_warning(gated: None, project: Path) -> None:
     open_round(project, "planning", ("combined",))
-    warning = "Goldfish round 01 (planning) is open; close it or open a new round"
+    warning = "Goldfish round 01 (planning) is open; close it"
     assert warning in json.dumps(workflow(project, "readiness", {}))
     assert warning in json.dumps(workflow(project, "resume", {}))
 

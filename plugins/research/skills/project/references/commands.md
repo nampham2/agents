@@ -73,12 +73,13 @@ idempotent.
 
 ## Evidence and effects
 
-`record-evidence <project-dir> --task T01 --json -- <command>` records exit code and output tail;
-failure returns nonzero. `--timeout <seconds>` abandons a hung command; `--cwd <absolute-dir>` runs
-elsewhere; `--dry-run` only warns. The command sees `$RESEARCH_PROJECT_DIR`; relative paths to
-`research-*` tools are refused. Warnings (task not `RUNNING`, heredoc, `$(` in `bash -c`) never
-block; an unguarded `bash -c` pipe is refused unless `set -o pipefail` or a script file. A
-`pre-commit` rewrite records `Outcome: rewrite` and stays failed; rerun it.
+`record-evidence <project-dir> --task T01 --json -- <command>` records exit code and output head
+and tail, with the kept/total count; failure returns nonzero. `--timeout <seconds>` abandons a
+hung command; `--cwd <absolute-dir>` runs elsewhere; `--dry-run` only warns. The command sees
+`$RESEARCH_PROJECT_DIR`; relative paths to `research-*` tools are refused. Warnings (task not
+`RUNNING`, heredoc, `$(` in `bash -c`) never block; an unguarded `bash -c` pipe is refused unless
+`set -o pipefail` or a script file. A `pre-commit` rewrite records `Outcome: rewrite` and stays
+failed; rerun it.
 
 zsh: `GID` and `path` are protected names and `$var` does not word-split; use arrays. BSD
 `sed -i ''` needs the empty suffix; `grep -e` guards patterns starting with a dash.

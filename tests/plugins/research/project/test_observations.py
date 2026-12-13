@@ -92,10 +92,12 @@ class TestRecording:
         row = evidence.evidence_entries(project, record_id=record)["entries"][0]
         assert row["owner"] == "T01" and row["selectable"] is True
 
-    def test_a_long_body_is_tailed_like_command_output(self, project: Path) -> None:
+    def test_a_long_body_keeps_its_head_and_tail_like_command_output(self, project: Path) -> None:
         record = observe(project, body="\n".join(f"line {i}" for i in range(50)), tail_lines=5)
         text = entry_text(project, record)
-        assert "[45 earlier line(s) elided]" in text and "line 49" in text and "line 0\n" not in text
+        assert "observed:" in text
+        assert "[40 line(s) elided, 10 of 50 shown]" in text
+        assert "line 0\n" in text and "line 49" in text
 
     @pytest.mark.parametrize(
         ("kwargs", "message"),
@@ -260,9 +262,9 @@ class TestFinishing:
 class TestGraphCounting:
     ENTRIES = (
         "## T01 — observation: a read\n\n- Record ID: ev-{a}\n- Recorded: 2026-10-02T10:00:00+02:00\n"
-        "- Observation: FAILED (agent-attested, no process ran)\n\nobserved (tail):\n\n```\nnothing\n```\n"
+        "- Observation: FAILED (agent-attested, no process ran)\n\nobserved:\n\n```\nnothing\n```\n"
         "\n## T01 — observation: another read\n\n- Recorded: 2026-10-02T10:05:00+02:00\n"
-        "- Observation: passed (agent-attested, no process ran)\n\nobserved (tail):\n\n```\n"
+        "- Observation: passed (agent-attested, no process ran)\n\nobserved:\n\n```\n"
         "- Exit code: 1 (FAILED)\n```\n"
         "\n## T02 — python -c pass\n\n- Recorded: 2026-10-02T10:10:00+02:00\n- Exit code: 2 (FAILED)\n"
     )
@@ -279,7 +281,7 @@ class TestGraphCounting:
         # that miscounts the quoted line and one that misses the real failure both report one.
         quoted = (
             "## T03 \u2014 observation: a read\n\n- Recorded: 2026-10-02T10:00:00+02:00\n"
-            "- Observation: passed (agent-attested, no process ran)\n\nobserved (tail):\n\n```\n"
+            "- Observation: passed (agent-attested, no process ran)\n\nobserved:\n\n```\n"
             "- Exit code: 1 (FAILED)\n```\n"
         )
         span = lib.parse_evidence_spans(quoted)["T03"]

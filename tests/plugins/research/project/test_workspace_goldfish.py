@@ -3,6 +3,7 @@ request lists every commit in between, and the tool checks the list by ancestry.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -558,7 +559,12 @@ def advice(target: str, number: int, limit: int, where: str = "") -> str:
 
 
 def open_rounds(project: Path, count: int, target: str = "spec", **fields: Any) -> list[dict[str, Any]]:
-    return [open_round(project, target, ("combined",), **fields) for _ in range(count)]
+    opened = []
+    for _ in range(count):
+        item = open_round(project, target, ("combined",), **fields)
+        close(project, item, reports=report(("combined",)))
+        opened.append(item)
+    return opened
 
 
 @pytest.mark.parametrize("target", ["spec", "planning"])
@@ -620,5 +626,66 @@ def test_every_kind_of_round_counts(full: tuple[Path, Path]) -> None:
 
 
 def test_the_close_result_carries_no_round_advice(lone: Path) -> None:
-    opened = open_rounds(lone, 5)
-    assert close(lone, opened[4], reports=report(("combined",)))["warnings"] == []
+    open_rounds(lone, 4)
+    opened = open_round(lone, "spec", ("combined",))
+    assert close(lone, opened, reports=report(("combined",)))["warnings"] == []
+
+
+# --- the open-round guard ------------------------------------------------------------------------
+
+
+def set_review_risk(project: Path, risk: str) -> None:
+    state = {**load_state(project), "policy_version": 3, "review_risk": risk}
+    (project / "project.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+def test_a_second_spec_round_is_refused_while_the_first_is_open(lone: Path) -> None:
+    open_round(lone, "spec")
+    with pytest.raises(WorkspaceError, match=r"Goldfish round 01 \(spec\) is open; close it first"):
+        open_round(lone, "spec", ("combined",))
+    assert [item.number for item in goldfish.round_documents(lone)] == [1]
+
+
+def test_a_planning_round_opens_while_a_spec_round_is_open(full: tuple[Path, Path]) -> None:
+    project, _ = full
+    open_round(project, "spec")
+    assert open_round(project, "planning", ("combined",))["round"] == 2
+
+
+def test_a_diff_round_on_another_worktree_opens_while_a_spec_round_is_open(full: tuple[Path, Path]) -> None:
+    project, worktree = full
+    open_round(project, "spec")
+    assert open_round(project, "diff", ("combined",), worktree=str(worktree))["round"] == 2
+
+
+def test_a_waiver_is_refused_while_a_round_is_open(lone: Path) -> None:
+    open_round(lone, "spec")
+    with pytest.raises(WorkspaceError, match=r"Goldfish round 01 \(spec\) is open; close it first"):
+        gold(lone, operation="waive", target="spec", reason="no subagent", confirmation=CONFIRMATION)
+    assert [item.outcome for item in goldfish.round_documents(lone)] == ["open"]
+
+
+def test_a_new_round_opens_after_the_first_closes(lone: Path) -> None:
+    opened = open_round(lone, "spec", ("combined",))
+    close(lone, opened, reports=report(("combined",)))
+    assert open_round(lone, "spec", ("combined",))["round"] == 2
+
+
+def test_a_spec_round_at_high_risk_still_refuses_a_second_open(lone: Path) -> None:
+    set_review_risk(lone, "high")
+    open_round(lone, "spec", ("combined",))
+    with pytest.raises(WorkspaceError, match=r"Goldfish round 01 \(spec\) is open; close it first"):
+        open_round(lone, "spec", ("combined",))
+
+
+def test_the_high_risk_escape_opens_a_ladder_round_and_keeps_the_not_latest_refusal(
+    full: tuple[Path, Path],
+) -> None:
+    project, _ = full
+    set_review_risk(project, "standard")
+    first = open_round(project, "design", ("combined",))
+    set_review_risk(project, "high")
+    second = open_round(project, "design", goldfish.LADDER)
+    assert second["round"] == 2
+    with pytest.raises(WorkspaceError, match="is not the latest round for its target"):
+        close(project, first, reports=report(("combined",)))

@@ -402,6 +402,9 @@ def open_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]"
         if passing and passing[-1].resolved != reviewed:
             delta_of = passing[-1].number
     _check_stage_rules(target, stages, delta_of is not None, _risk_of(state))
+    refusal = _stranded_open_refusal(state, rounds, target, worktree, escape=True)
+    if refusal is not None:
+        raise WorkspaceError(refusal)
     number = max(_round_numbers(project), default=0) + 1
     round_ = Round(number, target, worktree, commit is not None, reviewed, None, "open", stages, reaudit_of, delta_of)
     documents = _write(number, round_, f"# Goldfish round {number:02d}: {target}\n\nOpen. No report yet.")
@@ -477,6 +480,26 @@ def _finding_line(finding: "dict[str, Any]") -> str:
 def _confirmation_lines(confirmation: "dict[str, str]") -> "list[str]":
     source, response = _flat(confirmation["source"]), _flat(confirmation["response"])
     return ["## Confirmation", "", f"Source: {source}", f"Response: {response}"]
+
+
+def _stranded_open_refusal(
+    state: "dict[str, Any]", rounds: "list[Round]", target: str, worktree: "str | None", *, escape: bool
+) -> "str | None":
+    """Why a new round would strand an open one, or None when it would not.
+
+    A series is `(target, worktree)` (`Round.key`), and `_round_to_close` closes only its latest round, so
+    opening or waiving another round of the series makes the open one unreachable. The one exception is
+    the documented escape: a design or diff round at review risk high whose stages are not the ladder
+    cannot be closed as it stands (`_close_outcome`), so a new ladder round is the way forward. A waiver
+    appends a round too, so it takes the same guard without the escape.
+    """
+    series = [item for item in rounds if item.key == (target, worktree)]
+    if not series or series[-1].outcome != "open":
+        return None
+    latest = series[-1]
+    if escape and target in ("design", "diff") and _risk_of(state) == "high" and set(latest.stages) != set(LADDER):
+        return None
+    return f"Goldfish round {latest.number:02d} ({target}) is open; close it first"
 
 
 def _round_to_close(project: Path, request: "dict[str, Any]") -> Round:
@@ -618,6 +641,9 @@ def waive_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]
     confirmation = None if standing else _confirmation(request.get("confirmation"))
     reused = _reused(project, request, target, worktree) if "reuses" in request else None
     version = version_for(project, state, target, worktree, commit)
+    refusal = _stranded_open_refusal(state, round_documents(project), target, worktree, escape=False)
+    if refusal is not None:
+        raise WorkspaceError(refusal)
     number = max(_round_numbers(project), default=0) + 1
     round_ = Round(number, target, worktree, commit is not None, version, version, "waived", (), None, None)
     lines = [f"# Goldfish round {number:02d}: {target} (waived)", "", "## Waiver", "", f"Reason: {_flat(reason)}", ""]
@@ -1269,7 +1295,7 @@ def goldfish_findings(project: Path) -> "list[str]":
     found: "list[str]" = []
     for (target, _), item in latest.items():
         if item.outcome == "open":
-            found.append(f"Goldfish round {item.number:02d} ({target}) is open; close it or open a new round")
+            found.append(f"Goldfish round {item.number:02d} ({target}) is open; close it")
         elif item.outcome == "reaudit-required":
             found.append(f"Goldfish round {item.number:02d} ({target}) needs its re-audit; open a round")
         elif target in ("spec", "planning"):

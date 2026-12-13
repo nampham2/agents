@@ -2,6 +2,24 @@
 
 ## Releases
 
+### 0.52.0 a guarded open round and head-and-tail output
+
+- `workflow goldfish open` refuses while the latest round of the same target and worktree is
+  open: `Goldfish round 01 (spec) is open; close it first`. A second round would become the latest,
+  and only the latest round can be closed, so the open one could never be closed again. `waive`
+  refuses too, because a waiver appends a round as well. The documented escape stays for `open`
+  only: a design or diff round at high risk whose stages are not the ladder cannot be closed as it
+  stands, so a new ladder round is allowed. The gate warning now reads `... is open; close it`,
+  without `or open a new round`, which is no longer a legitimate move.
+- Recorded output keeps its head as well as its tail: at most `2 * tail_lines` lines, the first
+  and the last `tail_lines`, with one marker line between them, `[190 line(s) elided, 10 of 200
+  shown]`, giving the elided and kept/total counts. A stream of `2 * tail_lines` lines or fewer is
+  printed whole, with no marker. The labels are `stdout:`, `stderr:` and `observed:` for
+  `record-evidence` and `record-observation` alike; a reader that matched `(tail)` in prose must
+  update.
+- Compatibility: existing round files parse unchanged, and old evidence entries keep their block;
+  only new entries use the new one. No new setting: `--tail-lines` already existed.
+
 ### 0.51.0 a parallel, guarded test suite and fewer git calls
 
 - The test suite runs in parallel with pytest-xdist (`-n auto --dist loadgroup`). Local run
