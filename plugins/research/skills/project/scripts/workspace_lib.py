@@ -5370,21 +5370,32 @@ def _evidence_heading_command(joined: str) -> str:
     return collapsed[: EVIDENCE_HEADING_MAX_CHARS - 1].rstrip() + "\u2026"
 
 
-def _format_output_tail(stream: str, label: str, tail_lines: int) -> list[str]:
+def _format_output_excerpt(stream: str, label: str, tail_lines: int) -> list[str]:
+    """Render one recorded stream as a labelled, fenced head-and-tail excerpt.
+
+    The first line of an error is often the most useful one, so the block keeps both ends: the
+    first `tail_lines` lines and the last `tail_lines`. When anything is elided, one marker line
+    between them carries the elided count and the kept/total count. A stream of `2 * tail_lines`
+    lines or fewer is printed whole, with no marker.
+    """
     text = stream.strip("\n")
     if not text:
         return []
     lines = text.split("\n")
-    elided = len(lines) - tail_lines
-    kept = lines[-tail_lines:] if elided > 0 else lines
+    total = len(lines)
+    keep = max(tail_lines, 0)
     # Sized for the same reason the command block is: a command that prints a fence would
     # otherwise close this block early, and everything below it in the entry — the exit code of the
     # next entry included — would render as prose.
     fence = _fence_for(text)
     body = [f"{label}:", "", fence]
-    if elided > 0:
-        body.append(f"[{elided} earlier line(s) elided]")
-    body.extend(kept)
+    if total <= 2 * keep:
+        body.extend(lines)
+    else:
+        # `total > 2 * keep`, so the kept head and tail never overlap.
+        body.extend(lines[:keep])
+        body.append(f"[{total - 2 * keep} line(s) elided, {2 * keep} of {total} shown]")
+        body.extend(lines[total - keep:])
     body.extend([fence, ""])
     return body
 
@@ -5965,8 +5976,8 @@ def _evidence_entry_lines(
         # somewhere a reader can copy it from.
         fence = _fence_for(joined)
         lines.extend(["Command:", "", fence, joined, fence, ""])
-    lines.extend(_format_output_tail(completed.stdout, "stdout (tail)", tail_lines))
-    lines.extend(_format_output_tail(completed.stderr, "stderr (tail)", tail_lines))
+    lines.extend(_format_output_excerpt(completed.stdout, "stdout", tail_lines))
+    lines.extend(_format_output_excerpt(completed.stderr, "stderr", tail_lines))
     if not completed.stdout.strip() and not completed.stderr.strip():
         lines.extend(["No output.", ""])
     return lines
@@ -6116,7 +6127,7 @@ def record_observation(
         f"- Source: {source}",
         f"- Observation: {result} ({OBSERVATION_LABEL})",
         "",
-        *_format_output_tail(body, "observed (tail)", tail_lines),
+        *_format_output_excerpt(body, "observed", tail_lines),
     ]
     _append_evidence_entry(project_dir, lines, lock_timeout=lock_timeout)
     return ObservationResult(

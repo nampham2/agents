@@ -545,12 +545,17 @@ command with no shell and appends what it observed:
 - Working directory: /path/from/project.json
 - Exit code: 0 (passed)
 
-stdout (tail):
+stdout:
 
 ```
-[N earlier line(s) elided]
-...the last lines of output...
+[190 line(s) elided, 10 of 200 shown]
+...the first and last lines of output...
 ```
+
+The block keeps the head as well as the tail of each stream, at most `2 * tail_lines` lines: the
+first and the last `tail_lines`. A marker appears only when something is elided, and gives the
+elided count and the kept/total count; a stream of `2 * tail_lines` lines or fewer is printed
+whole, with no marker.
 ~~~
 
 The exit code in the file is the process's real exit code, and a non-zero one is written down as
@@ -584,7 +589,7 @@ line, and `- Observation: passed|FAILED (agent-attested, no process ran)` in pla
 - Source: BigQuery, final_feed table
 - Observation: passed (agent-attested, no process ran)
 
-observed (tail):
+observed:
 ~~~
 
 It is the agent's own account with a verdict the agent chose, so it is selectable only by

@@ -157,6 +157,7 @@ def test_only_canonical_round_files_count(project: Path) -> None:
         (reviews / name).write_text(marker, encoding="utf-8")
     (reviews / "goldfish_09.md").write_text("no marker here\n", encoding="utf-8")
     assert [item.number for item in rounds(project)] == [opened["round"]]
+    close(project, opened)
     assert open_round(project)["round"] == 10  # the unparseable file still holds its number
     assert goldfish._round_numbers(project / "elsewhere") == []
 
@@ -227,6 +228,7 @@ def test_a_round_opens_with_a_marker_and_a_token(project: Path) -> None:
     assert [(item.target, item.outcome, item.reviewed) for item in rounds(project)] == [
         ("planning", "open", opened["reviewed"]),
     ]
+    close(project, opened)
     assert open_round(project)["round"] == 2
 
 
@@ -437,9 +439,15 @@ def test_a_closed_round_cannot_be_closed_again(project: Path) -> None:
 
 def test_only_the_latest_round_for_a_target_closes(project: Path) -> None:
     first = open_round(project)
-    second = open_round(project)
+    # Two open rounds already on disk: what the guard now prevents, written by hand as a legacy state.
+    marker = goldfish.render_marker(
+        Round(2, "planning", None, False, first["reviewed"], None, "open", ("comprehension", "combined"), None, None)
+    )
+    (project / "reviews" / "goldfish_02.md").write_text(marker + "\n\nOpen.\n", encoding="utf-8")
     with pytest.raises(WorkspaceError, match="is not the latest round for its target"):
         close(project, first)
+    token = snapshot(project / "reviews" / "goldfish_02.md")[1]
+    second = {"round": 2, "document": "reviews/goldfish_02", "token": token}
     assert close(project, second)["outcome"] == "accepted"
     other = open_round(project, "spec")  # another target has its own series
     assert close(project, other)["outcome"] == "accepted"

@@ -180,7 +180,7 @@ class RecordEvidenceTests(_ProjectFixture):
             )
         self.assertIn("timed out", str(caught.exception))
 
-    def test_a_long_output_is_elided_rather_than_embedded_whole(self) -> None:
+    def test_a_long_output_keeps_its_head_and_tail_with_a_count(self) -> None:
         record_evidence(
             self.project_dir,
             "T01",
@@ -188,9 +188,34 @@ class RecordEvidenceTests(_ProjectFixture):
             tail_lines=5,
         )
         text = self.evidence.read_text(encoding="utf-8")
-        self.assertIn("earlier line(s) elided", text)
+        marker = "[190 line(s) elided, 10 of 200 shown]"
+        self.assertIn(marker, text)
+        self.assertIn("line 0\n", text)
         self.assertIn("line 199", text)
-        self.assertNotIn("line 0\n", text)
+        self.assertLess(text.index("line 0\n"), text.index(marker), "the head comes before the marker")
+        self.assertLess(text.index(marker), text.index("line 199"), "the tail comes after the marker")
+
+    def test_output_at_the_boundary_is_printed_whole_with_no_marker(self) -> None:
+        record_evidence(
+            self.project_dir,
+            "T01",
+            [sys.executable, "-c", "for i in range(10): print('line', i)"],
+            tail_lines=5,
+        )
+        text = self.evidence.read_text(encoding="utf-8")
+        self.assertNotIn("elided", text)
+        for i in range(10):
+            self.assertEqual(text.count(f"line {i}\n"), 1, f"line {i} is printed exactly once")
+
+    def test_a_zero_tail_keeps_nothing_and_says_so(self) -> None:
+        record_evidence(
+            self.project_dir,
+            "T01",
+            [sys.executable, "-c", "print('a'); print('b')"],
+            tail_lines=0,
+        )
+        text = self.evidence.read_text(encoding="utf-8")
+        self.assertIn("```\n[2 line(s) elided, 0 of 2 shown]\n```\n", text)
 
     def test_a_silent_command_says_so(self) -> None:
         record_evidence(self.project_dir, "T01", [sys.executable, "-c", "pass"])
@@ -301,7 +326,7 @@ class EvidenceHeadingTests(_ProjectFixture):
         text = self.evidence.read_text(encoding="utf-8")
         # Scoped to the command block: the recorded output contains the same fence, and since T20
         # its block is sized too, so counting across the whole entry would count both.
-        body = text.split("Command:", 1)[1].split("stdout (tail):", 1)[0]
+        body = text.split("Command:", 1)[1].split("stdout:", 1)[0]
         fence = body.split("\n")[2]
         self.assertGreaterEqual(len(fence), 4, "the fence must be longer than the backticks inside it")
         self.assertEqual(body.count(fence), 2, "the block must open and close on the sized fence")
@@ -309,7 +334,7 @@ class EvidenceHeadingTests(_ProjectFixture):
     def test_output_containing_a_fence_does_not_close_its_block_early(self) -> None:
         record_evidence(self.project_dir, "T01", [sys.executable, "-c", "print('```')\nprint('after')"])
         text = self.evidence.read_text(encoding="utf-8")
-        block = text.split("stdout (tail):", 1)[1]
+        block = text.split("stdout:", 1)[1]
         fence = block.split("\n")[2]
         self.assertEqual(fence, "````", "the fence must outgrow the backticks in the output")
         self.assertEqual(block.count(fence), 2, "the block must open and close on the sized fence")
@@ -317,7 +342,7 @@ class EvidenceHeadingTests(_ProjectFixture):
 
     def test_output_without_a_fence_is_written_as_before(self) -> None:
         record_evidence(self.project_dir, "T01", [sys.executable, "-c", "print('plain')"])
-        block = self.evidence.read_text(encoding="utf-8").split("stdout (tail):", 1)[1]
+        block = self.evidence.read_text(encoding="utf-8").split("stdout:", 1)[1]
         self.assertEqual(block.split("\n")[2], "```")
 
 
@@ -679,7 +704,7 @@ class EvidenceAppendDurabilityTests(_ProjectFixture):
         self.assertTrue(text.startswith("# Evidence\n"))
         self.assertIn("- Working directory: ", text)
         self.assertIn("- Exit code: 0 (passed)", text)
-        self.assertIn("stdout (tail):", text)
+        self.assertIn("stdout:", text)
         self.assertTrue(text.endswith("\n"))
 
 
