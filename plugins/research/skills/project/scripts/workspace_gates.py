@@ -579,20 +579,26 @@ def _working_prefix(state: dict[str, Any], found: list[dict[str, Any]]) -> "Pure
 
 
 def _wanted_paths(
-    entry: dict[str, Any], prefix: "PurePosixPath | None", task: dict[str, Any], named_roots: "dict[str, str]"
+    entry: dict[str, Any],
+    prefix: "PurePosixPath | None",
+    task: dict[str, Any],
+    named_roots: "dict[str, str]",
+    *,
+    required_only: bool = True,
 ) -> list[str]:
-    """The required outputs of `task` that belong to `entry`, as paths relative to that worktree's root.
+    """The outputs of `task` that belong to `entry`, as paths relative to that worktree's root.
 
     A `target` output resolves under the working directory, so it carries that directory's prefix inside the
     worktree. An output under a recorded name belongs to the entry the name records, whatever the working
-    directory is, and needs no prefix: a working directory outside every recorded worktree is normal.
+    directory is, and needs no prefix: a working directory outside every recorded worktree is normal. Only a
+    required output is judged by `_holds_outputs`; the task's whole write scope is read with `required_only=False`.
     """
     wanted: list[str] = []
     outputs = task.get("outputs")
     for item in outputs if isinstance(outputs, list) else []:
-        if not (
-            isinstance(item, dict) and isinstance(item.get("path"), str) and item.get("required") is True
-        ):
+        if not (isinstance(item, dict) and isinstance(item.get("path"), str)):
+            continue
+        if required_only and item.get("required") is not True:
             continue
         root = item.get("root")
         relative = item["path"].rstrip("/")
@@ -602,6 +608,21 @@ def _wanted_paths(
         elif isinstance(root, str) and named_roots.get(root) == entry.get("path"):
             wanted.append(PurePosixPath(relative).as_posix())
     return wanted
+
+
+def _task_paths(state: dict[str, Any], task: dict[str, Any], repo: Path) -> list[str]:
+    """The paths the task's write scope names in `repo`, relative to its root; empty when they do not resolve."""
+    found = _worktree_candidates(state)
+    entry = next((item for item in found if Path(item["path"]) == repo), None)
+    if entry is None:
+        return []
+    prefix = _working_prefix(state, found)
+    return _wanted_paths(entry, prefix, task, recorded_root_paths(state), required_only=False)
+
+
+def _under_path(path: str, wanted: list[str]) -> bool:
+    """Whether `path` is one of `wanted` or lies below one of them (a directory output holds its files)."""
+    return any(path == item or path.startswith(f"{item}/") for item in wanted)
 
 
 def _holds_outputs(
@@ -622,7 +643,7 @@ def _holds_outputs(
     if not wanted:
         return False
     changed = changed_files(Path(entry["path"]), base_commit)
-    return any(item.path == path or item.path.startswith(f"{path}/") for item in changed for path in wanted)
+    return any(_under_path(item.path, wanted) for item in changed)
 
 
 def task_worktree(state: dict[str, Any], task: dict[str, Any], base_commit: str) -> "Path | None":
@@ -2086,6 +2107,24 @@ def function_extents(source: str) -> "list[Extent] | None":
     return sorted(extents, key=lambda item: item.line)
 
 
+def prose_lines(source: str) -> set[int]:
+    """The lines of every string-expression statement of `source`: a docstring or a bare string, no control flow.
+
+    An edit that only changes these lines changes no branch, so it is not a complexity increase and does not
+    touch the function that holds it.
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        value = getattr(node, "value", None)
+        if isinstance(node, ast.Expr) and isinstance(value, ast.Constant) and isinstance(value.value, str):
+            lines.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+    return lines
+
+
 def ruff_argv() -> list[str]:
     """How to run ruff for the complexity check: on the PATH, else this interpreter's module, else `uv run`."""
     found = shutil.which("ruff")
@@ -2130,13 +2169,19 @@ def _ruff_complexity(repo: Path, files: list[str]) -> "list[dict[str, Any]]":
     return [item for item in loaded if isinstance(item, dict)]
 
 
-def touched_complexity(repo: Path, changes: list[FileChange]) -> dict[str, Any]:
+def touched_complexity(
+    repo: Path, changes: list[FileChange], own: "list[str] | None" = None
+) -> dict[str, Any]:
     """Complexity of the functions the change touches: `touched`, `max`, `over_limit` and any `failures`.
 
     A ruff C901 violation counts only when its function's extent holds a touched line (an added line, or the line
-    before a deletion). Legacy violations elsewhere in the file are not the change's. A file that does not parse
-    fails the check.
+    before a deletion) that is not prose (a docstring or a bare string): a docstring-only edit changes no branch.
+    Legacy violations elsewhere in the file are not the change's. A file that does not parse fails the check.
+    `own`, when given, is the task's own paths (its write scope): a change to any other file belongs to another
+    task and is not graded.
     """
+    if own is not None:
+        changes = [change for change in changes if _under_path(change.path, own)]
     failures: list[str] = []
     extents: dict[str, list[Extent]] = {}
     touched = 0
@@ -2152,7 +2197,11 @@ def touched_complexity(repo: Path, changes: list[FileChange]) -> dict[str, Any]:
         if found is None:
             failures.append(f"{change.path}: does not parse, so its complexity cannot be checked")
             continue
-        hit = [item for item in found if any(item.start <= line <= item.end for line in change.touched)]
+        hit = [
+            item
+            for item in found
+            if any(item.start <= line <= item.end for line in change.touched - prose_lines(source))
+        ]
         extents[change.path] = hit
         touched += len(hit)
     over: list[dict[str, Any]] = []
@@ -2210,15 +2259,34 @@ def _separator(argv: list[str]) -> int:
     return next((index for index in range(_pytest_position(argv) + 1, len(argv)) if argv[index] == "--"), len(argv))
 
 
-def tests_argv(argv: list[str], scratch: Path) -> list[str]:
+def _cov_named(argv: list[str], repo: "Path | None") -> bool:
+    """Whether a `--cov` option is already named: in the argv, or, when `repo` is given, in its pytest `addopts`."""
+    if any(item == "--cov" or item.startswith("--cov=") for item in argv):
+        return True
+    if repo is None:
+        return False
+    args = argv[_pytest_position(argv) + 1 :]
+    if "--" in args:
+        args = args[: args.index("--")]
+    try:
+        groups = _addopts_groups(repo, args, True)
+    except ValueError:
+        # A malformed addopts is reported by the floor read, which turns it into a gate failure.
+        return False
+    return any(item == "--cov" or item.startswith("--cov=") for tokens, _ in groups for item in tokens)
+
+
+def tests_argv(argv: list[str], scratch: Path, repo: "Path | None" = None) -> list[str]:
     """The approved pytest argv plus the options the run needs: branch coverage to a JSON report and a junit file.
 
-    `--cov=.` is added only when the argv has no `--cov` option (without one pytest-cov writes no report); an
-    approved `--cov=<dir>` is kept. The options go before a `--` separator that follows the pytest token.
-    `--cov-fail-under=0` comes after the approved args, so pytest-cov never fails on its branch-inclusive total;
-    the repository floor is judged afterwards on lines (`repo_fail_under`, `line_floor_failures`).
+    `--cov=.` is added only when neither the argv nor, when `repo` is given, its pytest `addopts` names a `--cov`
+    option (without one pytest-cov writes no report): an approved or configured `--cov=<dir>` keeps its scope, so
+    the repository floor is judged over the same scope pytest measures. The options go before a `--` separator
+    that follows the pytest token. `--cov-fail-under=0` comes after the approved args, so pytest-cov never fails
+    on its branch-inclusive total; the repository floor is judged afterwards on lines (`repo_fail_under`,
+    `line_floor_failures`).
     """
-    extra = [] if any(item == "--cov" or item.startswith("--cov=") for item in argv) else ["--cov=."]
+    extra = [] if _cov_named(argv, repo) else ["--cov=."]
     extra += [
         "--cov-branch",
         "--cov-fail-under=0",
@@ -2782,14 +2850,20 @@ def _command_scope(command: dict[str, Any], scope: str, selected: list[str], cha
 
 
 def _command_argv(
-    command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str], where: Path
+    command: dict[str, Any],
+    scope: str,
+    selected: list[str],
+    changed_py: list[str],
+    where: Path,
+    repo: "Path | None" = None,
 ) -> list[str]:
     """The argv of one run. `full` is the approved argv, a tests command with the coverage options.
     `changed` adds the tool's coverage-off option and the junit file before any `--` after the pytest token, then the
-    selected tests; a marked lint, types or format command gets the changed Python files."""
+    selected tests; a marked lint, types or format command gets the changed Python files. `repo` lets a tests command
+    read the repository's `addopts` before it adds a coverage scope."""
     argv = command["argv"]
     if _command_scope(command, scope, selected, changed_py) == "full":
-        return tests_argv(argv, where) if command["kind"] == "tests" else argv
+        return tests_argv(argv, where, repo) if command["kind"] == "tests" else argv
     if command["kind"] == "tests":
         cut = _separator(argv)
         options = [WEAKENING_FLAGS[0], f"--junitxml={where}/junit.xml"]
@@ -2868,6 +2942,7 @@ def _gate_checks(
                     plan.selected.get(command["id"], []),
                     plan.changed_py,
                     where,
+                    repo,
                 ),
             }
         )
@@ -2905,6 +2980,7 @@ def _run_locked(
     scratch = project / SCRATCH / run
     scratch.mkdir(parents=True)
     commands: list[dict[str, Any]] = gates["commands"]
+    task = next(item for item in state["tasks"] if item.get("id") == task_id)
     try:
         attempts: list[dict[str, Any]] = []
         plan = _plan_scopes(state, gates, task_id, repo, commands, scope)
@@ -2940,7 +3016,7 @@ def _run_locked(
                     "detail": "no changed executable Python lines, so diff coverage measured nothing",
                 }
             )
-        complexity = touched_complexity(repo, changes)
+        complexity = touched_complexity(repo, changes, _task_paths(state, task, repo) or None)
         failures += test_failures + _record_failures(findings) + complexity.pop("failures")
         failures += [
             f"gate-failed: complexity {item['complexity']} over {COMPLEXITY_LIMIT} in {item['function']} "

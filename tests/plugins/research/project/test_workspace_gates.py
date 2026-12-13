@@ -1641,6 +1641,33 @@ class TestTouchedComplexity:
         (repo / "src/clean.py").unlink()
         assert gates.touched_complexity(repo, gates.changed_files(repo, base))["failures"] == []
 
+    def test_a_docstring_only_edit_is_not_a_complexity_increase(self, tmp_path: Path) -> None:
+        repo, base = complex_repo(tmp_path)
+        text = (repo / "src/legacy.py").read_text(encoding="utf-8")
+        (repo / "src/legacy.py").write_text(
+            text.replace("def legacy(x):\n", 'def legacy(x):\n    """Explain it."""\n'), encoding="utf-8"
+        )
+        result = gates.touched_complexity(repo, gates.changed_files(repo, base))
+        assert result["over_limit"] == [] and result["touched"] == 0
+
+    def test_only_the_given_own_paths_are_graded(self, tmp_path: Path) -> None:
+        repo, base = complex_repo(tmp_path)
+        legacy = repo / "src/legacy.py"
+        legacy.write_text(legacy.read_text(encoding="utf-8").replace("return -1", "return -2"), encoding="utf-8")
+        (repo / "src/clean.py").write_text("def ok():\n    return 2\n", encoding="utf-8")
+        result = gates.touched_complexity(repo, gates.changed_files(repo, base), ["src/clean.py"])
+        assert result["over_limit"] == [] and result["touched"] == 1 and result["max"] is None
+
+    def test_a_malformed_output_names_no_path(self, tmp_path: Path) -> None:
+        entry = worktree_entry(tmp_path)
+        assert gates._wanted_paths(entry, None, {"outputs": ["app.py", {"root": "target"}]}, {}) == []
+
+    def test_no_recorded_worktree_gives_no_own_paths(self, tmp_path: Path) -> None:
+        assert gates._task_paths({"worktrees": []}, task_plan("T01"), tmp_path) == []
+
+    def test_prose_lines_of_a_syntax_error_is_empty(self) -> None:
+        assert gates.prose_lines("def broken(:\n") == set()
+
     def test_a_ruff_that_cannot_run_is_a_failure_not_a_pass(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1760,6 +1787,24 @@ class TestTestsArgv:
     def test_the_zero_floor_goes_after_the_approved_args_and_before_the_separator(self, tmp_path: Path) -> None:
         argv = gates.tests_argv(["pytest", "--cov-fail-under=100", "--", "t.py"], tmp_path)
         assert argv.index("--cov-fail-under=100") < argv.index("--cov-fail-under=0") < argv.index("--")
+
+    def test_an_addopts_cov_scope_is_kept_and_not_widened(self, tmp_path: Path) -> None:
+        (tmp_path / "pyproject.toml").write_text('[tool.pytest.ini_options]\naddopts = "--cov=src"\n', encoding="utf-8")
+        argv = gates.tests_argv(["pytest", "-q"], tmp_path, tmp_path)
+        assert "--cov=." not in argv and "--cov-branch" in argv
+
+    def test_an_addopts_without_cov_still_gets_cov_dot(self, tmp_path: Path) -> None:
+        (tmp_path / "pyproject.toml").write_text('[tool.pytest.ini_options]\naddopts = "-q"\n', encoding="utf-8")
+        assert "--cov=." in gates.tests_argv(["pytest"], tmp_path, tmp_path)
+
+    def test_addopts_is_read_before_a_double_dash_separator(self, tmp_path: Path) -> None:
+        (tmp_path / "pyproject.toml").write_text('[tool.pytest.ini_options]\naddopts = "--cov=src"\n', encoding="utf-8")
+        argv = gates.tests_argv(["pytest", "--", "tests/a.py"], tmp_path, tmp_path)
+        assert "--cov=." not in argv and argv[-1] == "tests/a.py"
+
+    def test_a_malformed_addopts_is_left_to_the_floor_read(self, tmp_path: Path) -> None:
+        (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\naddopts = 3\n", encoding="utf-8")
+        assert "--cov=." in gates.tests_argv(["pytest"], tmp_path, tmp_path)
 
 
 class TestDurationsJournal:
@@ -1989,6 +2034,35 @@ class TestGateRun:
             result["failures"]
         )
         assert result["complexity"]["max"] == 12
+
+    def test_complexity_grades_only_the_task_own_changes(self, gated: "tuple[Path, Path]") -> None:
+        project, repo = gated
+        work(repo)
+        (repo / "tests/test_other.py").write_text(
+            big_function("other", 11)
+            + "\n\ndef test_other():\n    assert [other(i) for i in range(12)] == [*range(11), -1]\n",
+            encoding="utf-8",
+        )
+        result = run_gates(project)
+        assert result["passed"] is True, result["failures"]
+
+    def test_a_fully_covered_change_finishes_when_addopts_names_the_scope(self, tmp_path: Path) -> None:
+        repo = make_repo(
+            tmp_path,
+            {
+                **GATE_FILES,
+                "pyproject.toml": (
+                    '[tool.pytest.ini_options]\naddopts = "--cov=app"\n\n[tool.coverage.report]\nfail_under = 100\n'
+                ),
+                "uncovered.py": "def never():\n    return 1\n",
+            },
+        )
+        project = make_project(tmp_path, repo)
+        approve(project, FULL_SET)
+        start(project)
+        work(repo)
+        result = run_gates(project)
+        assert result["passed"] is True, result["failures"]
 
     def test_the_commands_run_in_the_target_repository(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         repo = make_repo(tmp_path, GATE_FILES)
