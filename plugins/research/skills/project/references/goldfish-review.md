@@ -15,9 +15,9 @@ edit stales the round.
 2. Start one fresh agent per reviewer with isolated context; [task-workers.md](task-workers.md).
    Give each [goldfish-personas.md](goldfish-personas.md) whole, its persona, absolute paths to
    the target and its links; a diff brief carries the diff text. Write each returned report to its
-   report_paths file. Write each rule once; fuzz before prose.
+   report_paths file. Write each rule once; fuzz first.
 3. Stages: [review-risk.md](review-risk.md), which also holds the policy 0 to 2 rules.
-4. Triage each finding: `FIX`, `CONTEST` (cite evidence the reviewer could read), `ESCALATE` (the
+4. Triage each finding: `FIX`, `CONTEST` (cite evidence it could read), `ESCALATE` (the
    user decides) or `DECLINE` (Nits only). Never contest a comprehension gap or change a severity.
    Commit fixes before a diff round closes.
 5. Ask the user only about `ESCALATE` items and open Blockers/Majors.
