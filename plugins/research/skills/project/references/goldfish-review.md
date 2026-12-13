@@ -10,12 +10,12 @@ edit stales the round.
 
 1. Run `workflow <project-dir> goldfish`, `operation: open`, with `target` (`diff` adds
    `worktree`, its recorded path) and `stages`. Keep `round`, `token`, `reviewed`; report_paths
-   names one reviews/ file per stage. From round 5 (8 for diff) an advisory asks whether to stop at
+   names one reviews/ file per stage. From round 5 (8 for diff) an advisory asks about
    accepted-residual: ask the user (lightweight: standing consent).
-2. Start one fresh agent per reviewer with isolated context; [task-workers.md](task-workers.md).
+2. Start one fresh agent per reviewer, isolated context; [task-workers.md](task-workers.md).
    Give each [goldfish-personas.md](goldfish-personas.md) whole, its persona, absolute paths to
-   the target and its links. Write each returned report to its report_paths file.
-   Write each rule once; fuzz a prototype before writing prose.
+   the target and its links; a diff brief carries the diff text. Write each returned report to its
+   report_paths file. Write each rule once; fuzz before prose.
 3. Stages: [review-risk.md](review-risk.md), which also holds the policy 0 to 2 rules.
 4. Triage each finding: `FIX`, `CONTEST` (cite evidence the reviewer could read), `ESCALATE` (the
    user decides) or `DECLINE` (Nits only). Never contest a comprehension gap or change a severity.
