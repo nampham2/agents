@@ -2,6 +2,19 @@
 
 ## Releases
 
+### 0.53.2 the planning review-id documentation
+
+- `RiV4wKbN` The planning confirmation's `review_id` is documented as it behaves: `automation.md`'s
+  `confirm` row says it defaults to the latest passing planning round's id, that an explicit id
+  wins, that the latest planning round must be current for the proposal digest and that the id
+  must be in `planning.md`; `workspace-schema.md`'s marker example shows `review_id=goldfish_NN`
+  as that default; and the `review_id` refusal hint names it too.
+- The planning round example in `automation.md` is neutral, `# <review id>` with "Ask for the
+  planning confirmation", so it teaches neither the `A1`/`A2` header convention nor a round
+  number.
+- Compatibility: no behaviour change. The version base moves to `0.53.2` because
+  `2026-12-13-013` occupies `0.53.1`; every install surface reads the same version.
+
 ### 0.53.0 eight research-plugin follow-ups
 
 - `1FGJp6zN` A full gate run is allowed on a terminal code task after a merge-up, so the merge
