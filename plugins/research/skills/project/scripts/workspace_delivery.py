@@ -386,7 +386,7 @@ def _merged_head(request: dict[str, Any], state: str) -> str | None:
         return None
     if state != "merged":
         raise WorkspaceError("merged_head belongs to a merged record, not a declined one")
-    if not isinstance(value, str) or not COMMIT_PATTERN.match(value):
+    if not isinstance(value, str) or not COMMIT_PATTERN.fullmatch(value):
         raise WorkspaceError("merged_head must be a full lowercase hex commit (40 or 64 digits)")
     return value
 
@@ -399,7 +399,7 @@ def _merged_commit(request: dict[str, Any], state: str) -> str | None:
         return None
     if state != "merged":
         raise WorkspaceError("merged_commit belongs to a merged record, not a declined one")
-    if not isinstance(value, str) or not COMMIT_PATTERN.match(value):
+    if not isinstance(value, str) or not COMMIT_PATTERN.fullmatch(value):
         raise WorkspaceError("merged_commit must be a full lowercase hex commit (40 or 64 digits)")
     return value
 
@@ -511,7 +511,10 @@ KEY_HINTS = {
 # The same for `workflow confirm`: what each required key is, so a missing one is a single retry.
 CONFIRM_HINTS = {
     "kind": "kind is requirements, planning or alignment",
-    "review_id": "review_id is the identifier (A1, A2) written in planning.md",
+    "review_id": (
+        "review_id is the identifier (A1, A2) written in planning.md; for planning it defaults to "
+        "the latest passing planning round's id"
+    ),
     "response": "response is the user's actual words",
     "source": "source says where the user answered",
     "scope": "scope names what the user agreed to",
@@ -722,7 +725,7 @@ def _merge_commit_errors(merge: dict[str, Any], label: str) -> list[str]:
     for name in ("merged_head", "merged_commit"):
         value = merge.get(name)
         if name in merge and (
-            merge["state"] != "merged" or not isinstance(value, str) or not COMMIT_PATTERN.match(value)
+            merge["state"] != "merged" or not isinstance(value, str) or not COMMIT_PATTERN.fullmatch(value)
         ):
             problems.append(
                 f"{label}.merge: {name} belongs to a merged record and is a full lowercase hex commit"

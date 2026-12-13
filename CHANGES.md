@@ -16,6 +16,18 @@
 - `2026-12-13-011` item 20: `context`'s token map lists each existing task notes file as `tasks/T0n`,
   whatever the task's status; a task without notes is omitted. `TOKEN_DOCUMENTS` and the tokens a
   guarded write checks are unchanged.
+### 0.53.2 the planning review-id documentation
+
+- `RiV4wKbN` The planning confirmation's `review_id` is documented as it behaves: `automation.md`'s
+  `confirm` row says it defaults to the latest passing planning round's id, that an explicit id
+  wins, that the latest planning round must be current for the proposal digest and that the id
+  must be in `planning.md`; `workspace-schema.md`'s marker example shows `review_id=goldfish_NN`
+  as that default; and the `review_id` refusal hint names it too.
+- The planning round example in `automation.md` is neutral, `# <review id>` with "Ask for the
+  planning confirmation", so it teaches neither the `A1`/`A2` header convention nor a round
+  number.
+- Compatibility: no behaviour change. The version base moves to `0.53.2` because
+  `2026-12-13-013` occupies `0.53.1`; every install surface reads the same version.
 
 ### 0.53.0 eight research-plugin follow-ups
 

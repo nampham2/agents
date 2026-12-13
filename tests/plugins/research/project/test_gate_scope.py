@@ -28,6 +28,7 @@ from tests.plugins.research.project.test_workspace_gates import (
     PYTEST,
     approve,
     commit_all,
+    fake_pytest,
     finish,
     git,
     make_project,
@@ -493,6 +494,67 @@ def test_diff_coverage_reads_every_tests_command(tmp_path: Path, monkeypatch: py
     result = run_gates(project)
     assert result["passed"] is True, result["failures"]
     assert result["diff_coverage"]["covered"] == result["diff_coverage"]["total"] > 0
+
+
+# --- the changed-not-measured note -----------------------------------------------------------------------------
+
+
+def a_tests_command(ident: str, argv: "list[str]", **extra: Any) -> "dict[str, Any]":
+    return {"id": ident, "kind": "tests", "argv": argv, **extra}
+
+
+class TestChangedNotMeasuredNote:
+    def test_a_later_full_report_removes_the_note(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        first = a_tests_command("tests-changed", PYTEST, accepts_paths=True)
+        second = a_tests_command("tests-full", PYTEST)
+        project, repo = scoped(tmp_path, monkeypatch, [LINT, first, second])
+        covered_edit(repo)
+        result = run_gates(project)
+        assert result["passed"] is True, result["failures"]
+        assert result["diff_coverage"].get("note") is None
+
+    def test_a_failed_full_command_leaves_the_note(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        first = a_tests_command("tests-changed", PYTEST, accepts_paths=True)
+        second = a_tests_command("tests-full", fake_pytest(tmp_path, "raise SystemExit(3)"))
+        project, repo = scoped(tmp_path, monkeypatch, [LINT, first, second])
+        covered_edit(repo)
+        result = run_gates(project)
+        assert result["passed"] is False
+        assert result["diff_coverage"]["note"] == gates.CHANGED_NOT_MEASURED
+
+    def test_an_unreadable_full_report_before_a_changed_command_keeps_the_note(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        first = a_tests_command("tests-full", fake_pytest(tmp_path, "pass"))
+        second = a_tests_command("tests-changed", PYTEST, accepts_paths=True)
+        project, repo = scoped(tmp_path, monkeypatch, [LINT, first, second])
+        covered_edit(repo)
+        result = run_gates(project)
+        assert result["diff_coverage"]["note"] == gates.CHANGED_NOT_MEASURED
+        assert any("coverage-format" in item for item in result["failures"]), result["failures"]
+
+    def test_every_full_command_without_a_report_leaves_no_note(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        only = a_tests_command("tests-full", fake_pytest(tmp_path, "pass"))
+        project, _ = scoped(tmp_path, monkeypatch, [LINT, only])
+        result = run_gates(project)
+        assert result["diff_coverage"]["note"] == "none"
+
+    def test_a_report_with_no_changed_executable_lines_removes_the_note(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        first = a_tests_command("tests-changed", PYTEST, accepts_paths=True)
+        second = a_tests_command("tests-full", PYTEST)
+        project, repo = scoped(tmp_path, monkeypatch, [LINT, first, second])
+        test_alpha = repo / "tests/test_alpha.py"
+        test_alpha.write_text(test_alpha.read_text(encoding="utf-8") + "\n# a comment only\n", encoding="utf-8")
+        result = run_gates(project)
+        assert result["passed"] is True, result["failures"]
+        assert result["diff_coverage"]["note"] == "none"
+        assert "no-executable-lines" in [item["code"] for item in result["scan"]["info"]]
 
 
 # --- the schema of the new keys --------------------------------------------------------------------------------
