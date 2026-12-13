@@ -546,3 +546,64 @@ class TestMergeRequestGate:
         errors, warnings = mr_gate_errors(tmp_path, {"tasks": []}, state)
         assert warnings == [] and len(errors) == 1
         assert all(task in errors[0] for task in ("T01", "T02", "T03"))
+
+
+def test_planning_confirmation_defaults_its_review_id(
+    monkeypatch: pytest.MonkeyPatch, project: Path
+) -> None:
+    """P9aaWLPb: the planning round is the id source, so a caller omits it; an explicit id is not overridden."""
+    from workspace_workflows import workflow
+
+    from tests.plugins.research.project.test_goldfish import close, open_round, report
+    from tests.plugins.research.project.test_workflow_automation import fill_spec
+    from tests.plugins.research.project.test_worktrees import load_state
+
+    monkeypatch.setattr(workspace_lib, "GOLDFISH_FROM", "2000-01-01T00:00:00+00:00")
+    fill_spec(project)
+    (project / "planning.md").write_text(
+        "# Planning A1\n\nStatus: draft\n\nreview_id: goldfish_01\n\n## Modules\n\nOne module.\n",
+        encoding="utf-8",
+    )
+
+    def confirmation(identity: str, review_id: str | None) -> dict[str, Any]:
+        spec = (project / "spec.md").read_text(encoding="utf-8")
+        planning = (project / "planning.md").read_text(encoding="utf-8")
+        request: dict[str, Any] = {
+            "id": identity, "expected_revision": load_state(project)["revision"], "kind": "planning",
+            "proposal_sha256": document_sha256(planning), "response": "yes", "source": "user reply",
+            "scope": "the plan", "tokens": {"spec": document_sha256(spec), "planning": document_sha256(planning)},
+        }
+        return request if review_id is None else {**request, "review_id": review_id}
+
+    def accept_planning_round() -> None:
+        opened = open_round(project, "planning", stages=("combined",))
+        close(project, opened, reports=report(("combined",)))
+
+    accept_planning_round()
+    assert workflow(project, "confirm", confirmation("confirm-default", None))["complete"] is True
+    assert "review_id=goldfish_01" in (project / "spec.md").read_text(encoding="utf-8")
+
+    # A second passing round makes the default goldfish_02; an explicit id must survive it.
+    accept_planning_round()
+    assert workflow(project, "confirm", confirmation("confirm-explicit", "goldfish_01"))["complete"] is True
+    markers = [
+        line for line in (project / "spec.md").read_text(encoding="utf-8").splitlines()
+        if line.startswith("<!-- research-confirmation: kind=planning")
+    ]
+    assert "review_id=goldfish_01" in markers[-1]
+
+
+def test_a_planning_confirmation_without_a_round_asks_for_one(project: Path) -> None:
+    """The default reads a recorded round; with none, the refusal says what to run instead of naming a field."""
+    from workspace_workflows import workflow
+
+    (project / "planning.md").write_text(DRAFT, encoding="utf-8")
+    revision = json.loads((project / "project.json").read_text(encoding="utf-8"))["revision"]
+    planning = (project / "planning.md").read_text(encoding="utf-8")
+    request: dict[str, Any] = {
+        "id": "confirm-no-round", "expected_revision": revision, "kind": "planning",
+        "proposal_sha256": document_sha256(planning), "response": "yes", "source": "user reply",
+        "scope": "the plan", "tokens": {"planning": document_sha256(planning)},
+    }
+    with pytest.raises(WorkspaceError, match="run a planning Goldfish round first"):
+        workflow(project, "confirm", request)

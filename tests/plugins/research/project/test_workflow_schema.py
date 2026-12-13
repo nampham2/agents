@@ -44,10 +44,10 @@ WORKTREE_VARIANTS = {
     "operation=merge": {"evidence", "merge_state", "merged_head", "method"},
 }
 CONFIRM_VARIANTS = {
-    "kind=requirements": {"proposal_sha256"},
+    "kind=requirements": {"proposal_sha256", "review_id"},
     "kind=planning": {"proposal_sha256"},
-    "kind=architecture": {"proposal_sha256"},
-    "kind=alignment": {"planning_sha256", "requirements_sha256"},
+    "kind=architecture": {"proposal_sha256", "review_id"},
+    "kind=alignment": {"planning_sha256", "requirements_sha256", "review_id"},
 }
 
 

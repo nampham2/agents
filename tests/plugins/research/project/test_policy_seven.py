@@ -317,8 +317,8 @@ def test_policy_six_keeps_automated(six: Path) -> None:
 def test_the_rule_tables_hold_the_entries_of_the_tasks_that_filled_them() -> None:
     assert set(workspace_goldfish.GOLDFISH_PRE_RULES) == {"goldfish"}  # R-GF1, R-GF2 (T06)
     assert set(workspace_gates.GATE_PRE_RULES) == {"gates", "worktree"}  # the merge full-run rule (T07), R-GATE5
-    assert set(wf.WORKFLOW_PRE_RULES) == {"cancel", "finalize", "maintenance", "settings"}  # T04, T08
-    every = {"cancel", "finalize", "gates", "goldfish", "maintenance", "settings", "worktree"}
+    assert set(wf.WORKFLOW_PRE_RULES) == {"cancel", "confirm", "finalize", "maintenance", "settings"}  # T04, T08, T06
+    every = {"cancel", "confirm", "finalize", "gates", "goldfish", "maintenance", "settings", "worktree"}
     assert set(wf.ACTION_PRE_RULES) == every
     assert set(wf.ACTION_POST_RULES) == {"finalize", "settings"}  # turn-off counter (T04), ledger (T08)
     assert set(wf.ACTION_BUILDERS) == {"dangerous", "decide"}  # decide (T04), ledger (T08)

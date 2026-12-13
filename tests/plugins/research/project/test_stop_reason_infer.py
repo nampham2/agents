@@ -48,7 +48,7 @@ def test_a_confirm_with_missing_fields_says_what_each_one_is(tmp_path: Path) -> 
         workflow(project, "confirm", request(project, "confirm-bare"))
     message = str(refusal.value)
     assert "missing required field(s)" in message
-    assert "review_id is the identifier (A1, A2) written in planning.md" in message
+    assert "kind is requirements, planning or alignment" in message
     assert "response is the user's actual words" in message
 
 

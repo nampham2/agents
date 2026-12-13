@@ -85,6 +85,7 @@ from workspace_goldfish import (
     OPERATION_FIELDS,
     OPERATION_REQUIRED,
     OPERATIONS,
+    PASSING,
     _artifact_exists,
     amendment_details,
     confirm_gate_errors,
@@ -92,6 +93,7 @@ from workspace_goldfish import (
     goldfish_findings,
     goldfish_operation,
     residual_findings,
+    round_documents,
     stale_round_warnings,
 )
 from workspace_invocations import note
@@ -225,7 +227,7 @@ READ_ACTIONS = set(READ_INPUTS)
 # `kind=planning` under the name the runtime still accepts, and an alignment carries either
 # `planning_sha256` or its old name `architecture_sha256`, never both, so the table names the
 # current one.
-CONFIRM_REQUIRED = frozenset({"kind", "review_id", "response", "scope", "source"})
+CONFIRM_REQUIRED = frozenset({"kind", "response", "scope", "source"})
 WORKTREE_REQUIRED = frozenset({"confirmation", "operation", "path"})
 RETARGET_REQUIRED = frozenset({"confirmation", "delivery_target", "reason"})
 SETTINGS_REQUIRED = frozenset({"confirmation"})
@@ -235,10 +237,12 @@ GATES_REQUIRED_BY = {
     "operation=waive": frozenset({"kinds", "reason"}),
 }
 CONFIRM_REQUIRED_BY = {
-    "kind=requirements": frozenset({"proposal_sha256"}),
+    # A planning confirmation takes its id from the planning round (the pre-rule); the other kinds still
+    # name one, because nothing else records the identifier their markers carry.
+    "kind=requirements": frozenset({"proposal_sha256", "review_id"}),
     "kind=planning": frozenset({"proposal_sha256"}),
-    "kind=architecture": frozenset({"proposal_sha256"}),
-    "kind=alignment": frozenset({"planning_sha256", "requirements_sha256"}),
+    "kind=architecture": frozenset({"proposal_sha256", "review_id"}),
+    "kind=alignment": frozenset({"planning_sha256", "requirements_sha256", "review_id"}),
 }
 WORKTREE_REQUIRED_BY = {
     "operation=record": frozenset({"branch"}),
@@ -2078,9 +2082,25 @@ def _finalize_result(project: Path, state: dict[str, Any], request: dict[str, An
     return documents, patch, {**result, "dangerous_actions": copy.deepcopy(state.get("dangerous_actions", []))}
 
 
+def _default_planning_review_id(
+    project: Path, state: dict[str, Any], request: dict[str, Any]
+) -> dict[str, Any]:
+    """P9aaWLPb: a planning confirmation takes the latest passing planning round's id when none is given.
+
+    An explicit id is kept; the gate still checks the planning round is current for the proposal digest.
+    """
+    if request.get("kind") != "planning" or "review_id" in request:
+        return request
+    rounds = [item for item in round_documents(project) if item.target == "planning" and item.outcome in PASSING]
+    if not rounds:
+        raise WorkspaceError("run a planning Goldfish round first")
+    return {**request, "review_id": f"goldfish_{rounds[-1].number:02d}"}
+
+
 # The per-action rules around the shared build. Each module owns its own table and later tasks fill
 # their entries: this module's, `GOLDFISH_PRE_RULES` and `GATE_PRE_RULES`.
 WORKFLOW_PRE_RULES: dict[str, tuple[PreRule, ...]] = {
+    "confirm": (_default_planning_review_id,),
     "settings": (_standing_settings, _opt_in_settings, _lightweight_turn_on),
     "cancel": (_lightweight_confirmation, _cancel_dangerous),
     "maintenance": (_lightweight_confirmation,),
