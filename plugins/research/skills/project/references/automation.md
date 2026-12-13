@@ -29,22 +29,22 @@ agreement, effect authorization, task acceptance or stopped workers.
 
 Every metadata write requires `id` (lowercase letters/digits/hyphens, at most 64 characters) and
 `expected_revision`, plus `tokens` mapping each existing document it changes to its SHA-256; new
-documents default to `missing`. Retain the exact input for retries: the same ID/input completes;
+documents default to `missing`. Retain the input for retries: the same ID/input completes;
 changed input with the same ID conflicts.
 
 ```json
 {"id":"round-2","expected_revision":0,"tokens":{"spec":"<sha256>"},
  "sections":{"In scope":"Keep compatibility."},
  "decisions":[{"id":"format-decision","body":"Source: current reply."}],
- "planning":"# A2\n\nStatus: draft\n\n<complete current proposal>",
- "continuation":{"next":"Ask for A2 confirmation","questions":"Confirm A2?"}}
+ "planning":"# <review id>\n\nStatus: draft\n\n<complete current proposal>",
+ "continuation":{"next":"Ask for the planning confirmation","questions":"Confirm the planning?"}}
 ```
 
 | Action | Additional input and behavior |
 | --- | --- |
 | `checkpoint` | `continuation`; derives phase, revision, tokens and Git observations; returns tokens and resume prompt. |
 | `round` | Saves optional `sections` (spec heading to body), `decisions` (`{id,body}`), `planning`, `continuation`; existing planning/handoff need tokens; `architecture` writes the design. |
-| `confirm` | `kind` (`requirements`, `planning` or `alignment`; old name `architecture`), exact `proposal_sha256` (`alignment`: `requirements_sha256` and `planning_sha256`), `review_id`, actual `response`, `source`, `scope`; optional `continuation`; a policy-2 `alignment` also `delivery_target`; lightweight: top-level `standing` replaces `source` and `response`. Appends a marked confirmation; planning also updates its status and spec link. |
+| `confirm` | `kind` (`requirements`, `planning`, `alignment`; old `architecture`), `proposal_sha256` (`alignment`: `requirements_sha256`, `planning_sha256`), `review_id` (required for `requirements`, `alignment`, `architecture`; `planning` defaults to the latest passing round's id, explicit wins, must be current for the digest, in `planning.md`, else refused), `response`, `source`, `scope`; `continuation`; policy-2 `alignment`: `delivery_target`; lightweight: `standing` replaces `source`/`response`. Appends a confirmation; planning updates status and spec link. |
 | `retarget` | `delivery_target`, `reason`, `confirmation` (`source`, `response`); policy 2+. Records the change and obligations gained and dropped; refuses when a record would be dropped. |
 | `settings` | Policy 3: `review_risk`, `review_fallback`, `options`, `confirmation` (`source`, `response`), policy 7 `opt_in_text`; the one writer of those fields; see [review-risk.md](review-risk.md), [lightweight.md](lightweight.md). |
 | `correct` | Terminal `task`, `reason`, `replacement` (new task fields except ID/status/evidence/authorization/receipts); optional `continuation`. Allocates a new ID without copying consent or acceptance. |
@@ -72,9 +72,8 @@ observations in `ownership`/`effects`, prohibitions in `do_not`; headings in val
 Existing free-form handoffs require `import_legacy: true`; their text is preserved.
 
 Requirements confirmation does not approve planning; only `alignment` records both from one reply.
-Planning confirmation needs its review identifier in the saved proposal; it never authorizes effects
-or accepts delivery review. A later substantive edit makes a confirmation stale (`edit` and `round`
+A planning confirmation never authorizes effects or accepts delivery
+review. A later edit makes a confirmation stale (`edit` and `round`
 return `stale_confirmations`); the gate refuses until reconfirmed.
 
-Reports are opt-in; missing sections stay marked unwritten. Citations are checked for file/anchor
-integrity only.
+Reports are opt-in; missing sections stay unwritten. Citations check file/anchor integrity only.

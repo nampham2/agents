@@ -531,9 +531,9 @@ deliverables, and authorization state.
 
 Current requirements are maintained in place; decision history is append-only. A decision written by
 `workflow confirm` opens with a marker the alignment gate looks for, in the form `<!--
-research-confirmation: kind=planning review_id=A1 proposal_sha256=<64 hex> -->`; the same line
-is appended to `planning.md` with the confirmation. A hand-typed `kind: planning` is not
-one.
+research-confirmation: kind=planning review_id=goldfish_NN proposal_sha256=<64 hex> -->`, where NN
+is the planning round's number; the same line is appended to `planning.md` with the confirmation. A
+hand-typed `kind: planning` is not one.
 
 `evidence.md` records concise milestone evidence. Entries for commands are written by
 `research-project record-evidence <project-directory> --task <id> -- <command>`, which runs the
