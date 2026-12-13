@@ -511,7 +511,10 @@ KEY_HINTS = {
 # The same for `workflow confirm`: what each required key is, so a missing one is a single retry.
 CONFIRM_HINTS = {
     "kind": "kind is requirements, planning or alignment",
-    "review_id": "review_id is the identifier (A1, A2) written in planning.md",
+    "review_id": (
+        "review_id is the identifier (A1, A2) written in planning.md; for planning it defaults to "
+        "the latest passing planning round's id"
+    ),
     "response": "response is the user's actual words",
     "source": "source says where the user answered",
     "scope": "scope names what the user agreed to",
