@@ -419,6 +419,47 @@ class TestTriageSkipsDuplicates:
         result = self.triage(project, ["Fresh"], [self.BODY])
         assert result["skipped_duplicates"] == [] and len(result["receipts"]) == 1
 
+    def test_an_over_budget_promotion_is_skipped_and_the_journal_stays_incomplete(self, project: Path) -> None:
+        from tests.plugins.research.project.test_lifecycle_commands import done, request
+
+        done(project)
+        stage_lesson(project, "Budget", "A lesson that will not fit.")
+        for index in range(3):
+            lib.amend_memory_topic(
+                project.parent,
+                f"filler-{index}",
+                body="Filler.",
+                description="f" * 100,
+                kind="method",
+                scope="any",
+                sources=["2026-01-01-001"],
+            )
+        item = {
+            "section": "Budget",
+            "disposition": "promote",
+            "reason": "r",
+            "promotion": self.promotion(topic="budget-topic", body="A lesson that will not fit."),
+        }
+        payload = request(project, "budget", items=[item])
+        payload["tokens"] = {k: v for k, v in payload["tokens"].items() if k in ("memory-staging", "reflection")}
+        with patch.object(lib, "MEMORY_INDEX_MAX_BYTES", 300):
+            result = workflow(project, "triage", payload)
+        assert result["complete"] is False and result["receipts"] == []
+        journal = json.loads((project / ".operations" / "budget.json").read_text(encoding="utf-8"))
+        assert journal["complete"] is False and journal["receipts"] == []
+        assert [entry["entry_id"] for entry in result["skipped"]] == [
+            promotion["entry_id"] for promotion in journal["promotions"]
+        ]
+        assert [entry["topic"] for entry in result["skipped"]] == ["budget-topic"]
+        assert "above the" in result["skipped"][0]["reason"]
+        assert not (project.parent / "memory" / "budget-topic.md").exists()
+        for index in range(3):
+            (project.parent / "memory" / f"filler-{index}.md").unlink()
+        with patch.object(lib, "MEMORY_INDEX_MAX_BYTES", 1000):
+            retried = workflow(project, "triage", payload)
+        assert retried["complete"] is True and len(retried["receipts"]) == 1
+        assert (project.parent / "memory" / "budget-topic.md").is_file()
+
     def test_a_malformed_topic_slug_is_refused(self, project: Path) -> None:
         from tests.plugins.research.project.test_lifecycle_commands import done, request
 

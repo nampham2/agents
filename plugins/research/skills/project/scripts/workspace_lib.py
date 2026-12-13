@@ -413,6 +413,10 @@ class IndexNotRebuilt(WorkspaceError):
     """The write landed but the index rebuild failed: nothing is lost and nothing needs redoing."""
 
 
+class MemoryIndexBudgetError(WorkspaceError):
+    """A memory write was refused because the index it would produce is over budget."""
+
+
 class _ConflictMessage(str):
     """A conflict message carrying the retry payload it ends with, so every raiser keeps it."""
 
@@ -4464,13 +4468,16 @@ def _memory_postmortem_rows(workspace_root: Path) -> "list[str]":
     return rows
 
 
-def render_memory_index(workspace_root: Path) -> str:
+def render_memory_index(workspace_root: Path, topics: "list[MemoryTopic] | None" = None) -> str:
     """Render `MEMORY.md`: the topic pointers, plus one pointer to `POSTMORTEMS.md`.
 
     A full render rather than a delta, which is what makes concurrent rebuilds safe: whichever of
     two racing rebuilds writes last writes from a filesystem that already holds the other's work.
+    A supplied `topics` list replaces the disk read, so a writer can render the index a pending
+    write would produce before writing it.
     """
-    topics, _ = load_memory_topics(workspace_root)
+    if topics is None:
+        topics, _ = load_memory_topics(workspace_root)
     parts = [
         "# Cross-project memory\n",
         "\n",
@@ -4610,6 +4617,168 @@ def _refuse_over_cap_description(description: str) -> None:
         )
 
 
+def _refuse_over_budget_index(workspace_root: Path, topic: MemoryTopic, topic_text: str) -> None:
+    """Refuse a topic write whose rendered index would cross a budget, before anything is written.
+
+    Called under `.memory.lock`, so the topic list it reads cannot change under it. The index is
+    rendered from the amended topic parsed back from its own text, which is exactly what a rebuild
+    would write once the file lands.
+    """
+    parsed, problems = parse_memory_topic(topic.path, topic_text)
+    if parsed is None:
+        raise WorkspaceError(f"cannot render the amended topic {topic.path}: " + "; ".join(problems))
+    topics, _ = load_memory_topics(workspace_root)
+    topics = [parsed if item.name == parsed.name else item for item in topics]
+    if not any(item.name == parsed.name for item in topics):
+        topics.append(parsed)
+    candidate = render_memory_index(workspace_root, topics=topics)
+    lines = len(candidate.splitlines())
+    size = len(candidate.encode("utf-8"))
+    if lines <= MEMORY_INDEX_MAX_LINES and size <= MEMORY_INDEX_MAX_BYTES:
+        return
+    index_path = memory_index_path(workspace_root)
+    current = read_text(index_path) if index_path.is_file() else ""
+    raise MemoryIndexBudgetError(
+        f"{index_path} would be {lines} lines and {size} bytes after promoting {topic.name}, above the "
+        f"{MEMORY_INDEX_MAX_LINES}-line and {MEMORY_INDEX_MAX_BYTES}-byte budget "
+        f"(currently {len(current.encode('utf-8'))} bytes in {len(current.splitlines())} lines); "
+        "merge or retire topics before adding a pointer"
+    )
+
+
+def _memory_amendment_target(
+    workspace_root: Path,
+    slug: str,
+    body: str,
+    description: str,
+    kind: str,
+    sources: "Sequence[str]",
+    updated: str,
+    entry_id: str | None,
+) -> tuple[Path, str, str]:
+    """Validate an amendment request and return its path, date stamp and entry marker."""
+    if not MEMORY_SLUG_PATTERN.match(slug):
+        raise WorkspaceError(f"topic slug must be lowercase-hyphenated: {slug!r}")
+    _refuse_over_cap_description(description)
+    if kind and kind not in MEMORY_KINDS:
+        raise WorkspaceError(f"kind {kind!r} is not one of: {', '.join(MEMORY_KINDS)}")
+    for source in sources:
+        if not PROJECT_ID_PATTERN.match(source):
+            raise WorkspaceError(f"source {source!r} is not a YYYY-MM-DD-NNN project id")
+    stamp = updated or datetime.now().astimezone().date().isoformat()
+    if not MEMORY_DATE_PATTERN.match(stamp):
+        raise WorkspaceError(f"updated {stamp!r} is not a YYYY-MM-DD date")
+    if not body.strip():
+        raise WorkspaceError("a topic amendment needs a non-empty body")
+    path = workspace_root / MEMORY_DIRECTORY / f"{slug}.md"
+    marker = ""
+    if entry_id is not None:
+        if not re.fullmatch(r"[a-z0-9-]{1,100}", entry_id):
+            raise WorkspaceError("invalid memory entry ID")
+        marker = memory_entry_marker(entry_id, body)
+    return path, stamp, marker
+
+
+def _merged_memory_topic(
+    path: Path,
+    slug: str,
+    *,
+    description: str,
+    kind: str,
+    scope: str,
+    sources: "Sequence[str]",
+    stamp: str,
+    keywords: str,
+) -> tuple[MemoryTopic, str]:
+    """The topic a write would store, merged over the file's current metadata, and its old body."""
+    if path.is_file():
+        content = read_text(path)
+        topic, problems = parse_memory_topic(path, content)
+        if topic is None:
+            raise WorkspaceError(f"refusing to amend an unparseable topic file {path}: " + "; ".join(problems))
+        existing_body = memory_topic_body(content)
+        for source in sources:
+            if source not in topic.sources:
+                topic.sources.append(source)
+        topic.description = description or topic.description
+        topic.kind = kind or topic.kind
+        topic.scope = scope or topic.scope
+        topic.keywords = keywords or topic.keywords
+        topic.updated = stamp
+        return topic, existing_body
+    missing = [
+        label for label, value in (("description", description), ("kind", kind), ("scope", scope)) if not value
+    ]
+    if missing:
+        raise WorkspaceError(f"a new topic file needs {', '.join(missing)}: {path} does not exist yet")
+    topic = MemoryTopic(
+        path=path,
+        name=slug,
+        description=description,
+        kind=kind,
+        scope=scope,
+        sources=list(sources),
+        updated=stamp,
+        keywords=keywords,
+    )
+    return topic, ""
+
+
+def _combined_topic_body(existing_body: str, body: str, *, stamp: str, label: str, marker: str) -> str:
+    """The topic body with this amendment appended in the shape the file already uses."""
+    if not existing_body:
+        # A new topic is born tiered: the lesson is its rule, and the record starts with who
+        # promoted it.
+        combined = render_topic_body(body, incident_entry(stamp, label, "Promoted as a new topic."))
+    else:
+        tiers = split_topic_body(existing_body)
+        if tiers.tiered:
+            incidents = _append_incident(tiers.incidents, incident_entry(stamp, label, body))
+            combined = render_topic_body(tiers.rule, incidents)
+        else:
+            # Legacy files keep the append-only shape they were written in until compaction.
+            combined = f"{existing_body}\n\n{body.strip()}"
+    if marker:
+        combined += "\n\n" + marker + "\n"
+    return combined
+
+
+def _amend_memory_topic_locked(
+    workspace_root: Path,
+    path: Path,
+    slug: str,
+    *,
+    body: str,
+    description: str,
+    kind: str,
+    scope: str,
+    sources: "Sequence[str]",
+    stamp: str,
+    keywords: str,
+    marker: str,
+    entry_id: str | None,
+    expected_sha256: str | None,
+) -> bool:
+    """Amend under the lock; True when this entry's marker is already in the file."""
+    original = read_text(path, preserve_newlines=True) if path.exists() else ""
+    if marker and marker in original:
+        return True
+    if entry_id and f"<!-- memory-entry: {entry_id} " in original:
+        raise WorkspaceConflict("memory entry ID already has different content")
+    actual = document_sha256(original) if path.exists() else "missing"
+    if expected_sha256 is not None and actual != expected_sha256:
+        raise WorkspaceConflict("memory topic changed; reload its token")
+    topic, existing_body = _merged_memory_topic(
+        path, slug, description=description, kind=kind, scope=scope, sources=sources, stamp=stamp, keywords=keywords
+    )
+    label = ", ".join(sources) or "unattributed"
+    combined = _combined_topic_body(existing_body, body, stamp=stamp, label=label, marker=marker)
+    topic_text = render_memory_topic(topic, combined)
+    _refuse_over_budget_index(workspace_root, topic, topic_text)
+    atomic_write_text(path, topic_text)
+    return False
+
+
 def amend_memory_topic(
     workspace_root: Path,
     slug: str,
@@ -4633,90 +4802,33 @@ def amend_memory_topic(
 
     The lock is what makes this safe when two projects close at the same moment and reach for the
     same topic. Without it the later write carries none of the earlier one's new source id, and
-    nothing reports that it happened.
+    nothing reports that it happened. The index this topic would produce is checked under the same
+    lock, so an over-budget write is refused before either file changes.
     """
-    if not MEMORY_SLUG_PATTERN.match(slug):
-        raise WorkspaceError(f"topic slug must be lowercase-hyphenated: {slug!r}")
-    _refuse_over_cap_description(description)
-    if kind and kind not in MEMORY_KINDS:
-        raise WorkspaceError(f"kind {kind!r} is not one of: {', '.join(MEMORY_KINDS)}")
-    for source in sources:
-        if not PROJECT_ID_PATTERN.match(source):
-            raise WorkspaceError(f"source {source!r} is not a YYYY-MM-DD-NNN project id")
-    stamp = updated or datetime.now().astimezone().date().isoformat()
-    if not MEMORY_DATE_PATTERN.match(stamp):
-        raise WorkspaceError(f"updated {stamp!r} is not a YYYY-MM-DD date")
-    if not body.strip():
-        raise WorkspaceError("a topic amendment needs a non-empty body")
-    path = workspace_root / MEMORY_DIRECTORY / f"{slug}.md"
-    marker = ""
-    if entry_id is not None:
-        if not re.fullmatch(r"[a-z0-9-]{1,100}", entry_id):
-            raise WorkspaceError("invalid memory entry ID")
-        marker = memory_entry_marker(entry_id, body)
+    path, stamp, marker = _memory_amendment_target(
+        workspace_root, slug, body, description, kind, sources, updated, entry_id
+    )
     try:
         with memory_lock(workspace_root, timeout=lock_timeout):
-            original = read_text(path, preserve_newlines=True) if path.exists() else ""
-            if marker and marker in original:
+            if _amend_memory_topic_locked(
+                workspace_root,
+                path,
+                slug,
+                body=body,
+                description=description,
+                kind=kind,
+                scope=scope,
+                sources=sources,
+                stamp=stamp,
+                keywords=keywords,
+                marker=marker,
+                entry_id=entry_id,
+                expected_sha256=expected_sha256,
+            ):
                 return path
-            if entry_id and f"<!-- memory-entry: {entry_id} " in original:
-                raise WorkspaceConflict("memory entry ID already has different content")
-            actual = document_sha256(original) if path.exists() else "missing"
-            if expected_sha256 is not None and actual != expected_sha256:
-                raise WorkspaceConflict("memory topic changed; reload its token")
-            if path.is_file():
-                content = read_text(path)
-                topic, problems = parse_memory_topic(path, content)
-                if topic is None:
-                    raise WorkspaceError(f"refusing to amend an unparseable topic file {path}: " + "; ".join(problems))
-                existing_body = memory_topic_body(content)
-                for source in sources:
-                    if source not in topic.sources:
-                        topic.sources.append(source)
-                topic.description = description or topic.description
-                topic.kind = kind or topic.kind
-                topic.scope = scope or topic.scope
-                topic.keywords = keywords or topic.keywords
-                topic.updated = stamp
-            else:
-                missing = [
-                    label
-                    for label, value in (("description", description), ("kind", kind), ("scope", scope))
-                    if not value
-                ]
-                if missing:
-                    raise WorkspaceError(f"a new topic file needs {', '.join(missing)}: {path} does not exist yet")
-                existing_body = ""
-                topic = MemoryTopic(
-                    path=path,
-                    name=slug,
-                    description=description,
-                    kind=kind,
-                    scope=scope,
-                    sources=list(sources),
-                    updated=stamp,
-                    keywords=keywords,
-                )
-            label = ", ".join(sources) or "unattributed"
-            if not existing_body:
-                # A new topic is born tiered: the lesson is its rule, and the record starts with who
-                # promoted it.
-                combined = render_topic_body(body, incident_entry(stamp, label, "Promoted as a new topic."))
-            else:
-                tiers = split_topic_body(existing_body)
-                if tiers.tiered:
-                    incidents = _append_incident(tiers.incidents, incident_entry(stamp, label, body))
-                    combined = render_topic_body(tiers.rule, incidents)
-                else:
-                    # Legacy files keep the append-only shape they were written in until compaction.
-                    combined = f"{existing_body}\n\n{body.strip()}"
-            if marker:
-                combined += "\n\n" + marker + "\n"
-            atomic_write_text(path, render_memory_topic(topic, combined))
     except OSError as error:
         raise WorkspaceError(f"cannot amend {path}: {error}") from error
     return path
-
 
 @dataclass
 class TopicTiers:

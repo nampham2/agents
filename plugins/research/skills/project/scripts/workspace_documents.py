@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from workspace_lib import (
     document_conflict_message,
     document_sha256,
     is_legacy_planning_layout,
+    load_json,
     now_iso,
     planning_path,
     read_text,
@@ -161,8 +163,15 @@ def _replace_sections(text: str, sections: dict[str, str]) -> str:
     if not sections:
         raise WorkspaceError("sections mapping must not be empty")
     newline = _newline(text)
+    outline = _headings(text)
+    # The H1 is the project title, which `update title` re-renders; selecting it as a section would
+    # replace the whole document under the title's name.
+    titles = {name for level, name, _ in outline if level == 1}
+    title = next((heading for heading in sections if heading in titles), None)
+    if title is not None:
+        raise WorkspaceError(f"section '{title}' is the document's title; change it with update title")
     canonical = [name for name, _ in SPEC_CANONICAL_SECTIONS]
-    headings = {title for _, title, _ in _headings(text)}
+    headings = {name for _, name, _ in outline}
     if set(sections) == set(canonical) and not set(canonical) <= headings:
         level, _, body_start, end = _section_span(text, "Current specification")
         if level != 2:
@@ -186,6 +195,69 @@ def _replace_sections(text: str, sections: dict[str, str]) -> str:
     for start, end, replacement in reversed(spans):
         result = result[:start] + replacement + result[end:]
     return result
+
+
+def _retitled(text: str, title: str) -> str:
+    """The document text with its first level-1 line naming `title`, or that line inserted first.
+
+    A briefing heading keeps its ` \u2014 briefing` suffix. A document with no level-1 line gains one.
+    """
+    newline = _newline(text)
+    first = next(((heading, offset) for level, heading, offset in _headings(text) if level == 1), None)
+    if first is None:
+        return f"# {title}{newline}{text}"
+    heading, offset = first
+    end = _line_end(text, offset)
+    line = text[offset:end]
+    ending = line[len(line.rstrip("\r\n")):]
+    suffix = " \u2014 briefing" if heading.endswith("\u2014 briefing") else ""
+    return text[:offset] + f"# {title}{suffix}{ending}" + text[end:]
+
+
+TITLE_DOCUMENTS = ("spec.md", "briefing.md")
+
+
+def rerender_title(
+    project_dir: Path,
+    title: str | None = None,
+    *,
+    names: Iterable[str] = TITLE_DOCUMENTS,
+    locked: bool = False,
+    lock_timeout: float = 5.0,
+) -> dict[str, str]:
+    """Rewrite the level-1 title line of each named document from `title`.
+
+    `title` defaults to the stored project title. `locked` says the caller already holds
+    `.project.lock`; the directory lock is not reentrant, so taking it again would time out. A
+    document is rewritten only when its first level-1 line differs; a missing document is left alone.
+    Returns the new token of each changed document, keyed by file name.
+    """
+    project_dir = project_dir.resolve()
+    if locked:
+        return _write_title_documents(project_dir, title, names)
+    with DirectoryLock(project_dir / ".project.lock", timeout=lock_timeout):
+        return _write_title_documents(project_dir, title, names)
+
+
+def _write_title_documents(project_dir: Path, title: str | None, names: Iterable[str]) -> dict[str, str]:
+    """Rewrite the H1 of each existing named document; the caller holds the project lock."""
+    if title is None:
+        title = load_json(project_dir / "project.json")["title"]
+    changed: dict[str, str] = {}
+    try:
+        for name in names:
+            path = project_dir / name
+            if not path.exists():
+                continue
+            text = read_text(path, preserve_newlines=True)
+            updated = _retitled(text, title)
+            if updated == text:
+                continue
+            atomic_write_text(path, updated)
+            changed[name] = document_sha256(updated)
+    except OSError as error:
+        raise WorkspaceError(f"cannot re-render the title: {error}") from error
+    return changed
 
 
 def _check_edit_request(document: str, body: str | None, sections: dict[str, str] | None) -> None:

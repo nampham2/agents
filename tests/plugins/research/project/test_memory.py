@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -279,6 +280,22 @@ class IndexGenerationTests(MemoryRootTestCase):
         self.assertIn("# Cross-project memory", rendered)
         self.assertNotIn("Project post-mortems", rendered)
 
+    def test_a_supplied_topic_list_replaces_the_disk_read(self) -> None:
+        self.write_topic("on-disk", kind="method")
+        supplied = MemoryTopic(
+            path=self.memory / "from-memory.md",
+            name="from-memory",
+            description="Held in memory",
+            kind="method",
+            scope="a test",
+            sources=[],
+            updated="2026-09-09",
+            keywords="",
+        )
+        rendered = render_memory_index(self.workspace, topics=[supplied])
+        self.assertIn("- [from-memory](memory/from-memory.md) — Held in memory", rendered)
+        self.assertNotIn("on-disk", rendered)
+
 
 class PostmortemIndexTests(MemoryRootTestCase):
     """The rows live in `POSTMORTEMS.md`, and the budgeted file gets one line however many there are.
@@ -543,6 +560,42 @@ class AmendTopicTests(MemoryRootTestCase):
         self.assertIn("refusing to amend an unparseable topic file", str(caught.exception))
         # The file is left exactly as it was: a rewrite here would destroy whatever it does hold.
         self.assertEqual((self.memory / "half-written.md").read_text(encoding="utf-8"), "---\nname: half-written\n")
+
+    def test_an_amendment_that_would_overflow_the_index_is_refused_before_writing(self) -> None:
+        topic_path = self.write_topic("uv-toolchain")
+        before_topic = topic_path.read_text(encoding="utf-8")
+        index = memory_index_path(self.workspace)
+        index.write_text("# current index\n", encoding="utf-8")
+        before_index = index.read_text(encoding="utf-8")
+        with unittest.mock.patch.object(workspace_lib, "MEMORY_INDEX_MAX_BYTES", 200):
+            with self.assertRaises(WorkspaceError) as caught:
+                amend_memory_topic(self.workspace, "uv-toolchain", body="A lesson long enough to overflow it.")
+        self.assertIsInstance(caught.exception, workspace_lib.MemoryIndexBudgetError)
+        self.assertEqual(topic_path.read_text(encoding="utf-8"), before_topic)
+        self.assertEqual(index.read_text(encoding="utf-8"), before_index)
+        message = str(caught.exception)
+        self.assertIn("200-byte", message)
+        self.assertIn(f"currently {len(before_index.encode('utf-8'))} bytes", message)
+        match = re.search(r"would be \d+ lines and (\d+) bytes", message)
+        assert match is not None
+        self.assertGreater(int(match.group(1)), 200)
+
+    def test_an_amended_topic_that_cannot_be_parsed_back_is_refused_rather_than_indexed(self) -> None:
+        topic = MemoryTopic(
+            path=self.memory / "uv-toolchain.md",
+            name="uv-toolchain",
+            description="Run everything through uv",
+            kind="environment",
+            scope="any repo with a uv.lock",
+            sources=[],
+            updated="2026-09-09",
+            keywords="",
+        )
+        with unittest.mock.patch.object(workspace_lib, "parse_memory_topic", return_value=(None, ["bad frontmatter"])):
+            with self.assertRaises(WorkspaceError) as caught:
+                workspace_lib._refuse_over_budget_index(self.workspace, topic, "---\nname: uv-toolchain\n")
+        self.assertIn("cannot render the amended topic", str(caught.exception))
+        self.assertIn("bad frontmatter", str(caught.exception))
 
     def test_a_filesystem_failure_becomes_a_workspace_error(self) -> None:
         with unittest.mock.patch("workspace_lib.atomic_write_text", side_effect=OSError("disk full")):

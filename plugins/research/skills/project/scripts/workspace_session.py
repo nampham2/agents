@@ -70,15 +70,19 @@ def document_token_path(project_dir: Path, name: str) -> Path:
 
 
 def document_tokens(project_dir: Path) -> dict[str, str]:
-    """Current token of each guarded document, for the write guards that ask for them.
+    """Current token of each guarded document and of each existing task notes file.
 
-    `missing` is the token of a document that does not exist, which is the value a write that creates
-    it supplies. The value equals `snapshot()` in workspace_journal.py, which compares it.
+    The write guards that ask for them get `missing` for a document that does not exist, which is
+    the value a write that creates it supplies. The value equals `snapshot()` in
+    workspace_journal.py, which compares it. Each task notes file on disk adds a `tasks/T0n` token,
+    whatever the task's status; an absent file is omitted.
     """
     tokens: dict[str, str] = {}
     for name in TOKEN_DOCUMENTS:
         path = document_token_path(project_dir, name)
         tokens[name] = document_sha256(read_text(path, preserve_newlines=True)) if path.exists() else "missing"
+    for path in sorted((project_dir / "tasks").glob("*.md")):
+        tokens[f"tasks/{path.stem}"] = document_sha256(read_text(path, preserve_newlines=True))
     return tokens
 
 
@@ -782,6 +786,24 @@ def _new_task(changes: dict[str, Any], durable: bool = False) -> dict[str, Any]:
     return task
 
 
+def retitle_documents(
+    project_dir: Path, title: str, *, names: Iterable[str] | None = None,
+    locked: bool = False, lock_timeout: float = 5.0,
+) -> dict[str, str]:
+    """Write `title` as the first H1 of each named document, returning each changed document's token.
+
+    This can run before a commit, while project.json still holds the old title. `locked` says the
+    caller already holds `.project.lock`; the directory lock is not reentrant, so taking it again
+    would time out. It delegates to `rerender_title` in workspace_documents, which owns the write.
+    """
+    from workspace_documents import TITLE_DOCUMENTS, rerender_title  # function-local: circular import
+
+    return rerender_title(
+        project_dir, title, names=TITLE_DOCUMENTS if names is None else names,
+        locked=locked, lock_timeout=lock_timeout,
+    )
+
+
 def update_project(
     project_dir: Path,
     patch_path: Path,
@@ -810,13 +832,26 @@ def update_project_data(
     lock_timeout: float = 5.0,
     warnings: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Apply a mapping patch without requiring the caller to create a temporary file."""
+    """Apply a mapping patch without requiring the caller to create a temporary file.
+
+    A `title` patch re-renders the H1 documents under the commit's own lock, before project.json is
+    written, so a failed re-render leaves the state unchanged and the update retryable. The returned
+    state carries the re-rendered documents' tokens under `title_documents`.
+    """
     project_dir = project_dir.resolve()
     state = prepare_update(_load_state(project_dir), patch)
-    return commit_state(
+    changed: dict[str, str] = {}
+
+    def retitle(current: dict[str, Any]) -> None:
+        changed.update(retitle_documents(project_dir, state["title"], locked=True))
+
+    committed = commit_state(
         project_dir, state, expected_revision=expected_revision, lock_timeout=lock_timeout,
-        warnings=warnings,
+        warnings=warnings, locked_guard=retitle if "title" in patch else None,
     )
+    if "title" in patch:
+        committed["title_documents"] = changed
+    return committed
 
 
 UPDATE_FIELDS = {"title", "status", "review", "cancellation_reason", "predecessor", "tasks"}
