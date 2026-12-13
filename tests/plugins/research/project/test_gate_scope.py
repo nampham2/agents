@@ -469,6 +469,32 @@ class TestThisRepositoryConfig:
         assert result["tests"]["cases"] == 1
 
 
+# --- diff coverage over every tests command --------------------------------------------------------------------
+
+
+def test_diff_coverage_reads_every_tests_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A changed line the first tests command misses and the second covers is covered, not missing."""
+    first = {"id": "first", "kind": "tests", "argv": [*PYTEST, "tests/test_alpha.py"]}
+    second = {"id": "second", "kind": "tests", "argv": [*PYTEST, "tests/test_beta.py"]}
+    project, repo = scoped(tmp_path, monkeypatch, [LINT, first, second])
+    edit(repo, "alpha.py", "\n\ndef one():\n    return 1\n\n\ndef two():\n    return 2\n")
+    test_alpha = repo / "tests/test_alpha.py"
+    test_alpha.write_text(
+        test_alpha.read_text(encoding="utf-8")
+        + "\n\ndef test_one():\n    from alpha import one\n\n    assert one() == 1\n",
+        encoding="utf-8",
+    )
+    test_beta = repo / "tests/test_beta.py"
+    test_beta.write_text(
+        test_beta.read_text(encoding="utf-8")
+        + "\n\ndef test_two():\n    from alpha import two\n\n    assert two() == 2\n",
+        encoding="utf-8",
+    )
+    result = run_gates(project)
+    assert result["passed"] is True, result["failures"]
+    assert result["diff_coverage"]["covered"] == result["diff_coverage"]["total"] > 0
+
+
 # --- the schema of the new keys --------------------------------------------------------------------------------
 
 
@@ -773,6 +799,31 @@ class TestMergeRule:
         edit(repo, "alpha.py", "\n\ndef fix():\n    return 4\n")
         with pytest.raises(WorkspaceError, match="gate-scope"):
             self.rule(project, request)
+
+    def test_full_run_on_a_terminal_task_after_merge_up(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project, repo = scoped(tmp_path, monkeypatch)
+        covered_edit(repo, "alpha", "more")
+        finish(project, "T01", record=run_gates(project, "T01")["evidence"][0])
+        start(project, "T02")
+        covered_edit(repo, "beta", "extra")
+        finish(project, "T02", record=full_run(project, "T02")["evidence"][0])
+        assert [task["status"] for task in raw_state(project)["tasks"]] == ["DONE", "DONE"]
+        # The project branch commits its work, main moves on, and main is merged into the branch.
+        git(repo, "checkout", "-q", "-b", "work")
+        commit_all(repo, "project work")
+        git(repo, "checkout", "-q", "main")
+        (repo / "NOTES.md").write_text("main moved\n", encoding="utf-8")
+        commit_all(repo, "main moved")
+        git(repo, "checkout", "-q", "work")
+        git(repo, "merge", "-q", "--no-edit", "main")
+        request = self.merge()
+        with pytest.raises(WorkspaceError, match="gate-scope"):
+            self.rule(project, request)
+        assert "is DONE" in refused_text(lambda: run_gates(project, "T01"))
+        full_run(project, "T01")
+        assert self.rule(project, request) == request
 
     def test_other_worktree_operations_and_a_declined_merge_pass(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -401,35 +401,50 @@ class TestMergeRequestGate:
         update_project_data(project, {"status": "PLANNING"}, expected_revision=0)
         return 1
 
-    def refuse_everywhere(self, project: Path, patch: dict[str, Any]) -> None:
+    def warn_everywhere(self, project: Path, patch: dict[str, Any]) -> None:
         from workspace_workflows import preview, workflow
 
         revision = json.loads((project / "project.json").read_text(encoding="utf-8"))["revision"]
-        before = (project / "project.json").read_text(encoding="utf-8")
-        with pytest.raises(WorkspaceError, match=r"no merge request.*T01"):
-            update_project_data(project, patch, expected_revision=revision)
         result = preview(project, patch, revision)
-        assert result["valid"] is False
-        assert any("no merge request" in error and "T01" in error for error in result["errors"])
+        assert result["valid"] is True
+        assert any("no merge request" in item and "T01" in item for item in result["warnings"])
         from workspace_journal import snapshot
 
         names = [name for name in ("handoff", "spec") if (project / f"{name}.md").exists()]
         tokens = {name: snapshot(project / f"{name}.md")[1] for name in names}
-        with pytest.raises(WorkspaceError, match=r"no merge request.*T01"):
-            workflow(
-                project, "reconcile",
-                {"id": "reconcile-gate", "expected_revision": revision, "tokens": tokens, "patch": patch,
-                 "decision": "Plan the task", "continuation": {"next": "Plan the task"}},
-            )
-        assert (project / "project.json").read_text(encoding="utf-8") == before
+        reconciled = workflow(
+            project, "reconcile",
+            {"id": "reconcile-gate", "expected_revision": revision, "tokens": tokens, "patch": patch,
+             "decision": "Plan the task", "continuation": {"next": "Plan the task"}},
+        )
+        assert any("no merge request" in item and "T01" in item for item in reconciled["warnings"])
 
-    def test_a_target_task_without_an_mr_is_refused_at_all_three_sites(
+    def test_a_target_task_plans_without_an_mr_and_start_refuses(
+        self, tmp_path: Path, repository: Path, linked: Path, gated: None
+    ) -> None:
+        """41UExQh4: no MR can exist before planning, so planning warns; start still refuses."""
+        from workspace_operations import task_operation
+
+        from tests.plugins.research.project.test_worktrees import load_state
+
+        project = make_project(tmp_path, repository)
+        self.planning(project)
+        record(project, linked)
+        warnings: list[str] = []
+        update_project_data(
+            project, {"tasks": [self.writer()]}, expected_revision=load_state(project)["revision"], warnings=warnings
+        )
+        assert any("no merge request" in warning and "T01" in warning for warning in warnings), warnings
+        with pytest.raises(WorkspaceError, match=r"no merge request"):
+            task_operation(project, "start", "T01", expected_revision=load_state(project)["revision"])
+
+    def test_a_target_task_without_an_mr_warns_at_every_planning_site(
         self, tmp_path: Path, repository: Path, linked: Path, gated: None
     ) -> None:
         project = make_project(tmp_path, repository)
         revision = self.planning(project)
         record(project, linked)
-        self.refuse_everywhere(project, {"tasks": [self.writer()]})
+        self.warn_everywhere(project, {"tasks": [self.writer()]})
         assert revision == 1
 
     def test_a_recorded_exemption_or_mr_lets_the_plan_through(
@@ -544,5 +559,66 @@ class TestMergeRequestGate:
             "tasks": [first, second, third],
         }
         errors, warnings = mr_gate_errors(tmp_path, {"tasks": []}, state)
-        assert warnings == [] and len(errors) == 1
-        assert all(task in errors[0] for task in ("T01", "T02", "T03"))
+        assert errors == [] and len(warnings) == 1
+        assert all(task in warnings[0] for task in ("T01", "T02", "T03"))
+
+
+def test_planning_confirmation_defaults_its_review_id(
+    monkeypatch: pytest.MonkeyPatch, project: Path
+) -> None:
+    """P9aaWLPb: the planning round is the id source, so a caller omits it; an explicit id is not overridden."""
+    from workspace_workflows import workflow
+
+    from tests.plugins.research.project.test_goldfish import close, open_round, report
+    from tests.plugins.research.project.test_workflow_automation import fill_spec
+    from tests.plugins.research.project.test_worktrees import load_state
+
+    monkeypatch.setattr(workspace_lib, "GOLDFISH_FROM", "2000-01-01T00:00:00+00:00")
+    fill_spec(project)
+    (project / "planning.md").write_text(
+        "# Planning A1\n\nStatus: draft\n\nreview_id: goldfish_01\n\n## Modules\n\nOne module.\n",
+        encoding="utf-8",
+    )
+
+    def confirmation(identity: str, review_id: str | None) -> dict[str, Any]:
+        spec = (project / "spec.md").read_text(encoding="utf-8")
+        planning = (project / "planning.md").read_text(encoding="utf-8")
+        request: dict[str, Any] = {
+            "id": identity, "expected_revision": load_state(project)["revision"], "kind": "planning",
+            "proposal_sha256": document_sha256(planning), "response": "yes", "source": "user reply",
+            "scope": "the plan", "tokens": {"spec": document_sha256(spec), "planning": document_sha256(planning)},
+        }
+        return request if review_id is None else {**request, "review_id": review_id}
+
+    def accept_planning_round() -> None:
+        opened = open_round(project, "planning", stages=("combined",))
+        close(project, opened, reports=report(("combined",)))
+
+    accept_planning_round()
+    assert workflow(project, "confirm", confirmation("confirm-default", None))["complete"] is True
+    assert "review_id=goldfish_01" in (project / "spec.md").read_text(encoding="utf-8")
+
+    # A second passing round makes the default goldfish_02; an explicit id must survive it.
+    accept_planning_round()
+    assert workflow(project, "confirm", confirmation("confirm-explicit", "goldfish_01"))["complete"] is True
+    markers = [
+        line for line in (project / "spec.md").read_text(encoding="utf-8").splitlines()
+        if line.startswith("<!-- research-confirmation: kind=planning")
+    ]
+    assert "review_id=goldfish_01" in markers[-1]
+
+
+def test_a_planning_confirmation_without_a_round_asks_for_one(project: Path) -> None:
+    """The default reads a recorded round; with none, the refusal says what to run instead of naming a field."""
+    from workspace_workflows import workflow
+
+    (project / "planning.md").write_text(DRAFT, encoding="utf-8")
+    revision = json.loads((project / "project.json").read_text(encoding="utf-8"))["revision"]
+    planning = (project / "planning.md").read_text(encoding="utf-8")
+    request: dict[str, Any] = {
+        "id": "confirm-no-round", "expected_revision": revision, "kind": "planning",
+        "proposal_sha256": document_sha256(planning), "response": "yes", "source": "user reply",
+        "scope": "the plan", "tokens": {"planning": document_sha256(planning)},
+    }
+    with pytest.raises(WorkspaceError, match="run a planning Goldfish round first"):
+        workflow(project, "confirm", request)

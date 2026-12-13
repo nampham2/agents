@@ -14,7 +14,7 @@ import pytest
 import workspace_context as context
 import workspace_journal as journal
 import workspace_lib as lib
-from workspace_documents import append_record
+from workspace_documents import append_record, edit_document
 from workspace_operations import task_operation
 from workspace_session import _load_state, update_project_data
 from workspace_workflows import workflow
@@ -816,6 +816,39 @@ def test_tokens_and_corrupt_journal_guards(project: Path) -> None:
     lib.atomic_write_json(path, {"kind": "checks"})
     with pytest.raises(lib.WorkspaceError, match="own same-ID"):
         workflow(project, "recover", {"id": "operation", "apply": True})
+
+
+def test_write_result_returns_the_refreshed_tokens(project: Path) -> None:
+    """Every guarded write returns the token of what it wrote, and a conflict a ready retry payload."""
+    spec = project / "spec.md"
+    fill_spec(project)
+    (project / "planning.md").write_text("# Plan\n\nStatus: draft\n\nThe plan.\n", encoding="utf-8")
+    edited = edit_document(
+        project, "spec", expected_sha256=journal.snapshot(spec)[1], sections={SPEC_HEADING: "Edited body."}
+    )
+    assert edited["tokens"] == {"spec": journal.snapshot(spec)[1]}
+
+    opened = workflow(
+        project, "goldfish", request(project, operation="open", target="planning", stages=["comprehension", "combined"])
+    )
+    assert opened["tokens"] == {opened["document"]: journal.snapshot(project / (opened["document"] + ".md"))[1]}
+
+    planned(project)
+    code, stdout, _ = invoke(
+        ["append", str(project), "finding", "--task", "T01", "--body", "A gap.", "--entry-id", "f1"]
+    )
+    assert code == 0
+    assert json.loads(stdout)["tokens"] == {"notes": journal.snapshot(project / "tasks" / "T01.md")[1]}
+    code, stdout, _ = invoke(["append", str(project), "decision", "--body", "Keep it.", "--entry-id", "d1"])
+    assert code == 0
+    assert json.loads(stdout)["tokens"] == {"spec": journal.snapshot(spec)[1]}
+
+    current = journal.snapshot(spec)[1]
+    with pytest.raises(lib.WorkspaceConflict) as refused:
+        edit_document(project, "spec", expected_sha256="0" * 64, sections={SPEC_HEADING: "Stale."})
+    assert refused.value.retry == {"tokens": {"spec": current}, "request": {"--expected-sha256": current}}
+    message = str(refused.value)
+    assert json.loads(message[message.rindex('{"retry"') :]) == {"retry": refused.value.retry}
 
 
 def test_check_journal_conflicts_and_os_launch_error(project: Path) -> None:

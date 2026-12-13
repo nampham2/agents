@@ -32,10 +32,14 @@ def linked(repository: Path) -> Path:
 
 def test_a_conflict_message_carries_a_request_skeleton() -> None:
     nested = document_conflict_message("spec", "a" * 8, "b" * 8, Path("/p"))
-    assert nested.endswith('retry with {"tokens": {"spec": "bbbbbbbb"}}')
+    assert nested.endswith(
+        'retry with {"retry":{"tokens":{"spec":"bbbbbbbb"},"request":{"tokens":{"spec":"bbbbbbbb"}}}}'
+    )
     assert "expected token aaaaaaaa, found bbbbbbbb" in nested  # the head the invocation log keeps is unchanged
     flat = document_conflict_message("planning", "a", "b", Path("/p"), use="proposal_sha256")
-    assert flat.endswith('retry with {"proposal_sha256": "b"}')
+    assert flat.endswith(
+        'retry with {"retry":{"tokens":{"planning":"b"},"request":{"proposal_sha256":"b"}}}'
+    )
 
 
 def test_a_confirm_with_missing_fields_says_what_each_one_is(tmp_path: Path) -> None:
@@ -44,7 +48,7 @@ def test_a_confirm_with_missing_fields_says_what_each_one_is(tmp_path: Path) -> 
         workflow(project, "confirm", request(project, "confirm-bare"))
     message = str(refusal.value)
     assert "missing required field(s)" in message
-    assert "review_id is the identifier (A1, A2) written in planning.md" in message
+    assert "kind is requirements, planning or alignment" in message
     assert "response is the user's actual words" in message
 
 

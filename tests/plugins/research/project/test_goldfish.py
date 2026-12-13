@@ -224,6 +224,7 @@ def test_a_round_opens_with_a_marker_and_a_token(project: Path) -> None:
     assert opened["round"] == 1 and opened["document"] == "reviews/goldfish_01"
     text, token = snapshot(project / "reviews" / "goldfish_01.md")
     assert token == opened["token"]
+    assert opened["tokens"] == {opened["document"]: token}
     assert text.startswith("<!-- research-goldfish ")
     assert [(item.target, item.outcome, item.reviewed) for item in rounds(project)] == [
         ("planning", "open", opened["reviewed"]),

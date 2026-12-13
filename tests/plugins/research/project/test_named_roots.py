@@ -491,8 +491,8 @@ def test_a_named_root_code_task_owes_no_merge_request(tmp_path: Path) -> None:
     assert mr_gate_errors(tmp_path, {"tasks": []}, state) == ([], [])
     # The same file declared under `target` is refused, so the exemption is the root, not the code.
     under_target = {**state, "tasks": [{**code, "outputs": [{**NAMED_CODE, "root": "target"}]}]}
-    errors, _ = mr_gate_errors(tmp_path, {"tasks": []}, under_target)
-    assert any("has no merge request" in error for error in errors), errors
+    errors, warnings = mr_gate_errors(tmp_path, {"tasks": []}, under_target)
+    assert errors == [] and any("has no merge request" in item for item in warnings), warnings
 
 
 def test_a_diff_round_still_needs_a_recorded_worktree(tmp_path: Path) -> None:

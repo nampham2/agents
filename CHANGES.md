@@ -2,6 +2,32 @@
 
 ## Releases
 
+### 0.53.0 eight research-plugin follow-ups
+
+- `1FGJp6zN` A full gate run is allowed on a terminal code task after a merge-up, so the merge
+  record cannot rest on a run from before the merge-up; a `changed` run still needs a running task.
+- `3Cmxgq6f` Guarded writes return the refreshed `tokens` of the documents they wrote, and a
+  conflict carries a structured `retry` payload (the current token and the request skeleton) beside
+  its message, so a retry needs no second read.
+- `HzYIfgDC` `merged_head` keeps one meaning, the reviewed branch head; a squash merge's host
+  commit goes in the new `merged_commit` field, validated like it. The CLI field set, the schema
+  and `pull-requests.md` say which is which.
+- `0Sz5UgIl` The kept block is an excerpt, not a tail, in the CLI help and the docstrings;
+  `--tail-lines` keeps its name. `goldfish-review` step 7 says to waive before opening a round or to
+  close it first, as the open-round guard requires.
+- `P9aaWLPb` The planning confirmation's `review_id` defaults to the recorded planning round when
+  the caller omits it, and an explicit id wins; with no such round it refuses instead of naming an
+  id that cannot exist.
+- `41UExQh4` A missing merge request is a warning at planning, not a refusal, so a target task can
+  be planned before its branch and PR exist; `task start` keeps refusing without a recorded MR.
+- `6nibPRtU` Diff coverage reads every full tests command's coverage report, applies each report's
+  own `coverage_prefix` and unions them by path and line before counting, so a line one report
+  misses and another covers counts as covered.
+- `bDqHnCv1` The diff reviewer reads the diff text the coordinator renders into its brief and cites
+  the commit under review; prose only, no code change.
+- Compatibility: a merge record that names `merged_commit` is refused by an older plugin copy as
+  an unexpected field. Update every machine before recording a squash merge.
+
 ### 0.52.0 a guarded open round and head-and-tail output
 
 - `workflow goldfish open` refuses while the latest round of the same target and worktree is

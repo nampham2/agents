@@ -115,7 +115,6 @@ def confirm_request(
         "id": identity or f"schema-{next(IDS)}",
         "expected_revision": load_state(project)["revision"],
         "kind": variant.split("=", 1)[1],
-        "review_id": "A1",
         "response": "yes",
         "source": "user reply",
         "scope": "requirements and design",
@@ -124,6 +123,9 @@ def confirm_request(
         "tokens": tokens,
         **values,
     }
+    # A planning confirmation takes its id from the planning round, so the schema does not print one.
+    if "review_id" in keys:
+        supplied["review_id"] = "A1"
     assert set(supplied) - {"tokens"} == keys, (
         f"{variant}: schema prints {sorted(keys)}, request has {sorted(supplied)}"
     )
@@ -198,7 +200,14 @@ class TestConfirmContract:
         target.mkdir()
         project = make_project(tmp_path, target)
         fill_spec(project)
-        (project / "planning.md").write_text(PLANNING, encoding="utf-8")
+        planning = PLANNING
+        if kind == "planning":
+            # The planning confirmation defaults its id from a passing planning round.
+            planning = planning.replace("Status: draft", "Status: draft\n\nreview_id: goldfish_01")
+        (project / "planning.md").write_text(planning, encoding="utf-8")
+        if kind == "planning":
+            opened = open_round(project, "planning", stages=("combined",))
+            close(project, opened, reports=report(("combined",)))
         tokens = {"spec": token(project, "spec"), "planning": token(project, "planning")}
         if kind == "alignment":
             values = {"requirements_sha256": tokens["spec"], "planning_sha256": tokens["planning"]}

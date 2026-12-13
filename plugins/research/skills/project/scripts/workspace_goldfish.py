@@ -409,10 +409,13 @@ def open_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]"
     round_ = Round(number, target, worktree, commit is not None, reviewed, None, "open", stages, reaudit_of, delta_of)
     documents = _write(number, round_, f"# Goldfish round {number:02d}: {target}\n\nOpen. No report yet.")
     head = head_advisory(worktree_entry(state, worktree), reviewed) if commit is not None else []
+    document = round_name(number)
+    token = document_sha256(documents[document])
     result = {
         "round": number,
-        "document": round_name(number),
-        "token": document_sha256(documents[round_name(number)]),
+        "document": document,
+        "token": token,
+        "tokens": {document: token},
         "reviewed": reviewed,
         "reaudit_of": reaudit_of,
         "delta_of": delta_of,

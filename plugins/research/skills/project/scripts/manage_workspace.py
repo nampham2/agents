@@ -17,10 +17,12 @@ from workspace_doctor import run_doctor
 from workspace_documents import (
     FRICTION_KINDS,
     WHOLE_DOCUMENTS,
-    append_record,
     document_snapshot,
     edit_document,
     stage_lesson,
+)
+from workspace_documents import (
+    append_record_with_tokens as append_record,
 )
 from workspace_durability import context_view
 from workspace_evidence import evidence_entries
@@ -390,7 +392,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     record = subparsers.add_parser(
         "record-evidence",
-        help="Run a command and append its real exit code and output tail to evidence.md",
+        help="Run a command and append its real exit code and output excerpt to evidence.md",
         usage="research-project record-evidence <project-directory> (--task <id> | --step <name>) -- <command>",
         epilog=(
             "The command after '--' is executed verbatim with no shell. The separator is required: "
