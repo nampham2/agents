@@ -174,6 +174,7 @@ from workspace_session import (
     decision_state,
     mode_counter_values,
     prepare_update,
+    retitle_documents,
 )
 
 # Shortest reflection `finalize` accepts: enough for an outcome and a limitation, not a bare token.
@@ -2129,7 +2130,31 @@ def _dispatch(project: Path, action: str, request: dict[str, Any], state: dict[s
     built = built if built is not None else _build(project, action, request, state)
     for post in ACTION_POST_RULES.get(action, ()):
         built = post(project, state, request, built)
+    if action == "reconcile":
+        built = _retitle_reconcile(project, built)
     return built
+
+
+def _retitle_reconcile(project: Path, built: Built) -> Built:
+    """Re-render the H1 documents of a reconcile patch that changes the title.
+
+    Reconcile already holds `.project.lock`, so the title write takes the locked form. The
+    specification is retitled inside the journaled documents, because the journal owns that file;
+    the briefing is not a journal document and is written directly, its token reported beside the
+    result.
+    """
+    documents, patch, result = built
+    if not patch or "title" not in patch:
+        return built
+    from workspace_documents import _retitled  # function-local: workspace_documents imports workspace_session
+
+    title = patch["title"]
+    if "spec" in documents:
+        documents["spec"] = _retitled(documents["spec"], title)
+    changed = retitle_documents(project, title, names=("briefing.md",), locked=True)
+    if changed:
+        result["title_documents"] = changed
+    return documents, patch, result
 
 
 def _journaled_write(

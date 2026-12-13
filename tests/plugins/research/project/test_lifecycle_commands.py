@@ -418,6 +418,21 @@ def test_check_attempt_recovery(project: Path, mode: str) -> None:
         assert workflow(project, "verify", payload) == result
 
 
+def test_reconcile_rerenders_the_title_documents(project: Path) -> None:
+    briefing = project / "briefing.md"
+    briefing.write_text("# Lifecycle automation \u2014 briefing\n\n## Question\n\nWhy?\n", encoding="utf-8")
+    payload = request(
+        project, patch={"title": "Renamed"}, decision="Rename the project",
+        continuation={"next": "Continue under the new title"},
+    )
+    result = workflow(project, "reconcile", payload)
+    assert _load_state(project)["title"] == "Renamed"
+    assert (project / "spec.md").read_text(encoding="utf-8").startswith("# Renamed\n")
+    assert briefing.read_text(encoding="utf-8") == "# Renamed \u2014 briefing\n\n## Question\n\nWhy?\n"
+    assert result["title_documents"] == {"briefing.md": journal.snapshot(briefing)[1]}
+    assert result["tokens"]["spec"] == journal.snapshot(project / "spec.md")[1]
+
+
 def test_metadata_partial_recovery_and_landed_commit(project: Path) -> None:
     fill_spec(project)
     payload = request(

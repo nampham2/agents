@@ -2,8 +2,13 @@
 
 ## Releases
 
-### 0.54.0 two document-integrity guards
+### 0.54.0 memory-budget and document-integrity guards
 
+- `2026-12-13-011` item 18: a memory promotion whose pointer would push `MEMORY.md` past its
+  120-line or 12 KB budget is refused with `MemoryIndexBudgetError` before either the topic file or
+  the index is written, naming the budget and the current and candidate sizes. The closure replay
+  stops at that entry, reports it in `skipped` and leaves the journal entry for a later promotion
+  once the index has headroom.
 - `2026-12-13-011` item 19: `spec.md`'s H1 is the project title. A section edit (`--section` or
   `--sections-json`) refuses a key equal to it and says to change it with `update title`; a `title`
   update re-renders the first H1 line of `spec.md` and `briefing.md` (keeping the ` — briefing`

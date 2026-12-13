@@ -11,7 +11,15 @@ from unittest.mock import patch
 
 import manage_workspace
 import pytest
-from workspace_lib import WorkspaceError, allocate_project, atomic_write_json, record_evidence, validate_project
+from workspace_lib import (
+    WorkspaceError,
+    allocate_project,
+    atomic_write_json,
+    document_sha256,
+    read_text,
+    record_evidence,
+    validate_project,
+)
 from workspace_session import project_context, update_project, update_project_data
 
 from tests.conftest import REPO_ROOT, backdate_project
@@ -258,6 +266,29 @@ def test_a_title_update_leaves_an_already_matching_h1_alone(fixture: WorkspaceFi
     before = spec.read_bytes()
     change(fixture, {"title": "Test project"}, 0)
     assert spec.read_bytes() == before
+
+
+def test_a_title_update_returns_the_retitled_document_tokens(fixture: WorkspaceFixture) -> None:
+    spec, briefing = fixture.project_dir / "spec.md", fixture.project_dir / "briefing.md"
+    briefing.write_text("# Test project \u2014 briefing\n\n## Question\n\nUnchanged.\n", encoding="utf-8")
+    result = change(fixture, {"title": "Renamed"}, 0)
+    assert result["title_documents"] == {
+        name: document_sha256(read_text(path, preserve_newlines=True))
+        for name, path in (("spec.md", spec), ("briefing.md", briefing))
+    }
+
+
+def test_a_failed_title_rerender_leaves_the_update_retryable(fixture: WorkspaceFixture) -> None:
+    spec = fixture.project_dir / "spec.md"
+    before = spec.read_bytes()
+    with patch("workspace_documents.atomic_write_text", side_effect=OSError("no space left")):
+        with pytest.raises(WorkspaceError, match="cannot re-render the title"):
+            update_project_data(fixture.project_dir, {"title": "Renamed"}, expected_revision=0)
+    state = json.loads((fixture.project_dir / "project.json").read_text(encoding="utf-8"))
+    assert state["title"] == "Test project" and state["revision"] == 0
+    assert spec.read_bytes() == before
+    retried = update_project_data(fixture.project_dir, {"title": "Renamed"}, expected_revision=0)
+    assert retried["title"] == "Renamed" and spec.read_text(encoding="utf-8").startswith("# Renamed\n")
 
 
 def test_mapping_update_does_not_mutate_the_callers_patch(fixture: WorkspaceFixture) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -213,28 +214,47 @@ def _retitled(text: str, title: str) -> str:
     return text[:offset] + f"# {title}{suffix}{ending}" + text[end:]
 
 
-def rerender_title(project_dir: Path, *, lock_timeout: float = 5.0) -> dict[str, str]:
-    """Rewrite the level-1 title line of `spec.md` and `briefing.md` from the stored title.
+TITLE_DOCUMENTS = ("spec.md", "briefing.md")
 
-    Called after a `title` update commits, under the project lock. A document is rewritten only when
-    its first level-1 line differs from the stored title; a missing document is left alone. Returns
-    the new token of each changed document, keyed by file name.
+
+def rerender_title(
+    project_dir: Path,
+    title: str | None = None,
+    *,
+    names: Iterable[str] = TITLE_DOCUMENTS,
+    locked: bool = False,
+    lock_timeout: float = 5.0,
+) -> dict[str, str]:
+    """Rewrite the level-1 title line of each named document from `title`.
+
+    `title` defaults to the stored project title. `locked` says the caller already holds
+    `.project.lock`; the directory lock is not reentrant, so taking it again would time out. A
+    document is rewritten only when its first level-1 line differs; a missing document is left alone.
+    Returns the new token of each changed document, keyed by file name.
     """
     project_dir = project_dir.resolve()
+    if locked:
+        return _write_title_documents(project_dir, title, names)
+    with DirectoryLock(project_dir / ".project.lock", timeout=lock_timeout):
+        return _write_title_documents(project_dir, title, names)
+
+
+def _write_title_documents(project_dir: Path, title: str | None, names: Iterable[str]) -> dict[str, str]:
+    """Rewrite the H1 of each existing named document; the caller holds the project lock."""
+    if title is None:
+        title = load_json(project_dir / "project.json")["title"]
     changed: dict[str, str] = {}
     try:
-        with DirectoryLock(project_dir / ".project.lock", timeout=lock_timeout):
-            title = load_json(project_dir / "project.json")["title"]
-            for name in ("spec.md", "briefing.md"):
-                path = project_dir / name
-                if not path.exists():
-                    continue
-                text = read_text(path, preserve_newlines=True)
-                updated = _retitled(text, title)
-                if updated == text:
-                    continue
-                atomic_write_text(path, updated)
-                changed[name] = document_sha256(updated)
+        for name in names:
+            path = project_dir / name
+            if not path.exists():
+                continue
+            text = read_text(path, preserve_newlines=True)
+            updated = _retitled(text, title)
+            if updated == text:
+                continue
+            atomic_write_text(path, updated)
+            changed[name] = document_sha256(updated)
     except OSError as error:
         raise WorkspaceError(f"cannot re-render the title: {error}") from error
     return changed
