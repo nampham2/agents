@@ -432,6 +432,23 @@ def append_record(
     }
 
 
+def _check_record_body(body: str) -> None:
+    """Refuse a body that would break the record's Markdown structure or anchoring.
+
+    A level-1/2 heading reopens the document outline, and an inline backtick or `$` opens a code or
+    math span that swallows the entries after it. Fenced blocks are literal, so their content is kept.
+    """
+    if any(level <= 2 for level, _, _ in _headings(body)):
+        raise WorkspaceError("record body must not contain a level-1 or level-2 heading")
+    for _, line, fenced in _fence_scan(body):
+        if fenced:
+            continue
+        if "`" in line:
+            raise WorkspaceError("record body must not contain a bare backtick; put code in a fenced block")
+        if "$" in line:
+            raise WorkspaceError("record body must not contain a dollar sign; put it in a fenced block")
+
+
 def append_record_with_tokens(
     project_dir: Path,
     kind: str,
@@ -444,6 +461,7 @@ def append_record_with_tokens(
     pointer: str | None = None,
 ) -> dict[str, Any]:
     """`append_record` plus the refreshed token of the document it wrote, for the CLI result."""
+    _check_record_body(body)
     result = append_record(
         project_dir, kind, body, task_id=task_id, entry_id=entry_id, lock_timeout=lock_timeout,
         friction_kind=friction_kind, pointer=pointer,
