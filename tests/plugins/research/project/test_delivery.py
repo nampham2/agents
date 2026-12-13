@@ -1101,7 +1101,7 @@ class TestLocalOnly:
         declined = {**MERGE, "state": "declined", "method": None, "evidence": None}
         assert delivery_errors({**local, "merge": declined}, "w") == []
 
-    @pytest.mark.parametrize("head", ["abc", "A" * 40, "a" * 41, 5, None, ""])
+    @pytest.mark.parametrize("head", ["abc", "A" * 40, "a" * 41, 5, None, "", "a" * 40 + "\n"])
     def test_the_validator_refuses_a_malformed_merged_head(self, head: Any) -> None:
         local = {**entry(), "pr_exemption": self.LOCAL}
         assert any("merged_head" in p for p in delivery_errors({**local, "merge": {**MERGE, "merged_head": head}}, "w"))
@@ -1111,7 +1111,7 @@ class TestLocalOnly:
         local = {**entry(), "pr_exemption": self.LOCAL, "merge": declined}
         assert any("merged_head" in p for p in delivery_errors(local, "w"))
 
-    @pytest.mark.parametrize("commit", ["abc", "A" * 40, "a" * 41, 5, None, ""])
+    @pytest.mark.parametrize("commit", ["abc", "A" * 40, "a" * 41, 5, None, "", "a" * 40 + "\n"])
     def test_the_validator_refuses_a_malformed_merged_commit(self, commit: Any) -> None:
         local = {**entry(), "pr_exemption": self.LOCAL}
         problems = delivery_errors({**local, "merge": {**MERGE, "merged_commit": commit}}, "w")
@@ -1138,7 +1138,7 @@ class TestLocalOnly:
         op(recorded, linked, "merge", merge_state="merged", method="merge", evidence="abc1234", merged_head=None)
         assert "merged_head" not in entry_of(recorded)["merge"]
 
-    @pytest.mark.parametrize("head", ["abc", "A" * 40, "a" * 41, 5])
+    @pytest.mark.parametrize("head", ["abc", "A" * 40, "a" * 41, 5, "a" * 40 + "\n"])
     def test_a_malformed_merged_head_is_refused_before_storing(self, recorded: Path, linked: Path, head: Any) -> None:
         self.local(recorded, linked)
         refuse(recorded, linked, "merged_head must be a full lowercase hex commit", "merge",
@@ -1150,7 +1150,7 @@ class TestLocalOnly:
         op(recorded, linked, "merge", merge_state="declined")
         assert entry_of(recorded)["merge"]["state"] == "declined"
 
-    @pytest.mark.parametrize("commit", ["abc", "A" * 40, "a" * 41, 5])
+    @pytest.mark.parametrize("commit", ["abc", "A" * 40, "a" * 41, 5, "a" * 40 + "\n"])
     def test_a_malformed_merged_commit_is_refused_before_storing(
         self, recorded: Path, linked: Path, commit: Any
     ) -> None:
