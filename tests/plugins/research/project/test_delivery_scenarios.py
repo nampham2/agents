@@ -180,9 +180,9 @@ def test_local_planning_needs_no_merge_request(tmp_path: Path) -> None:
     assert mr_gate_errors(tmp_path, {"tasks": []}, candidate("local", entry())) == ([], [])
 
 
-def test_pr_planning_still_needs_a_merge_request(tmp_path: Path) -> None:
-    errors, _ = mr_gate_errors(tmp_path, {"tasks": []}, candidate("pr", entry()))
-    assert errors
+def test_pr_planning_warns_without_a_merge_request(tmp_path: Path) -> None:
+    errors, warnings = mr_gate_errors(tmp_path, {"tasks": []}, candidate("pr", entry()))
+    assert errors == [] and warnings
 
 
 # --- worktree_status --------------------------------------------------------------------------
@@ -430,8 +430,8 @@ def test_population_one_owes_every_delivery_record(monkeypatch: pytest.MonkeyPat
     assert len(start_findings(state)) == 1
     assert [fragment in finding for fragment, finding in zip(
         ("pull_request or pr_exemption", "release record"), closure_findings(state), strict=True)] == [True, True]
-    errors, _ = mr_gate_errors(Path("/p"), {"tasks": []}, state)
-    assert errors
+    errors, warnings = mr_gate_errors(Path("/p"), {"tasks": []}, state)
+    assert errors == [] and warnings
     assert workspace_context.worktree_status(population(1))["warnings"]
     assert len(removal_findings(bare, rules=delivery_rules(state))) == 2
     local = entry(pr_exemption={"reason": "local_only"})

@@ -942,7 +942,8 @@ def mr_gate_errors(
 
     It runs before the state validator, so every read is guarded and malformed JSON is the validator's to
     report. Only tasks that are new, or whose outputs or `depends_on` changed, are judged; an `authorize`
-    patch changes neither. Git unavailable gives a warning, never a refusal.
+    patch changes neither. Git unavailable gives a warning, never a refusal. A missing MR is a warning too:
+    no MR can exist before the task is planned, while `task start` keeps the refusal (`start_findings`).
     """
     from workspace_context import worktree_status
 
@@ -983,4 +984,4 @@ def mr_gate_errors(
         where = candidate["working_directory"]
     by_id = {task["id"]: task for task in tasks if isinstance(task.get("id"), str)}
     unprotected = [task["id"] for task in judged if not _has_external_ancestor(by_id, task)]
-    return ([no_merge_request_message(where, unprotected)] if unprotected else []), []
+    return [], ([no_merge_request_message(where, unprotected)] if unprotected else [])

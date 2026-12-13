@@ -401,35 +401,50 @@ class TestMergeRequestGate:
         update_project_data(project, {"status": "PLANNING"}, expected_revision=0)
         return 1
 
-    def refuse_everywhere(self, project: Path, patch: dict[str, Any]) -> None:
+    def warn_everywhere(self, project: Path, patch: dict[str, Any]) -> None:
         from workspace_workflows import preview, workflow
 
         revision = json.loads((project / "project.json").read_text(encoding="utf-8"))["revision"]
-        before = (project / "project.json").read_text(encoding="utf-8")
-        with pytest.raises(WorkspaceError, match=r"no merge request.*T01"):
-            update_project_data(project, patch, expected_revision=revision)
         result = preview(project, patch, revision)
-        assert result["valid"] is False
-        assert any("no merge request" in error and "T01" in error for error in result["errors"])
+        assert result["valid"] is True
+        assert any("no merge request" in item and "T01" in item for item in result["warnings"])
         from workspace_journal import snapshot
 
         names = [name for name in ("handoff", "spec") if (project / f"{name}.md").exists()]
         tokens = {name: snapshot(project / f"{name}.md")[1] for name in names}
-        with pytest.raises(WorkspaceError, match=r"no merge request.*T01"):
-            workflow(
-                project, "reconcile",
-                {"id": "reconcile-gate", "expected_revision": revision, "tokens": tokens, "patch": patch,
-                 "decision": "Plan the task", "continuation": {"next": "Plan the task"}},
-            )
-        assert (project / "project.json").read_text(encoding="utf-8") == before
+        reconciled = workflow(
+            project, "reconcile",
+            {"id": "reconcile-gate", "expected_revision": revision, "tokens": tokens, "patch": patch,
+             "decision": "Plan the task", "continuation": {"next": "Plan the task"}},
+        )
+        assert any("no merge request" in item and "T01" in item for item in reconciled["warnings"])
 
-    def test_a_target_task_without_an_mr_is_refused_at_all_three_sites(
+    def test_a_target_task_plans_without_an_mr_and_start_refuses(
+        self, tmp_path: Path, repository: Path, linked: Path, gated: None
+    ) -> None:
+        """41UExQh4: no MR can exist before planning, so planning warns; start still refuses."""
+        from workspace_operations import task_operation
+
+        from tests.plugins.research.project.test_worktrees import load_state
+
+        project = make_project(tmp_path, repository)
+        self.planning(project)
+        record(project, linked)
+        warnings: list[str] = []
+        update_project_data(
+            project, {"tasks": [self.writer()]}, expected_revision=load_state(project)["revision"], warnings=warnings
+        )
+        assert any("no merge request" in warning and "T01" in warning for warning in warnings), warnings
+        with pytest.raises(WorkspaceError, match=r"no merge request"):
+            task_operation(project, "start", "T01", expected_revision=load_state(project)["revision"])
+
+    def test_a_target_task_without_an_mr_warns_at_every_planning_site(
         self, tmp_path: Path, repository: Path, linked: Path, gated: None
     ) -> None:
         project = make_project(tmp_path, repository)
         revision = self.planning(project)
         record(project, linked)
-        self.refuse_everywhere(project, {"tasks": [self.writer()]})
+        self.warn_everywhere(project, {"tasks": [self.writer()]})
         assert revision == 1
 
     def test_a_recorded_exemption_or_mr_lets_the_plan_through(
@@ -544,8 +559,8 @@ class TestMergeRequestGate:
             "tasks": [first, second, third],
         }
         errors, warnings = mr_gate_errors(tmp_path, {"tasks": []}, state)
-        assert warnings == [] and len(errors) == 1
-        assert all(task in errors[0] for task in ("T01", "T02", "T03"))
+        assert errors == [] and len(warnings) == 1
+        assert all(task in warnings[0] for task in ("T01", "T02", "T03"))
 
 
 def test_planning_confirmation_defaults_its_review_id(
