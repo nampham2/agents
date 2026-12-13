@@ -235,6 +235,31 @@ def test_worker_context_preserves_pending_authorization_and_unsatisfied_dependen
         project_context(fixture.project_dir, task_id="T01", worker=True)
 
 
+def test_a_title_update_rewrites_only_the_h1_lines(fixture: WorkspaceFixture) -> None:
+    spec, briefing = fixture.project_dir / "spec.md", fixture.project_dir / "briefing.md"
+    briefing.write_text("# Test project \u2014 briefing\n\n## Question\n\nUnchanged.\n", encoding="utf-8")
+    before = spec.read_text(encoding="utf-8")
+    change(fixture, {"title": "Renamed"}, 0)
+    after = spec.read_text(encoding="utf-8")
+    assert after == "# Renamed" + before[before.index("\n"):]
+    assert briefing.read_text(encoding="utf-8") == "# Renamed \u2014 briefing\n\n## Question\n\nUnchanged.\n"
+
+
+def test_a_title_update_inserts_an_h1_when_there_is_none(fixture: WorkspaceFixture) -> None:
+    spec = fixture.project_dir / "spec.md"
+    spec.write_text("## Current specification\n\nProduce the output.\n", encoding="utf-8")
+    change(fixture, {"title": "Renamed"}, 0)
+    assert spec.read_text(encoding="utf-8") == "# Renamed\n## Current specification\n\nProduce the output.\n"
+
+
+def test_a_title_update_leaves_an_already_matching_h1_alone(fixture: WorkspaceFixture) -> None:
+    spec = fixture.project_dir / "spec.md"
+    spec.write_text("# Test project\n\n## Current specification\n\nProduce the output.\n", encoding="utf-8")
+    before = spec.read_bytes()
+    change(fixture, {"title": "Test project"}, 0)
+    assert spec.read_bytes() == before
+
+
 def test_mapping_update_does_not_mutate_the_callers_patch(fixture: WorkspaceFixture) -> None:
     changes = {"title": "New", "tasks": [task()]}
     original = json.loads(json.dumps(changes))

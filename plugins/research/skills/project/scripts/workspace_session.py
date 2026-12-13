@@ -73,12 +73,15 @@ def document_tokens(project_dir: Path) -> dict[str, str]:
     """Current token of each guarded document, for the write guards that ask for them.
 
     `missing` is the token of a document that does not exist, which is the value a write that creates
-    it supplies. The value equals `snapshot()` in workspace_journal.py, which compares it.
+    it supplies. The value equals `snapshot()` in workspace_journal.py, which compares it. Each task
+    notes file on disk adds a `tasks/T0n` token, whatever the task's status; an absent file is omitted.
     """
     tokens: dict[str, str] = {}
     for name in TOKEN_DOCUMENTS:
         path = document_token_path(project_dir, name)
         tokens[name] = document_sha256(read_text(path, preserve_newlines=True)) if path.exists() else "missing"
+    for path in sorted((project_dir / "tasks").glob("*.md")):
+        tokens[f"tasks/{path.stem}"] = document_sha256(read_text(path, preserve_newlines=True))
     return tokens
 
 
@@ -813,10 +816,15 @@ def update_project_data(
     """Apply a mapping patch without requiring the caller to create a temporary file."""
     project_dir = project_dir.resolve()
     state = prepare_update(_load_state(project_dir), patch)
-    return commit_state(
+    committed = commit_state(
         project_dir, state, expected_revision=expected_revision, lock_timeout=lock_timeout,
         warnings=warnings,
     )
+    if "title" in patch:
+        from workspace_documents import rerender_title  # function-local: it imports this module
+
+        rerender_title(project_dir, lock_timeout=lock_timeout)
+    return committed
 
 
 UPDATE_FIELDS = {"title", "status", "review", "cancellation_reason", "predecessor", "tasks"}

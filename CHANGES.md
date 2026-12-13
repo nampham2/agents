@@ -2,6 +2,16 @@
 
 ## Releases
 
+### 0.54.0 two document-integrity guards
+
+- `2026-12-13-011` item 19: `spec.md`'s H1 is the project title. A section edit (`--section` or
+  `--sections-json`) refuses a key equal to it and says to change it with `update title`; a `title`
+  update re-renders the first H1 line of `spec.md` and `briefing.md` (keeping the ` — briefing`
+  suffix) and inserts one when the document has none.
+- `2026-12-13-011` item 20: `context`'s token map lists each existing task notes file as `tasks/T0n`,
+  whatever the task's status; a task without notes is omitted. `TOKEN_DOCUMENTS` and the tokens a
+  guarded write checks are unchanged.
+
 ### 0.53.0 eight research-plugin follow-ups
 
 - `1FGJp6zN` A full gate run is allowed on a terminal code task after a merge-up, so the merge

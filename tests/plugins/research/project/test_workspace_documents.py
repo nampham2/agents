@@ -6,10 +6,15 @@ decision history. Fixtures use a temporary repository only to allocate a project
 
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
+import manage_workspace
 import pytest
+import workspace_documents as documents
 import workspace_goldfish as goldfish
 from workspace_documents import append_record, edit_document
 from workspace_journal import snapshot
@@ -193,6 +198,50 @@ def test_an_empty_body_is_refused_and_writes_nothing(project: Path) -> None:
     with pytest.raises(WorkspaceError, match="planning body must not be empty"):
         edit_planning(project, "  \n")
     assert (project / "planning.md").read_text(encoding="utf-8") == PLANNING_BODY
+
+
+@pytest.mark.parametrize(
+    "sections",
+    [
+        {"Worktree action": "New objective."},
+        {"Worktree action": "New objective.", HEADING: "A test objective."},
+    ],
+    ids=["only-the-title", "title-and-a-section"],
+)
+def test_the_h1_cannot_be_replaced_as_a_section(project: Path, sections: dict[str, str]) -> None:
+    token = snapshot(project / "spec.md")[1]
+    before = (project / "spec.md").read_bytes()
+    with pytest.raises(WorkspaceError, match="is the document's title; change it with update title"):
+        edit_document(project, "spec", expected_sha256=token, sections=sections)
+    assert (project / "spec.md").read_bytes() == before
+
+
+def run(*arguments: object) -> int:
+    with patch.object(sys, "argv", ["research-project", *[str(item) for item in arguments]]):
+        return manage_workspace.main()
+
+
+@pytest.mark.parametrize("option", ["--section", "--sections-json"])
+def test_the_cli_refuses_to_edit_the_title_as_a_section(
+    project: Path, tmp_path: Path, option: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both spellings of a section edit share the refusal, so both are checked at the CLI."""
+    token = snapshot(project / "spec.md")[1]
+    if option == "--section":
+        arguments: list[object] = [option, "Worktree action", "--body", "New objective."]
+    else:
+        sections = tmp_path / "sections.json"
+        sections.write_text(json.dumps({"Worktree action": "New objective."}), encoding="utf-8")
+        arguments = [option, sections]
+    assert run("edit", project, "spec", *arguments, "--expected-sha256", token) == 1
+    assert "is the document's title; change it with update title" in capsys.readouterr().err
+
+
+def test_a_failed_title_rerender_is_reported_as_a_workspace_error(project: Path) -> None:
+    (project / "spec.md").write_text("# Another title\n\nBody.\n", encoding="utf-8")
+    with patch.object(documents, "atomic_write_text", side_effect=OSError("no space left")):
+        with pytest.raises(WorkspaceError, match="cannot re-render the title"):
+            documents.rerender_title(project)
 
 
 def test_an_open_round_on_top_of_a_passing_one_does_not_hide_the_passing_one(project: Path) -> None:

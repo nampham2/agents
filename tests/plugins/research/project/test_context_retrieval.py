@@ -37,11 +37,11 @@ def test_context_returns_the_tokens_a_guarded_write_needs(workspace: WorkspaceFi
         "# Design\n\nStatus: draft\n", encoding="utf-8"
     )
     result = project_context(workspace.project_dir)
-    assert set(result["tokens"]) == set(TOKEN_DOCUMENTS)
-    for name, token in result["tokens"].items():
+    assert set(TOKEN_DOCUMENTS) <= set(result["tokens"])
+    for name in TOKEN_DOCUMENTS:
         path = document_token_path(workspace.project_dir, name)
         expected = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else "missing"
-        assert token == expected
+        assert result["tokens"][name] == expected
     assert result["tokens"]["handoff"] == "missing"
     # An edit out of band changes the token that the next read returns, and only for that document.
     (workspace.project_dir / "planning.md").write_text("# Planning\n\nStatus: agreed\n", encoding="utf-8")
@@ -56,6 +56,33 @@ def test_resume_returns_the_same_tokens_as_context(workspace: WorkspaceFixture) 
     bundle = resume_bundle(workspace.project_dir, {})
     for name in TOKEN_DOCUMENTS:
         assert bundle["documents"][name]["sha256"] == tokens[name]
+
+
+def test_task_notes_files_add_their_own_tokens(workspace: WorkspaceFixture) -> None:
+    """One `tasks/T0n` key per notes file on disk, whatever the task's status, and none when absent."""
+    tasks = workspace.project_dir / "tasks"
+    assert not [name for name in project_context(workspace.project_dir)["tokens"] if name.startswith("tasks/")]
+    (tasks / "T01.md").write_text("# Task T01 notes\n\nA finding.\n", encoding="utf-8")
+    (tasks / "T02.md").write_text("", encoding="utf-8")
+    tokens = project_context(workspace.project_dir)["tokens"]
+    # T01 is DONE in this fixture: a terminal task still lists the notes file it has.
+    assert tokens["tasks/T01"] == hashlib.sha256((tasks / "T01.md").read_bytes()).hexdigest()
+    assert tokens["tasks/T02"] == hashlib.sha256(b"").hexdigest()
+    (tasks / "T02.md").unlink()
+    assert "tasks/T02" not in project_context(workspace.project_dir)["tokens"]
+
+
+def test_a_task_notes_file_does_not_change_the_guarded_tokens(workspace: WorkspaceFixture) -> None:
+    """The six guarded documents keep their tokens; a notes file only adds a key."""
+    before = project_context(workspace.project_dir)["tokens"]
+    (workspace.project_dir / "tasks" / "T01.md").write_text("note\n", encoding="utf-8")
+    after = project_context(workspace.project_dir)["tokens"]
+    assert {name: after[name] for name in TOKEN_DOCUMENTS} == {name: before[name] for name in TOKEN_DOCUMENTS}
+
+
+def test_task_notes_stay_out_of_a_worker_projection(workspace: WorkspaceFixture) -> None:
+    (workspace.project_dir / "tasks" / "T01.md").write_text("note\n", encoding="utf-8")
+    assert "tokens" not in project_context(workspace.project_dir, task_id="T01", worker=True)
 
 
 def test_task_projections_carry_no_tokens(workspace: WorkspaceFixture) -> None:
