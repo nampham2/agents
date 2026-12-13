@@ -279,9 +279,10 @@ def edit_document(
             atomic_write_text(path, replacement)
     except OSError as error:
         raise WorkspaceError(f"cannot write {path}: {error}") from error
+    written = document_sha256(replacement)
     result = {
         "operation": "document.edit", "document": document, "path": str(path), "revision": state["revision"],
-        "previous_sha256": actual, "document_sha256": document_sha256(replacement),
+        "previous_sha256": actual, "document_sha256": written, "tokens": {document: written},
     }
     _add_edit_advice(result, project_dir, state, document, (current, replacement))
     return result
@@ -357,6 +358,26 @@ def append_record(
         "operation": f"{kind}.append", "entry_id": entry_id, "path": str(path), "anchor": entry_id,
         "document_sha256": document_sha256(replacement), "existing": False,
     }
+
+
+def append_record_with_tokens(
+    project_dir: Path,
+    kind: str,
+    body: str,
+    *,
+    task_id: str | None = None,
+    entry_id: str | None = None,
+    lock_timeout: float = 5.0,
+    friction_kind: str | None = None,
+    pointer: str | None = None,
+) -> dict[str, Any]:
+    """`append_record` plus the refreshed token of the document it wrote, for the CLI result."""
+    result = append_record(
+        project_dir, kind, body, task_id=task_id, entry_id=entry_id, lock_timeout=lock_timeout,
+        friction_kind=friction_kind, pointer=pointer,
+    )
+    document = {"decision": "spec", "finding": "notes", "friction": "friction"}[kind]
+    return {**result, "tokens": {document: result["document_sha256"]}}
 
 
 def _friction_body(body: str, friction_kind: str | None, pointer: str | None) -> str:

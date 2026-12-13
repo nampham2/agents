@@ -17,10 +17,12 @@ from workspace_doctor import run_doctor
 from workspace_documents import (
     FRICTION_KINDS,
     WHOLE_DOCUMENTS,
-    append_record,
     document_snapshot,
     edit_document,
     stage_lesson,
+)
+from workspace_documents import (
+    append_record_with_tokens as append_record,
 )
 from workspace_durability import context_view
 from workspace_evidence import evidence_entries

@@ -394,11 +394,43 @@ class WorkspaceError(RuntimeError):
 
 
 class WorkspaceConflict(WorkspaceError):
-    """Raised when a lock, a revision or a document token prevents a safe write."""
+    """Raised when a lock, a revision or a document token prevents a safe write.
+
+    `retry` is the ready payload for the next request when a guarded document refused the write:
+    the current token of each document and the request to send it in. It is None for every other
+    conflict (a lock, a revision, an entry ID).
+    """
+
+    retry: dict[str, Any] | None
+
+    def __init__(self, message: str, retry: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        carried = getattr(message, "retry", None)
+        self.retry = retry if retry is not None else carried
 
 
 class IndexNotRebuilt(WorkspaceError):
     """The write landed but the index rebuild failed: nothing is lost and nothing needs redoing."""
+
+
+class _ConflictMessage(str):
+    """A conflict message carrying the retry payload it ends with, so every raiser keeps it."""
+
+    retry: dict[str, Any]
+
+    def __new__(cls, text: str, retry: dict[str, Any]) -> "_ConflictMessage":
+        message = super().__new__(cls, text)
+        message.retry = retry
+        return message
+
+
+def _document_retry_payload(document: str, found: str, use: str | None = None) -> dict[str, Any]:
+    """The ready retry for a guarded-document conflict: the current tokens and the request to send."""
+    supply = use or f"tokens.{document}"
+    request = (
+        {"tokens": {supply.split(".", 1)[1]: found}} if supply.startswith("tokens.") else {supply: found}
+    )
+    return {"tokens": {document: found}, "request": request}
 
 
 def document_conflict_message(
@@ -416,18 +448,16 @@ def document_conflict_message(
     command that returns the current one. `use` is the field or flag that takes the token, and
     `prefix` replaces `document conflict` where a refusal is already known by another name.
     The document and both tokens come first: the invocation log keeps only the first 200 characters
-    of a refusal, and a retro groups conflicts by that head.
+    of a refusal, and a retro groups conflicts by that head. The message ends with the retry payload
+    as compact JSON, and carries the same payload for `WorkspaceConflict.retry`.
     """
     supply = use or f"tokens.{document}"
-    skeleton = (
-        '{"tokens": {"%s": "%s"}}' % (supply.split(".", 1)[1], found)
-        if supply.startswith("tokens.")
-        else '{"%s": "%s"}' % (supply, found)
-    )
-    return (
+    payload = _document_retry_payload(document, found, use)
+    return _ConflictMessage(
         f"{prefix}: {document}; expected token {expected}, found {found}; "
         f"run 'research-project context {project}' and supply {supply} as the current token; "
-        f"retry with {skeleton}"
+        f"retry with {json.dumps({'retry': payload}, separators=(',', ':'))}",
+        payload,
     )
 
 
