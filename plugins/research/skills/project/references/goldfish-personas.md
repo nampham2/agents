@@ -11,8 +11,9 @@ and evidence rules, and no dependency on the EGM skills, document standards or f
 Read only by reviewer subagents. A reviewer has no other context, so each prompt stands alone:
 the coordinator gives the reviewer this whole file, the persona name, the target's absolute path,
 the absolute paths of files the target links, and, for a re-audit or delta round, the previous
-round's document. For a diff it also gives the commit under review and the base branch. Nothing
-else.
+round's document. For a diff the coordinator also renders the diff text into the brief, with the
+commit under review and the base branch, and the reviewer reads that text and cites the commit
+under review in its findings. Nothing else.
 
 Persona names are the round's stage names: `comprehension`, `design-critic`, `zoom-out`,
 `readiness` (the Implementation readiness section) and `combined`. In a finding, `id` and `reviewer`
