@@ -12,7 +12,7 @@ edit stales the round.
    `worktree`, its recorded path) and `stages`. Keep `round`, `token`, `reviewed`; report_paths
    names one reviews/ file per stage. From round 5 (8 for diff) an advisory asks about
    accepted-residual: ask the user (lightweight: standing consent).
-2. Start one fresh agent per reviewer, isolated context; [task-workers.md](task-workers.md).
+2. Start one fresh agent per reviewer with isolated context; [task-workers.md](task-workers.md).
    Give each [goldfish-personas.md](goldfish-personas.md) whole, its persona, absolute paths to
    the target and its links; a diff brief carries the diff text. Write each returned report to its
    report_paths file. Write each rule once; fuzz before prose.
