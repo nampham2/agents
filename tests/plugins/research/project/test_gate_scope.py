@@ -774,6 +774,31 @@ class TestMergeRule:
         with pytest.raises(WorkspaceError, match="gate-scope"):
             self.rule(project, request)
 
+    def test_full_run_on_a_terminal_task_after_merge_up(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project, repo = scoped(tmp_path, monkeypatch)
+        covered_edit(repo, "alpha", "more")
+        finish(project, "T01", record=run_gates(project, "T01")["evidence"][0])
+        start(project, "T02")
+        covered_edit(repo, "beta", "extra")
+        finish(project, "T02", record=full_run(project, "T02")["evidence"][0])
+        assert [task["status"] for task in raw_state(project)["tasks"]] == ["DONE", "DONE"]
+        # The project branch commits its work, main moves on, and main is merged into the branch.
+        git(repo, "checkout", "-q", "-b", "work")
+        commit_all(repo, "project work")
+        git(repo, "checkout", "-q", "main")
+        (repo / "NOTES.md").write_text("main moved\n", encoding="utf-8")
+        commit_all(repo, "main moved")
+        git(repo, "checkout", "-q", "work")
+        git(repo, "merge", "-q", "--no-edit", "main")
+        request = self.merge()
+        with pytest.raises(WorkspaceError, match="gate-scope"):
+            self.rule(project, request)
+        assert "is DONE" in refused_text(lambda: run_gates(project, "T01"))
+        full_run(project, "T01")
+        assert self.rule(project, request) == request
+
     def test_other_worktree_operations_and_a_declined_merge_pass(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

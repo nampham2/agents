@@ -36,6 +36,7 @@ from workspace_fields import GATE_NO_REPOSITORY, GATE_REQUIRED_KINDS, GATE_WAIVE
 from workspace_journal import list_input, object_input, schema_input, string_input
 from workspace_lib import (
     GATE_COMMAND_FIELDS,
+    TERMINAL_TASK_STATUSES,
     DirectoryLock,
     ValidationReport,
     WorkspaceError,
@@ -2939,8 +2940,21 @@ def _scope_input(request: dict[str, Any]) -> "str | None":
     return str(request["scope"])
 
 
+def _run_status_error(task: dict[str, Any], scope: "str | None") -> "str | None":
+    """Why `gate-run` refuses `task` for `scope`; None when it may run.
+
+    A `changed` run needs a RUNNING task because it selects tests from the task's changes. A `full` run is
+    tree-wide, so a terminal code task may produce one: after a merge-up every task is terminal, and the merge
+    record still needs a passing full run on the merged tree.
+    """
+    status = task["status"]
+    if status == "RUNNING" or (scope == "full" and status in TERMINAL_TASK_STATUSES):
+        return None
+    return f"task {task['id']} is {status}; start it with `task start` before gate-run"
+
+
 def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float = 5.0) -> dict[str, Any]:
-    """`gate-run`: run the approved gates for a RUNNING task and record the result.
+    """`gate-run`: run the approved gates for a RUNNING task, or a full run on a terminal one, and record it.
 
     It builds one ordinary `verify` request under a fresh id and holds only a per-task lock, never
     `.project.lock`, while the commands run. The record and the finding it leaves are what the finish gate reads.
@@ -2959,8 +2973,9 @@ def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float
             "gates-not-approved: this project has no enabled gates; "
             "approve commands with `workflow <project-dir> gates`"
         )
-    if task["status"] != "RUNNING":
-        raise WorkspaceError(f"task {task_id} is {task['status']}; start it with `task start` before gate-run")
+    status_error = _run_status_error(task, scope)
+    if status_error:
+        raise WorkspaceError(status_error)
     if not is_code_task(task, named_roots=recorded_root_paths(state)):
         raise WorkspaceError(
             f"gates-not-code-task: task {task_id} is not a code task (a local_write task with a non-prose file in a "
