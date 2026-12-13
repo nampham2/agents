@@ -469,6 +469,32 @@ class TestThisRepositoryConfig:
         assert result["tests"]["cases"] == 1
 
 
+# --- diff coverage over every tests command --------------------------------------------------------------------
+
+
+def test_diff_coverage_reads_every_tests_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A changed line the first tests command misses and the second covers is covered, not missing."""
+    first = {"id": "first", "kind": "tests", "argv": [*PYTEST, "tests/test_alpha.py"]}
+    second = {"id": "second", "kind": "tests", "argv": [*PYTEST, "tests/test_beta.py"]}
+    project, repo = scoped(tmp_path, monkeypatch, [LINT, first, second])
+    edit(repo, "alpha.py", "\n\ndef one():\n    return 1\n\n\ndef two():\n    return 2\n")
+    test_alpha = repo / "tests/test_alpha.py"
+    test_alpha.write_text(
+        test_alpha.read_text(encoding="utf-8")
+        + "\n\ndef test_one():\n    from alpha import one\n\n    assert one() == 1\n",
+        encoding="utf-8",
+    )
+    test_beta = repo / "tests/test_beta.py"
+    test_beta.write_text(
+        test_beta.read_text(encoding="utf-8")
+        + "\n\ndef test_two():\n    from alpha import two\n\n    assert two() == 2\n",
+        encoding="utf-8",
+    )
+    result = run_gates(project)
+    assert result["passed"] is True, result["failures"]
+    assert result["diff_coverage"]["covered"] == result["diff_coverage"]["total"] > 0
+
+
 # --- the schema of the new keys --------------------------------------------------------------------------------
 
 

@@ -1906,7 +1906,7 @@ def coverage_prefix(argv: "list[str]") -> str:
     A command may name its project 2 ways, and each moves the working directory the coverage keys are
     written from: `--directory <dir>` and its `uv` short form `-C <dir>`. Nothing else moves it, and
     anything unrecognised falls back to the repository root, which is where the keys are written today.
-    Only the first `tests` command's report is read at all, so only that command's prefix applies.
+    Every full `tests` command's report is read, each with its own command's prefix.
 
     A `cd <dir> &&` inside a `shell -c '<script>'` token is deliberately not read: approval refuses a
     tests argv without its own `pytest` element, so such a command never reaches a gate run, and the
@@ -1939,56 +1939,122 @@ def _coverable(prefix: str, key: str) -> str:
     return f"{prefix}/{key}"
 
 
+def _measured_entries(repo: Path, report: dict[str, Any], prefix: str) -> dict[str, Any]:
+    """One report's file entries by repo-relative key, under the bare and the prefixed spelling.
+
+    A report written inside the directory the approved command chdirs into spells its keys without
+    that directory (project 2026-12-02-005). Both spellings are kept, so a key that already carries
+    the prefix -- or a report written at the root -- still matches, and a prefix can only add keys.
+    """
+    measured = {_report_key(repo, name): entry for name, entry in report["files"].items()}
+    return {**measured, **{_coverable(prefix, name): entry for name, entry in measured.items()}}
+
+
+def _source_changes(changes: list[FileChange]) -> list[FileChange]:
+    """The changed files diff coverage measures: source Python files that still exist."""
+    return [
+        change
+        for change in changes
+        if change.status != "deleted"
+        and not change.binary
+        and not change.gitlink
+        and change.path.endswith(".py")
+        and classify_file(change.path) == "source"
+    ]
+
+
+def _union_line_counts(
+    repo: Path, reports: "list[tuple[dict[str, Any], str]]", changes: list[FileChange]
+) -> "tuple[dict[str, set[int]], dict[str, set[int]]]":
+    """The executed and measured lines of each changed path, unioned over every report."""
+    executed: dict[str, set[int]] = {}
+    measured: dict[str, set[int]] = {}
+    for report, prefix in reports:
+        entries = _measured_entries(repo, report, prefix)
+        for change in _source_changes(changes):
+            entry = entries.get(change.path)
+            if entry is None:
+                continue
+            executed.setdefault(change.path, set()).update(entry["executed_lines"])
+            measured.setdefault(change.path, set()).update(entry["executed_lines"], entry["missing_lines"])
+    return executed, measured
+
+
+def _union_branch_counts(
+    repo: Path, reports: "list[tuple[dict[str, Any], str]]", changes: list[FileChange]
+) -> "tuple[set[tuple[str, int, int]], set[tuple[str, int, int]]]":
+    """The covered and the measured branch pairs of each changed path, unioned over every report."""
+    hit: set[tuple[str, int, int]] = set()
+    all_pairs: set[tuple[str, int, int]] = set()
+    for report, prefix in reports:
+        entries = _measured_entries(repo, report, prefix)
+        for change in _source_changes(changes):
+            entry = entries.get(change.path)
+            if entry is None:
+                continue
+            added = set(change.added)
+            for pairs, target in ((entry["executed_branches"], hit), (entry["missing_branches"], all_pairs)):
+                target.update(
+                    (change.path, pair[0], pair[1])
+                    for pair in pairs
+                    if isinstance(pair, list) and len(pair) >= 2 and pair[0] in added
+                )
+    return hit, all_pairs
+
+
+def _unmeasured_source(repo: Path, change: FileChange) -> bool:
+    """Whether a changed source file with added statements has no measured entry in any report."""
+    try:
+        statements = _statement_lines((repo / change.path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        statements = None
+    return statements is None or bool(statements & set(change.added))
+
+
+def diff_coverage_reports(
+    repo: Path, changes: list[FileChange], reports: "list[tuple[object, str]]"
+) -> dict[str, Any]:
+    """Covered and total changed executable lines and branches over `reports`, each with its own prefix.
+
+    Every readable report contributes to the union per changed path, so a line one report misses and
+    another covers is covered once. Branches count when their source line is a changed line. A malformed
+    report contributes its `coverage-format` failure and no lines. A changed `.py` source file with a
+    changed statement that no report measured is `coverage-missing`. No changed executable lines is zero
+    over zero.
+    """
+    failures: list[str] = []
+    readable: list[tuple[dict[str, Any], str]] = []
+    for report, prefix in reports:
+        problem = _coverage_format_problem(report)
+        if problem is not None:
+            failures.append(f"coverage-format: {problem}")
+            continue
+        assert isinstance(report, dict)
+        readable.append((report, prefix))
+    executed, measured = _union_line_counts(repo, readable, changes)
+    hit, all_pairs = _union_branch_counts(repo, readable, changes)
+    covered = total = 0
+    unmeasured: list[str] = []
+    for change in _source_changes(changes):
+        added = set(change.added)
+        if change.path not in measured:
+            if _unmeasured_source(repo, change):
+                unmeasured.append(change.path)
+            continue
+        covered += len(added & executed.get(change.path, set()))
+        total += len(added & measured[change.path])
+    covered += len(hit)
+    total += len(hit) + len(all_pairs - hit)
+    if unmeasured:
+        failures.append(f"coverage-missing: the run did not measure changed source file(s): {', '.join(unmeasured)}")
+    return {"covered": covered, "total": total, "failures": failures}
+
+
 def diff_coverage(
     repo: Path, changes: list[FileChange], report: object, prefix: str = ""
 ) -> dict[str, Any]:
-    """Covered and total changed executable lines and branches of the changed source files, with any failures.
-
-    Branches count when their source line is a changed line. A changed `.py` source file with a changed
-    statement that the run did not measure is `coverage-missing`; a report without branch data is
-    `coverage-format`. No changed executable lines is zero over zero.
-    """
-    problem = _coverage_format_problem(report)
-    if problem is not None:
-        return {"covered": 0, "total": 0, "failures": [f"coverage-format: {problem}"]}
-    assert isinstance(report, dict)
-    measured = {_report_key(repo, name): entry for name, entry in report["files"].items()}
-    # A report written inside the directory the approved command chdirs into spells its keys without
-    # that directory (project 2026-12-02-005). Both spellings are kept, so a key that already carries
-    # the prefix -- or a report written at the root -- still matches, and a prefix can only add keys.
-    prefixed = {_coverable(prefix, name): entry for name, entry in measured.items()}
-    covered = total = 0
-    unmeasured: list[str] = []
-    for change in changes:
-        if change.status == "deleted" or change.binary or change.gitlink or not change.path.endswith(".py"):
-            continue
-        if classify_file(change.path) != "source":
-            continue
-        added = set(change.added)
-        entry = measured.get(change.path)
-        if entry is None and prefix:
-            entry = prefixed.get(change.path)
-        if entry is None:
-            try:
-                statements = _statement_lines((repo / change.path).read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError):
-                statements = None
-            if statements is None or statements & added:
-                unmeasured.append(change.path)
-            continue
-        executed, missing = set(entry["executed_lines"]), set(entry["missing_lines"])
-        covered += len(added & executed)
-        total += len(added & (executed | missing))
-        for pairs, hit in ((entry["executed_branches"], 1), (entry["missing_branches"], 0)):
-            count = sum(1 for pair in pairs if isinstance(pair, list) and pair and pair[0] in added)
-            covered += hit * count
-            total += count
-    failures = (
-        [f"coverage-missing: the run did not measure changed source file(s): {', '.join(unmeasured)}"]
-        if unmeasured
-        else []
-    )
-    return {"covered": covered, "total": total, "failures": failures}
+    """`diff_coverage_reports` over one report, with its prefix."""
+    return diff_coverage_reports(repo, changes, [(report, prefix)])
 
 
 # --- touched-function complexity -------------------------------------------------------------------------------
@@ -2606,17 +2672,32 @@ def _junit_outcome(command: dict[str, Any], scratch: Path) -> "tuple[int, int, l
     return counts[0], counts[1], failures
 
 
-def _coverage_block(
-    repo: Path, command: dict[str, Any], scratch: Path, changes: list[FileChange]
+def _coverage_union(
+    repo: Path,
+    commands: list[dict[str, Any]],
+    outcomes: list[bool],
+    scratch: Path,
+    changes: list[FileChange],
+    scopes: "dict[str, str] | None" = None,
 ) -> "tuple[int, int, list[str]]":
-    """Diff coverage from the report one `full` tests command wrote: covered lines, total lines, failures."""
-    try:
-        report = json.loads((scratch / command["id"] / "coverage.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return 0, 0, [f"coverage-format: tests {command['id']} wrote no readable coverage report"]
-    measured = diff_coverage(repo, changes, report, coverage_prefix(command["argv"]))
+    """Diff coverage over every passed `full` tests command's report, each with its own prefix."""
+    ran = scopes or {}
+    reports: list[tuple[object, str]] = []
+    failures: list[str] = []
+    for index, command in enumerate(commands):
+        if command["kind"] != "tests" or not outcomes[index] or ran.get(command["id"], "full") != "full":
+            continue
+        try:
+            report: object = json.loads((scratch / command["id"] / "coverage.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            failures.append(f"coverage-format: tests {command['id']} wrote no readable coverage report")
+            continue
+        reports.append((report, coverage_prefix(command["argv"])))
+    if not reports:
+        return 0, 0, failures
+    measured = diff_coverage_reports(repo, changes, reports)
     covered, total = measured["covered"], measured["total"]
-    failures = list(measured["failures"])
+    failures += measured["failures"]
     if not failures and total and 100.0 * covered / total < DIFF_COVERAGE_FLOOR:
         failures.append(
             f"gate-failed: diff coverage {100.0 * covered / total:.1f}% ({covered} of {total}) is below "
@@ -2639,12 +2720,12 @@ def _measure_tests(
     measured only for a command that ran `full`; when the first tests command ran `changed` the note says so.
     """
     failures: list[str] = []
-    cases = files = covered = total = 0
+    cases = files = 0
     ran = scopes or {}
     indexes = [index for index, command in enumerate(commands) if command["kind"] == "tests"]
     if not indexes:
         return {"files": 0, "cases": 0}, 0, 0, "waived", failures
-    for position, index in enumerate(indexes):
+    for index in indexes:
         command = commands[index]
         if not outcomes[index]:
             continue
@@ -2652,9 +2733,8 @@ def _measure_tests(
         cases += counted
         files += counted_files
         failures += problems
-        if position == 0 and ran.get(command["id"], "full") == "full":
-            covered, total, problems = _coverage_block(repo, command, scratch, changes)
-            failures += problems
+    covered, total, problems = _coverage_union(repo, commands, outcomes, scratch, changes, scopes)
+    failures += problems
     note = CHANGED_NOT_MEASURED if ran.get(commands[indexes[0]]["id"], "full") == "changed" else None
     return (
         {"files": files, "cases": cases},
