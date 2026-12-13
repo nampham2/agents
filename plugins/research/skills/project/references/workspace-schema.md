@@ -370,11 +370,14 @@ Delivery records are optional fields of an entry, written only by the `pull_requ
   main and remote sources and says so in `notes`; `notes` also reports origin refs last fetched
   over a day ago. An `origin` with no default branch ref refuses, because main cannot be read.
 - `merge`: `state` (`merged` or `declined`), `method` (`squash`, `merge`, `rebase`; null if
-  declined), `evidence`, `source`, `response`, `recorded_at`, and an optional `merged_head` (a full
-  lowercase hex commit, 40 or 64 digits, only on a merged record). An optional `fix_commits`
-  lists the commits after the reviewed head (non-empty, full hex, needs `merged_head`); a gated
-  merge checks them by ancestry, other targets store them unchecked. A `pull_request` or a
-  `local_only` `pr_exemption` can hold a merge record under any target. `merged` needs the release
+  declined), `evidence`, `source`, `response`, `recorded_at`, and an optional `merged_head` (the
+  reviewed branch head: a full lowercase hex commit, 40 or 64 digits, only on a merged record).
+  An optional `merged_commit` is the host merge commit in the same shape (for a squash merge, the
+  commit on main); `merged_head` stays the reviewed head the gate compares. An optional
+  `fix_commits` lists the commits after the reviewed head (non-empty, full hex, needs
+  `merged_head`); a gated merge checks them by ancestry, other targets store them unchecked. A
+  `pull_request` or a `local_only` `pr_exemption` can hold a merge record under any target.
+  `merged` needs the release
   when a `version_line` exists. A merged record is final. `close` with `remove` needs a merged
   record when a `pull_request` exists, and a merged or declined record when a `local_only` exemption
   exists.

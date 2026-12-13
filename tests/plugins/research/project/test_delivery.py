@@ -391,6 +391,16 @@ class TestMerge:
     def test_a_merge_needs_a_pull_request(self, recorded: Path, linked: Path) -> None:
         refuse(recorded, linked, "no pull_request", "merge", merge_state="declined")
 
+    def test_squash_merge_records_branch_head_and_squash_commit(self, recorded: Path, linked: Path) -> None:
+        op(recorded, linked, "pull_request", host="github", url=URL, number=7)
+        branch_head, squash_commit = "a" * 40, "b" * 40
+        op(
+            recorded, linked, "merge", merge_state="merged", method="squash", evidence=squash_commit,
+            merged_head=branch_head, merged_commit=squash_commit,
+        )
+        merge = entry_of(recorded)["merge"]
+        assert (merge["merged_head"], merge["merged_commit"]) == (branch_head, squash_commit)
+
     def test_a_merge_needs_the_release_when_a_line_exists(self, recorded: Path, linked: Path) -> None:
         op(recorded, linked, "pull_request", host="github", url=URL, number=7)
         alpha(recorded, linked, 1)
@@ -1087,6 +1097,7 @@ class TestLocalOnly:
         assert delivery_errors({**local, "merge": MERGE}, "w") == []
         assert delivery_errors({**local, "merge": {**MERGE, "merged_head": self.HEAD}}, "w") == []
         assert delivery_errors({**local, "merge": {**MERGE, "merged_head": "b" * 64}}, "w") == []
+        assert delivery_errors({**local, "merge": {**MERGE, "merged_commit": self.HEAD}}, "w") == []
         declined = {**MERGE, "state": "declined", "method": None, "evidence": None}
         assert delivery_errors({**local, "merge": declined}, "w") == []
 
@@ -1099,6 +1110,17 @@ class TestLocalOnly:
         declined = {**MERGE, "state": "declined", "method": None, "evidence": None, "merged_head": self.HEAD}
         local = {**entry(), "pr_exemption": self.LOCAL, "merge": declined}
         assert any("merged_head" in p for p in delivery_errors(local, "w"))
+
+    @pytest.mark.parametrize("commit", ["abc", "A" * 40, "a" * 41, 5, None, ""])
+    def test_the_validator_refuses_a_malformed_merged_commit(self, commit: Any) -> None:
+        local = {**entry(), "pr_exemption": self.LOCAL}
+        problems = delivery_errors({**local, "merge": {**MERGE, "merged_commit": commit}}, "w")
+        assert any("merged_commit" in p for p in problems)
+
+    def test_the_validator_refuses_merged_commit_on_a_declined_record(self) -> None:
+        declined = {**MERGE, "state": "declined", "method": None, "evidence": None, "merged_commit": self.HEAD}
+        local = {**entry(), "pr_exemption": self.LOCAL, "merge": declined}
+        assert any("merged_commit" in p for p in delivery_errors(local, "w"))
 
     def test_a_no_remote_exemption_cannot_hold_a_merge(self) -> None:
         exempt_record = {"reason": "no_remote", "source": "user", "response": "none"}
@@ -1127,6 +1149,18 @@ class TestLocalOnly:
         refuse(recorded, linked, "merged_head", "merge", merge_state="declined", merged_head=self.HEAD)
         op(recorded, linked, "merge", merge_state="declined")
         assert entry_of(recorded)["merge"]["state"] == "declined"
+
+    @pytest.mark.parametrize("commit", ["abc", "A" * 40, "a" * 41, 5])
+    def test_a_malformed_merged_commit_is_refused_before_storing(
+        self, recorded: Path, linked: Path, commit: Any
+    ) -> None:
+        self.local(recorded, linked)
+        refuse(recorded, linked, "merged_commit must be a full lowercase hex commit", "merge",
+               merge_state="merged", method="merge", evidence="abc1234", merged_commit=commit)
+
+    def test_merged_commit_is_refused_on_a_declined_record(self, recorded: Path, linked: Path) -> None:
+        self.local(recorded, linked)
+        refuse(recorded, linked, "merged_commit", "merge", merge_state="declined", merged_commit=self.HEAD)
 
     def test_a_no_remote_worktree_has_nothing_to_merge(self, tmp_path: Path, repository: Path, linked: Path) -> None:
         project = make_project(tmp_path, repository)

@@ -208,7 +208,8 @@ FIELDS = {
     "worktree": {
         "operation", "kind", "role", "repository", "path", "branch", "name", "confirmation", "decision",
         "continuation", "host", "url", "number", "exempt", "files", "base", "base_moved", "alpha", "reason",
-        "version", "merge_state", "method", "evidence", "merged_head", "fix_commits", "replaces_exemption",
+        "version", "merge_state", "method", "evidence", "merged_head", "merged_commit", "fix_commits",
+        "replaces_exemption",
     },
 }
 # Derived, not listed twice: an action is a read action exactly when it has an input table.

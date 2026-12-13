@@ -358,6 +358,7 @@ def _merge(
     if isinstance(recorded, dict) and recorded.get("state") == "merged":
         raise WorkspaceError("the merge is already recorded; a merge is final")
     merged_head = _merged_head(request, state)
+    merged_commit = _merged_commit(request, state)
     fix_commits = _fix_commits(request, state, merged_head)
     method = evidence = None
     if state == "merged":
@@ -372,7 +373,9 @@ def _merge(
             gate("merge", entry)
     entry["merge"] = {
         "state": state, "method": method, "evidence": evidence, **confirmation, "recorded_at": now_iso(),
-        **{key: value for key, value in (("merged_head", merged_head), ("fix_commits", fix_commits)) if value},
+        **{key: value for key, value in (
+            ("merged_head", merged_head), ("merged_commit", merged_commit), ("fix_commits", fix_commits)
+        ) if value},
     }
 
 
@@ -385,6 +388,19 @@ def _merged_head(request: dict[str, Any], state: str) -> str | None:
         raise WorkspaceError("merged_head belongs to a merged record, not a declined one")
     if not isinstance(value, str) or not COMMIT_PATTERN.match(value):
         raise WorkspaceError("merged_head must be a full lowercase hex commit (40 or 64 digits)")
+    return value
+
+
+def _merged_commit(request: dict[str, Any], state: str) -> str | None:
+    """The host merge commit a merged record names, or None. For a squash merge this is the commit on main,
+    not the reviewed branch head: `merged_head` keeps the ancestry meaning the gate compares."""
+    value = request.get("merged_commit")
+    if value is None:
+        return None
+    if state != "merged":
+        raise WorkspaceError("merged_commit belongs to a merged record, not a declined one")
+    if not isinstance(value, str) or not COMMIT_PATTERN.match(value):
+        raise WorkspaceError("merged_commit must be a full lowercase hex commit (40 or 64 digits)")
     return value
 
 
@@ -700,9 +716,25 @@ def _replaced_errors(entry: dict[str, Any], label: str, name: str, needs: str) -
     return found
 
 
+def _merge_commit_errors(merge: dict[str, Any], label: str) -> list[str]:
+    """Shape errors of the optional commits of a merge record: each is a full hex commit on a merged record."""
+    problems: list[str] = []
+    for name in ("merged_head", "merged_commit"):
+        value = merge.get(name)
+        if name in merge and (
+            merge["state"] != "merged" or not isinstance(value, str) or not COMMIT_PATTERN.match(value)
+        ):
+            problems.append(
+                f"{label}.merge: {name} belongs to a merged record and is a full lowercase hex commit"
+            )
+    return problems
+
+
 def _merge_errors(entry: dict[str, Any], label: str) -> list[str]:
     fields = {"state", "method", "evidence", "source", "response", "recorded_at"}
-    problems = _object_errors(entry["merge"], f"{label}.merge", fields, frozenset({"merged_head", "fix_commits"}))
+    problems = _object_errors(
+        entry["merge"], f"{label}.merge", fields, frozenset({"merged_head", "merged_commit", "fix_commits"})
+    )
     if problems:
         return problems
     merge = entry["merge"]
@@ -711,11 +743,7 @@ def _merge_errors(entry: dict[str, Any], label: str) -> list[str]:
         problems.append(f"{label}.merge: needs state merged or declined, a timestamp and the user's words")
     if not needs_merge(entry):
         problems.append(f"{label}.merge: needs a pull_request or a local_only exemption")
-    head = merge.get("merged_head")
-    if "merged_head" in merge and (
-        merge["state"] != "merged" or not isinstance(head, str) or not COMMIT_PATTERN.match(head)
-    ):
-        problems.append(f"{label}.merge: merged_head belongs to a merged record and is a full lowercase hex commit")
+    problems += _merge_commit_errors(merge, label)
     if "fix_commits" in merge and not (
         merge["state"] == "merged" and "merged_head" in merge and is_fix_commit_list(merge["fix_commits"])
     ):
