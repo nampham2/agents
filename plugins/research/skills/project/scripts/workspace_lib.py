@@ -5372,7 +5372,7 @@ class ObservationResult:
 def _fence_for(text: str) -> str:
     """Return a backtick fence long enough to contain `text`.
 
-    A command or an output tail may itself contain a fence. CommonMark closes a fenced block on the
+    A command or an output excerpt may itself contain a fence. CommonMark closes a fenced block on the
     first line whose fence is at least as long as the opening one, so a three-backtick fence around
     text containing three backticks ends the block early and lets the rest of the entry render as
     prose. The fence has to be longer than anything inside it.
@@ -5791,7 +5791,7 @@ def record_evidence(
     The point of this function is that the recorded result cannot disagree with the run. Evidence
     written from recollection is how a project came to claim that `git log --follow` had reached
     pre-rename history when the command had in fact returned nothing. So the entry is composed from
-    the completed process: its real exit code, and a tail of its real output.
+    the completed process: its real exit code, and an excerpt of its real output.
 
     The command is executed exactly as given, with no shell, so nothing here can expand, quote, or
     compose it. A non-zero exit is still recorded — a failure is evidence too — but it is recorded
@@ -6069,7 +6069,7 @@ def record_evidence_result(
             f"{shlex.join(command)} exited 0. Record the passing run without --control, or make the check "
             "fail on the input the control describes."
         )
-    # c9: the full output is scanned here, before the tail is cut. A rewrite keeps the exit code and
+    # c9: the full output is scanned here, before the excerpt is cut. A rewrite keeps the exit code and
     # `passed`, so a finish cannot cite it; the warning is the summary a reader sees first.
     rewrite = (
         completed.returncode != 0

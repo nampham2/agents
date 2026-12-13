@@ -26,6 +26,6 @@ edit stales the round.
    Blocker or Major (design, diff) gives `reaudit-required`; `open` again: the one re-audit closes
    `accepted-residual` (needs `confirmation`) if it reports one. A `commit` round is pinned:
    fixed Blockers or Majors need an `artifact`.
-7. No fresh agent: `operation: waive` with `reason` and the user's `confirmation`; editorial
-   edits may add `reuses` ([durability.md](durability.md)).
+7. No fresh agent: `operation: waive` with `reason` and `confirmation`; waive or close first;
+   editorial edits add `reuses` ([durability.md](durability.md)).
 8. Lightweight rules: [lightweight.md](lightweight.md).
