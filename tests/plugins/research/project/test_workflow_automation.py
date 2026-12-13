@@ -452,12 +452,20 @@ def test_handoff_guarded_replacement_pagination_and_cli_errors(project: Path) ->
         "edit", str(project), "handoff", "--body", "  ", "--expected-sha256", token,
     ])[0] == 1
     assert invoke(["read", str(project), "handoff", "--section", "Next"])[0] == 1
+    updated = "# Handoff\n\nUpdated.\n"
+    code, _, err = invoke([
+        "edit", str(project), "handoff", "--body", updated, "--expected-sha256", token,
+    ])
+    assert code == 1
+    assert f"from {len(body)} to {len(updated)}" in err
+    assert "--force" in err
+    assert (project / "handoff.md").read_text() == body
     code, output, _ = invoke([
-        "edit", str(project), "handoff", "--body", "# Handoff\n\nUpdated.", "--expected-sha256", token,
+        "edit", str(project), "handoff", "--body", updated, "--expected-sha256", token, "--force",
     ])
     assert code == 0
     assert json.loads(output)["previous_sha256"] == token
-    assert document_snapshot(project, "handoff")["text"] == "# Handoff\n\nUpdated.\n"
+    assert document_snapshot(project, "handoff")["text"] == updated
 
 
 def test_handoff_cannot_release_executor_ownership(project: Path) -> None:
