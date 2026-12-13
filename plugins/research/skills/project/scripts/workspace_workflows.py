@@ -2130,8 +2130,6 @@ def _dispatch(project: Path, action: str, request: dict[str, Any], state: dict[s
     built = built if built is not None else _build(project, action, request, state)
     for post in ACTION_POST_RULES.get(action, ()):
         built = post(project, state, request, built)
-    if action == "reconcile":
-        built = _retitle_reconcile(project, built)
     return built
 
 
@@ -2474,7 +2472,10 @@ def _write_workflow(project: Path, action: str, request: dict[str, Any]) -> dict
         note(task=request["task"])
     if action == "goldfish" and request.get("operation") in OPERATIONS:
         note(operation=request["operation"])
-    return run_operation(project, action, request, lambda state: _dispatch(project, action, request, state))
+    after_guards = (lambda built: _retitle_reconcile(project, built)) if action == "reconcile" else None
+    return run_operation(
+        project, action, request, lambda state: _dispatch(project, action, request, state), after_guards
+    )
 
 
 def _resume_workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, Any]:

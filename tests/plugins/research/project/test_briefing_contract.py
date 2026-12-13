@@ -21,15 +21,21 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 import validate_workspace
+import workspace_journal as journal
+import workspace_lib as lib
 from workspace_lib import (
     BRIEFING_CANONICAL_SECTIONS,
     BRIEFING_PLACEHOLDER_PREFIX,
     BRIEFING_SECTION_PROMPTS,
+    WorkspaceError,
     allocate_project,
     briefing_section_warnings,
     validate_v4_state,
 )
+from workspace_session import _load_state
+from workspace_workflows import workflow
 
 CANONICAL_BRIEFING = "# Title — briefing\n\n" + "".join(
     f"## {canonical}\n\nWritten.\n\n" for canonical, _ in BRIEFING_CANONICAL_SECTIONS
@@ -244,6 +250,47 @@ class BriefingValidationTests(unittest.TestCase):
         (self.project_dir / "project.json").write_text(json.dumps(state), encoding="utf-8")
         with patch.object(sys, "argv", ["validate", str(self.project_dir)]):
             self.assertEqual(validate_workspace.main(), 0)
+
+
+def _reconcilable(tmp_path: Path) -> Path:
+    target = tmp_path / "target"
+    target.mkdir()
+    project = allocate_project(
+        tmp_path / "ws", title="Briefing demo", working_directory=target, create_root=True, briefing=True
+    )
+    (project / "briefing.md").write_text("# Briefing demo \u2014 briefing\n\n## Question\n\nWhy?\n", encoding="utf-8")
+    return project
+
+
+def _reconcile_request(project: Path, **fields: Any) -> dict[str, Any]:
+    tokens = {path.relative_to(project).as_posix()[:-3]: journal.snapshot(path)[1] for path in project.rglob("*.md")}
+    return {
+        "id": "operation",
+        "expected_revision": _load_state(project)["revision"],
+        "tokens": tokens,
+        "patch": {"title": "Renamed"},
+        "decision": "Rename the project",
+        "continuation": {"next": "Continue under the new title"},
+        **fields,
+    }
+
+
+def test_a_reconcile_refused_for_a_stale_spec_token_leaves_the_briefing_h1(tmp_path: Path) -> None:
+    project = _reconcilable(tmp_path)
+    before = (project / "briefing.md").read_text(encoding="utf-8")
+    payload = _reconcile_request(project, tokens={"spec": "0" * 64})
+    with pytest.raises(WorkspaceError, match="spec"):
+        workflow(project, "reconcile", payload)
+    assert (project / "briefing.md").read_text(encoding="utf-8") == before
+
+
+def test_a_reconcile_refused_by_a_gate_leaves_the_briefing_h1(tmp_path: Path) -> None:
+    project = _reconcilable(tmp_path)
+    before = (project / "briefing.md").read_text(encoding="utf-8")
+    with patch.object(lib, "transition_gate_errors", return_value=(["gate refused"], [])):
+        with pytest.raises(WorkspaceError, match="gate refused"):
+            workflow(project, "reconcile", _reconcile_request(project))
+    assert (project / "briefing.md").read_text(encoding="utf-8") == before
 
 
 if __name__ == "__main__":  # pragma: no cover
