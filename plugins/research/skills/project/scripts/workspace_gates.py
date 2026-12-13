@@ -2679,8 +2679,11 @@ def _coverage_union(
     scratch: Path,
     changes: list[FileChange],
     scopes: "dict[str, str] | None" = None,
-) -> "tuple[int, int, list[str]]":
-    """Diff coverage over every passed `full` tests command's report, each with its own prefix."""
+) -> "_CoverageUnion":
+    """Diff coverage over every passed `full` tests command's report, each with its own prefix.
+
+    `report_read` is True when at least one coverage report was read.
+    """
     ran = scopes or {}
     reports: list[tuple[object, str]] = []
     failures: list[str] = []
@@ -2694,7 +2697,7 @@ def _coverage_union(
             continue
         reports.append((report, coverage_prefix(command["argv"])))
     if not reports:
-        return 0, 0, failures
+        return _CoverageUnion(0, 0, failures, False)
     measured = diff_coverage_reports(repo, changes, reports)
     covered, total = measured["covered"], measured["total"]
     failures += measured["failures"]
@@ -2703,7 +2706,7 @@ def _coverage_union(
             f"gate-failed: diff coverage {100.0 * covered / total:.1f}% ({covered} of {total}) is below "
             f"{DIFF_COVERAGE_FLOOR:g}%"
         )
-    return covered, total, failures
+    return _CoverageUnion(covered, total, failures, True)
 
 
 def _measure_tests(
@@ -2717,7 +2720,8 @@ def _measure_tests(
     """Test counts and diff coverage from the reports the tests commands wrote; the failures they imply.
 
     `scopes` maps a command id to the scope it ran at (no entry means `full`). Coverage and the line floor are
-    measured only for a command that ran `full`; when the first tests command ran `changed` the note says so.
+    measured only for a command that ran `full`; the note says so only when a tests command ran `changed` and no
+    coverage report was read.
     """
     failures: list[str] = []
     cases = files = 0
@@ -2733,9 +2737,10 @@ def _measure_tests(
         cases += counted
         files += counted_files
         failures += problems
-    covered, total, problems = _coverage_union(repo, commands, outcomes, scratch, changes, scopes)
+    covered, total, problems, report_read = _coverage_union(repo, commands, outcomes, scratch, changes, scopes)
     failures += problems
-    note = CHANGED_NOT_MEASURED if ran.get(commands[indexes[0]]["id"], "full") == "changed" else None
+    changed_ran = any(ran.get(commands[index]["id"], "full") == "changed" for index in indexes)
+    note = CHANGED_NOT_MEASURED if changed_ran and not report_read else None
     return (
         {"files": files, "cases": cases},
         covered,
@@ -2743,6 +2748,15 @@ def _measure_tests(
         note,
         [*failures, *_floor_failures(repo, commands, outcomes, scratch, scopes)],
     )
+
+
+class _CoverageUnion(NamedTuple):
+    """Diff coverage over the tests commands' reports, and whether at least one report was read."""
+
+    covered: int
+    total: int
+    problems: list[str]
+    report_read: bool
 
 
 class _ScopePlan(NamedTuple):

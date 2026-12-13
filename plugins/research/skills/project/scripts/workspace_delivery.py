@@ -386,7 +386,7 @@ def _merged_head(request: dict[str, Any], state: str) -> str | None:
         return None
     if state != "merged":
         raise WorkspaceError("merged_head belongs to a merged record, not a declined one")
-    if not isinstance(value, str) or not COMMIT_PATTERN.match(value):
+    if not isinstance(value, str) or not COMMIT_PATTERN.fullmatch(value):
         raise WorkspaceError("merged_head must be a full lowercase hex commit (40 or 64 digits)")
     return value
 
@@ -399,7 +399,7 @@ def _merged_commit(request: dict[str, Any], state: str) -> str | None:
         return None
     if state != "merged":
         raise WorkspaceError("merged_commit belongs to a merged record, not a declined one")
-    if not isinstance(value, str) or not COMMIT_PATTERN.match(value):
+    if not isinstance(value, str) or not COMMIT_PATTERN.fullmatch(value):
         raise WorkspaceError("merged_commit must be a full lowercase hex commit (40 or 64 digits)")
     return value
 
@@ -722,7 +722,7 @@ def _merge_commit_errors(merge: dict[str, Any], label: str) -> list[str]:
     for name in ("merged_head", "merged_commit"):
         value = merge.get(name)
         if name in merge and (
-            merge["state"] != "merged" or not isinstance(value, str) or not COMMIT_PATTERN.match(value)
+            merge["state"] != "merged" or not isinstance(value, str) or not COMMIT_PATTERN.fullmatch(value)
         ):
             problems.append(
                 f"{label}.merge: {name} belongs to a merged record and is a full lowercase hex commit"
