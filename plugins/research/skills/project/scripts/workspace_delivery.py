@@ -512,8 +512,8 @@ KEY_HINTS = {
 CONFIRM_HINTS = {
     "kind": "kind is requirements, planning or alignment",
     "review_id": (
-        "review_id is the identifier (A1, A2) written in planning.md; for planning it defaults to "
-        "the latest passing planning round's id"
+        "review_id is the Goldfish round id (goldfish_NN) recorded in planning.md; for planning it "
+        "defaults to the latest passing planning round's id"
     ),
     "response": "response is the user's actual words",
     "source": "source says where the user answered",

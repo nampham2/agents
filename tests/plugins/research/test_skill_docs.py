@@ -501,6 +501,9 @@ class ReviewIdAndWorktreeBaseWordingTests(unittest.TestCase):
     def test_the_planning_confirmation_defaults_to_the_round_id_or_takes_one(self) -> None:
         hint = CONFIRM_HINTS["review_id"]
         text = self.flat("planning-review.md")
+        self.assertIn("Goldfish round id", hint)
+        self.assertIn("goldfish_NN", hint)
+        self.assertNotIn("A1, A2", hint)
         self.assertIn("for planning it defaults to the latest passing planning round's id", hint)
         self.assertIn("defaults to the latest passing planning round's id", text)
         self.assertIn("an explicit id wins", text)
