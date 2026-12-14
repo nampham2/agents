@@ -13,16 +13,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import workspace_gates
 from workspace_context import compact_context, infer_stop_reason, next_hint, start_project
 from workspace_documents import append_record
-from workspace_durability import crash_loops, durability_view, durable_move
+from workspace_durability import _outside_write_findings, _task_base, crash_loops, durability_view, durable_move
 from workspace_invocations import INVOCATIONS_FILENAME
-from workspace_lib import WorkspaceError
+from workspace_lib import WorkspaceError, now_iso, task_start_bases
 from workspace_session import _load_state, next_move, validated_project_context
 from workspace_workflows import workflow
 
+from tests.plugins.research.project.test_coordinator_gate import _finish, _worker
 from tests.plugins.research.project.test_durability_effects import lines, make_running, manage
+from tests.plugins.research.project.test_finish_checkpoint import _repo_task
 from tests.plugins.research.project.test_lifecycle_commands import request
+from tests.plugins.research.project.test_packets import _set
 
 PAST = "2020-01-01T00:00:00+00:00"
 FUTURE = "2099-01-01T00:00:00+00:00"
@@ -287,3 +291,71 @@ def test_any_one_worker_key_marks_a_resume_as_a_worker_packet(
         assert manage("workflow", project, "resume", path) == 0
     capsys.readouterr()
     assert [line.get("worker_packet") for line in lines(project)] == [True, None]
+
+
+def test_a_pre_existing_untracked_file_is_not_an_outside_write(tmp_path: Path) -> None:
+    """A path the recorded base already lists as changed is not attributed to the task."""
+    project, repo = _repo_task(tmp_path)
+    stale = repo / "pre-existing.txt"
+    stale.write_text("dirty before the assignment\n", encoding="utf-8")
+    head = workspace_gates._head_of_root(repo)
+    _set(
+        project, "T02",
+        start_bases=[{"path": str(repo), "commit": head, "changed": ["pre-existing.txt"]}],
+    )
+    _worker(project, "T02", "completed")
+    (repo / "one.txt").write_text("changed\n", encoding="utf-8")
+    assert _finish(project, "T02")["changed_tasks"] == [{"id": "T02", "status": "DONE"}]
+
+
+def test_a_malformed_assignment_start_is_ignored(tmp_path: Path) -> None:
+    """A bad assignment_started_at falls back to started_at instead of raising."""
+    project, repo = _repo_task(tmp_path)
+    state = _load_state(project)
+    task = next(item for item in state["tasks"] if item["id"] == "T02")
+    task["started_at"] = "2099-01-01T00:00:00+00:00"
+    fallback = workspace_gates._start_commit(repo, task["started_at"])
+    assert fallback
+    for bad in ("not-a-time", 42, {"at": "2020-01-01T00:00:00+00:00"}, None):
+        task["assignment_started_at"] = bad
+        assert _task_base(state, task, repo) == fallback
+
+
+def test_start_bases_skips_an_unwritten_worktree_and_one_without_a_commit(tmp_path: Path) -> None:
+    """Only a worktree the task writes in, with a readable HEAD, gets an entry."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    state: dict[str, Any] = {
+        "working_directory": str(plain),
+        "worktrees": [
+            {"repository": str(plain), "path": str(plain), "kind": "existing", "role": "target", "status": "active"}
+        ],
+    }
+    task: dict[str, Any] = {"id": "T01", "outputs": [{"root": "workspace", "path": "notes.md", "required": True}]}
+    assert task_start_bases(state, task) == []
+    task["outputs"] = [{"root": "target", "path": "one.txt", "required": True}]
+    assert task_start_bases(state, task) == []
+
+
+def test_a_recorded_commit_no_longer_in_the_history_falls_back(tmp_path: Path) -> None:
+    """A rewritten history removes the recorded commit: the check falls back to started_at."""
+    project, repo = _repo_task(tmp_path)
+    state = _load_state(project)
+    task = next(item for item in state["tasks"] if item["id"] == "T02")
+    task["started_at"] = "2099-01-01T00:00:00+00:00"
+    task.pop("assignment_started_at", None)
+    task["start_bases"] = [{"path": str(repo), "commit": "0" * 40, "changed": []}]
+    assert _task_base(state, task, repo) == workspace_gates._start_commit(repo, task["started_at"])
+
+
+def test_a_stale_recorded_change_list_does_not_hide_an_outside_write(tmp_path: Path) -> None:
+    """A rewritten history leaves the old `changed` list stale: it hides nothing once its commit is gone."""
+    project, repo = _repo_task(tmp_path)
+    state = _load_state(project)
+    task = next(item for item in state["tasks"] if item["id"] == "T02")
+    task["started_at"] = now_iso()
+    task.pop("assignment_started_at", None)
+    task["start_bases"] = [{"path": str(repo), "commit": "0" * 40, "changed": ["other.txt"]}]
+    (repo / "other.txt").write_text("outside\n", encoding="utf-8")
+    findings = _outside_write_findings(state, task)
+    assert any("other.txt" in finding for finding in findings)

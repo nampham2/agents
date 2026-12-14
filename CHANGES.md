@@ -2,6 +2,24 @@
 
 ## Releases
 
+### 0.56.0 follow-up herd: guard residuals, the launcher's copy and the redis runbook
+
+- uNyHNs4i: `_entry`'s final record body passes the shared record-body check; the `review_id` hint
+  names the Goldfish round id (`goldfish_NN`) as `planning-review.md` does; and the briefing retitle
+  runs under the project lock, reporting its own `retitle_error` instead of an incomplete journal.
+- 3Dd9FvWw: `task start` records `start_bases` (per worktree: its HEAD and the paths already
+  changed), refreshed on every block-and-resume; the write-scope check bases on it (falling back to
+  `started_at`, then `gates.base_commit`), names the owning task, and reads the recorded change
+  list only while its commit is the base.
+- h2VULMnP: the ALIGNING resume advice in lightweight mode names the standing-consent path
+  (`workflow confirm` under the opt-in) and still stops until the agreement is recorded.
+- LWBhf3mA: `research-project` runs the plugin copy in the project's recorded `target` worktree when
+  it is executable, so a project's own gate fix is used in its run; otherwise it uses the copy
+  beside the launcher and says which on stderr.
+- maw2cnW0: the redis change block in `home-lab`'s `data-guests.md` is corrected (root and guest
+  named, rewrite first, keep and close variants, vault row, before/after checks), with its quoted
+  reads recorded under `artifacts/redis-reads.md`.
+
 ### 0.55.0 follow-up herd: guards, gate scope and documents
 
 - `2026-12-13-018` qUL3TbeX: `gate-run` keeps an addopts-declared `--cov=<dir>` scope instead of widening it with `--cov=.`.

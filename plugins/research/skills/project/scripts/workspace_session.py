@@ -26,6 +26,7 @@ from workspace_lib import (
     document_sha256,
     load_json,
     modes_enabled,
+    now_iso,
     option_keys,
     planning_path,
     project_mode,
@@ -34,6 +35,8 @@ from workspace_lib import (
     tags_of,
     task_durable_enabled,
     task_packets_enabled,
+    task_stamps_enabled,
+    task_start_bases,
     validate_project,
     validate_v3_state,
     validate_v4_state,
@@ -664,6 +667,25 @@ def next_move(state: dict[str, Any]) -> dict[str, Any]:
     return move
 
 
+def _aligning_move(state: dict[str, Any]) -> dict[str, Any]:
+    """The ALIGNING advice: the user's agreement, or the standing consent that answers it in lightweight mode."""
+    if project_mode(state) == "lightweight":
+        record = state.get("opt_in")
+        opt_in = record.get("id") if isinstance(record, dict) else None
+        return {
+            "continue": None, "stop_reason": "user-decision",
+            "move_detail": (
+                "lightweight mode: record the requirements, planning and alignment confirmations with "
+                f"'workflow confirm' under the standing consent (opt-in {opt_in}), which answers the agreement; "
+                "the move continues once they are recorded"
+            ),
+        }
+    return {
+        "continue": None, "stop_reason": "user-decision",
+        "move_detail": "requirements and design need the user's agreement before planning",
+    }
+
+
 def _base_move(state: dict[str, Any]) -> dict[str, Any]:
     """The move from the task graph and the closure steps alone."""
     tasks = state["tasks"]
@@ -671,10 +693,7 @@ def _base_move(state: dict[str, Any]) -> dict[str, Any]:
     if status in ("DONE", "CANCELLED"):
         return {"continue": None, "stop_reason": "closed", "move_detail": f"the project is {status}"}
     if status == "ALIGNING":
-        return {
-            "continue": None, "stop_reason": "user-decision",
-            "move_detail": "requirements and design need the user's agreement before planning",
-        }
+        return _aligning_move(state)
     running = [task["id"] for task in tasks if task["status"] == "RUNNING"]
     if running:
         return {"continue": running[0], "stop_reason": None, "move_detail": f"{running[0]} is running; keep working it"}
@@ -951,8 +970,18 @@ def _merge_task_changes(
         seen.add(task_id)
         if task_id in by_id:
             _merge_reported(by_id[task_id], change, warnings)
+            started = (
+                task_stamps_enabled(state)
+                and by_id[task_id].get("status") == "RUNNING"
+                and originals[task_id].get("status") != "RUNNING"
+            )
+            if started and "started_at" not in by_id[task_id]:
+                # A patch that starts a task is a start: the stamp keeps the recorded base readable.
+                by_id[task_id]["started_at"] = now_iso()
             if durable:
                 by_id[task_id].update(stamp_transitions(originals[task_id], by_id[task_id]))
+            if started:
+                by_id[task_id]["start_bases"] = task_start_bases(state, by_id[task_id])
         else:
             state["tasks"].append(_new_task(change, durable))
 

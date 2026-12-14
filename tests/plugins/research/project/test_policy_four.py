@@ -149,11 +149,17 @@ def test_the_keys_are_errors_below_policy_four(tmp_path: Path, policy: int) -> N
 # --- stamping, route by route -----------------------------------------------------------------------------
 
 
-def test_stamp_transitions_is_pure_and_positive_listed() -> None:
-    before = {"status": "TODO", "assignment_counter": 0, "block_generation": 0, "name": "a"}
+def test_stamp_transitions_is_pure_and_positive_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The clock is pinned so the exact return can include the assignment start a RUNNING entry stamps.
+    monkeypatch.setattr(lib, "now_iso", lambda: "2026-01-01T00:00:00+00:00")
+    before = {
+        "status": "TODO", "assignment_counter": 0, "block_generation": 0, "name": "a",
+        "started_at": "2025-12-31T00:00:00+00:00",
+    }
     assert stamp_transitions(before, {**before, "status": "RUNNING"}) == {
         "block_generation": 0,
         "assignment_counter": 1,
+        "assignment_started_at": "2026-01-01T00:00:00+00:00",
     }
     assert stamp_transitions(before, {**before, "status": "BLOCKED"}) == {
         "block_generation": 1,
@@ -173,6 +179,16 @@ def test_stamp_transitions_is_pure_and_positive_listed() -> None:
     }
     for field in ("authorization", "receipts", "evidence", "started_at", "block_generation"):
         assert field not in ASSIGNMENT_FIELDS
+
+
+def test_a_task_without_started_at_gains_no_assignment_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The compatibility rule: a project older than started_at never gains assignment_started_at either.
+    monkeypatch.setattr(lib, "now_iso", lambda: "2026-01-01T00:00:00+00:00")
+    before = {"status": "TODO", "assignment_counter": 0, "block_generation": 0}
+    assert stamp_transitions(before, {**before, "status": "RUNNING"}) == {
+        "block_generation": 0,
+        "assignment_counter": 1,
+    }
 
 
 def test_task_start_counts_each_entry_into_running(four: Path) -> None:

@@ -155,6 +155,26 @@ of its commits happen at once. Both are timezone-aware ISO-8601, `finished_at` b
 A launcher older than the release that introduced them rejects a task that carries them and names a
 newer plugin as the likely cause, which is why projects created earlier never gain one.
 
+In a project that carries task stamps (schema v4 and created on or after
+`GATES_ENFORCED_FROM`) a task entering `RUNNING` also carries `start_bases`, the assignment's
+base: a list, sorted by `path`, of one object per recorded worktree the task writes in,
+`{path, commit, changed}`. `path` is the worktree's absolute path, `commit` the commit it was at
+when the assignment started, and `changed` the sorted unique paths Git reported changed there at
+that moment. `task start` writes it on every assignment, and so do the other start paths (a
+`--start-next` successor and a patch that sets the task `RUNNING`), so a resumed task is judged
+from where it resumed. The write-scope check reads the entry for its worktree only when the task
+carries `started_at` (a backfill records no start stamp, so its base is ignored): a path in
+`changed` is not an outside write while that commit is the base in use, and a refusal names the
+owning task.
+
+`assignment_started_at` is the older form of the same idea, kept as a fallback: a timestamp
+written with `assignment_counter` when a task entering `RUNNING` already carries `started_at`.
+A project that never gained `started_at` never gains it either. The write-scope check reads
+`start_bases` first (ignoring a `commit` no longer in the history), then `assignment_started_at`
+(the newest commit at or before it), then `started_at`, then `gates.base_commit`; a malformed
+value is ignored, never an error. A launcher older than the release that introduced either field
+rejects a task that carries it.
+
 At policy 5 a task also carries `spec_refs` (the exact `###` heading text under `## Current
 specification`, at least one while the task is not `DONE` or `SKIPPED`) and `decision_refs` (IDs of
 `research-entry` markers in `spec.md`); both are lists of unique strings, and an edit to either

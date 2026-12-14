@@ -246,8 +246,12 @@ ASSIGNMENT_DEFAULTS: "dict[str, Any]" = {
 }
 # Policy 6 only: the replan statement `task finish` writes in coordinator mode, `{statement, reason}`.
 TASK_MODE_FIELDS = ("replan",)
+# The assignment's base, written at `task start`: `start_bases` is the record (one entry per worktree),
+# and `assignment_started_at` is the legacy timestamp kept as a fallback. Its readers ignore a
+# malformed value.
+TASK_BASE_FIELDS = ("start_bases", "assignment_started_at")
 TASK_V4_FIELDS = TASK_FIELDS | {
-    "reads", *TASK_STAMP_FIELDS, *TASK_DURABLE_FIELDS, *TASK_PACKET_FIELDS, *TASK_MODE_FIELDS,
+    "reads", *TASK_STAMP_FIELDS, *TASK_DURABLE_FIELDS, *TASK_PACKET_FIELDS, *TASK_MODE_FIELDS, *TASK_BASE_FIELDS,
 }
 REPLAN_STATEMENTS = ("none", "changed")
 REPLAN_REASON_LIMIT = 200
@@ -1824,11 +1828,14 @@ def task_packets_enabled(state: dict[str, Any]) -> bool:
     return valid and policy >= 5
 
 
-def stamp_transitions(before: "dict[str, Any] | None", after: dict[str, Any]) -> dict[str, int]:
+def stamp_transitions(before: "dict[str, Any] | None", after: dict[str, Any]) -> dict[str, Any]:
     """The `block_generation` and `assignment_counter` values `after` must carry, from the task it replaces.
 
     `before` is None for a new task. A re-block (`task block` on a BLOCKED task) is not visible in a diff, so
     `task block` bumps the generation itself; this function covers entering BLOCKED and RUNNING and assignment edits.
+    A task entering RUNNING keeps `assignment_started_at` current, but only when it already carries `started_at`
+    (before or after the transition): a project that never gained that stamp never gains this one either, which
+    is the compatibility rule for projects older than both fields.
     """
     old = before or {}
     for name in TASK_DURABLE_FIELDS:
@@ -1846,12 +1853,32 @@ def stamp_transitions(before: "dict[str, Any] | None", after: dict[str, Any]) ->
         for name in ASSIGNMENT_FIELDS
     ):
         counter += 1
-    return {"block_generation": generation, "assignment_counter": counter}
+    stamped: dict[str, Any] = {"block_generation": generation, "assignment_counter": counter}
+    if status == "RUNNING" and old.get("status") != "RUNNING" and (old.get("started_at") or after.get("started_at")):
+        stamped["assignment_started_at"] = now_iso()
+    return stamped
 
 
 def task_stamps_enabled(state: dict[str, Any]) -> bool:
     """Whether task start and finish may write `started_at` and `finished_at` into this project."""
     return state.get("schema_version") == 4 and is_new_project(state)
+
+
+def task_start_bases(state: dict[str, Any], task: dict[str, Any]) -> list[dict[str, Any]]:
+    """The assignment base: per worktree the task writes in, its HEAD and the paths changed there now."""
+    import workspace_gates as gates
+
+    bases: list[dict[str, Any]] = []
+    for entry in gates._worktree_candidates(state):
+        repo = Path(entry["path"])
+        if not gates._task_paths(state, task, repo):
+            continue
+        commit = gates._head_of_root(repo)
+        if not commit:
+            continue
+        changed = sorted({change.path for change in gates.changed_files(repo, commit)})
+        bases.append({"path": str(repo), "commit": commit, "changed": changed})
+    return sorted(bases, key=lambda item: item["path"])
 
 
 def _stale_confirmation_message(document: str, kind: str, bound: bool) -> str:

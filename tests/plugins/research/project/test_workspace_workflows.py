@@ -11,6 +11,7 @@ import pytest
 import workspace_lib
 import workspace_occupancy
 import workspace_workflows
+from workspace_journal import snapshot
 from workspace_lib import WorkspaceError
 from workspace_occupancy import _holds_project, _listed_worktrees
 from workspace_session import update_project_data
@@ -281,3 +282,54 @@ def test_the_recorded_own_branch_and_worktree_stay_excluded(scene: Scene) -> Non
     write_pair(scene.own, "0.30.0a1", "0.30.0-alpha.1")
     scene.remote_branch(OWN_BRANCH, "0.30.0a1", "0.30.0-alpha.1")
     assert scene.check("0.30.0") == []
+
+
+# --- _entry: the shared record-body guard --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("use `x` for the flag", "bare backtick"),
+        ("## Reopened scope\n\nThe round reopened it.", "level-1 or level-2 heading"),
+        ("the cost is $5", "dollar sign"),
+    ],
+)
+def test_a_round_decision_body_that_would_corrupt_the_record_is_refused(
+    tmp_path: Path, body: str, reason: str
+) -> None:
+    project = make_project(tmp_path, make_repository(tmp_path))
+    request = {
+        "id": "round-guard",
+        "expected_revision": load_state(project)["revision"],
+        "tokens": {"spec": snapshot(project / "spec.md")[1]},
+        "decisions": [{"id": "d-guard", "body": body}],
+    }
+    with pytest.raises(WorkspaceError, match=reason):
+        workflow(project, "round", request)
+
+
+def test_a_round_decision_body_keeps_a_fenced_block(tmp_path: Path) -> None:
+    project = make_project(tmp_path, make_repository(tmp_path))
+    body = "```\nuse `x` and $y\n```"
+    request = {
+        "id": "round-fenced",
+        "expected_revision": load_state(project)["revision"],
+        "tokens": {"spec": snapshot(project / "spec.md")[1]},
+        "decisions": [{"id": "d-fenced", "body": body}],
+    }
+    workflow(project, "round", request)
+    assert body in (project / "spec.md").read_text(encoding="utf-8")
+
+
+def test_a_backtick_in_a_confirm_response_is_refused() -> None:
+    # The stored line must stay readable and the words are never rewritten: rephrase or fence the code.
+    with pytest.raises(WorkspaceError, match="bare backtick"):
+        workspace_workflows._entry("# Spec\n", "confirm-guard", "kind: alignment\nresponse: use `x`\n")
+
+
+def test_a_backtick_in_a_worker_observation_is_accepted() -> None:
+    # A research-worker marker is an HTML comment, raw HTML: its backtick opens no code span.
+    body = '<!-- research-worker {"observation": "use `x`"} -->'
+    entry = workspace_workflows._entry("# Task notes\n", "worker-guard", body)
+    assert body in entry

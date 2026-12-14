@@ -520,7 +520,7 @@ R2 = (
     "use 'task finish --replan none' or '--replan changed' with --replan-reason \"<one line>\""
 )
 OUTSIDE_WRITE = (
-    "outside-write: {path} changed in {repo} and is not in the task's write scope; move it into the task's "
+    "outside-write: {path} changed in {repo} outside task {task}'s write scope; move it into the task's "
     "outputs or revert it"
 )
 K1 = (
@@ -559,10 +559,46 @@ def _attempt_findings(project: Path, state: dict[str, Any], task: dict[str, Any]
     return findings
 
 
+def _assignment_start(task: dict[str, Any]) -> "datetime | None":
+    """The recorded start of the current assignment, or None when it is absent or not a time."""
+    value = task.get("assignment_started_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def _recorded_base(task: dict[str, Any], repo: Path) -> "dict[str, Any] | None":
+    """The `start_bases` entry recorded for `repo`, or None when the task has none for it."""
+    entries = task.get("start_bases")
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, dict) and entry.get("path") == str(repo):
+            return entry
+    return None
+
+
 def _task_base(state: dict[str, Any], task: dict[str, Any], repo: Path) -> str:
-    """The commit `task` started from in `repo`: its `started_at`, else the approved gate base; empty if unknown."""
+    """The commit `task` started from in `repo`: its recorded base, else `started_at`, else the gate base.
+
+    A recorded base is used only when the task also carries `started_at`: a backfilled task starts without the
+    start stamp, so the base its start half wrote is not an assignment base and must not hide its outside writes.
+    Known limit: a backfill of a TODO task that still carries an old `started_at` is indistinguishable from a
+    resume, so its base at HEAD can hide outside writes made earlier.
+    """
     import workspace_gates as gates
 
+    entry = _recorded_base(task, repo) if "started_at" in task else None
+    commit = entry.get("commit") if entry else None
+    if isinstance(commit, str) and commit and gates._has_commit(str(repo), commit):
+        return commit
+    assignment = _assignment_start(task)
+    if assignment is not None:
+        started = gates._start_commit(repo, assignment.isoformat())
+        if started:
+            return started
     recorded = state.get("gates")
     gate_base = recorded.get("base_commit") if isinstance(recorded, dict) else None
     fallback = gate_base if isinstance(gate_base, str) else ""
@@ -576,7 +612,10 @@ def _outside_write_findings(state: dict[str, Any], task: dict[str, Any]) -> list
     Only a recorded repository worktree that an output resolves into is read, so a workspace-only task is
     never judged by a repository it happens to sit beside. Everything since the task's start commit is
     read (`changed_files`: committed, staged, modified and untracked), so both a committed and an
-    uncommitted outside write are caught.
+    uncommitted outside write are caught; a path the recorded base already lists as changed at the
+    assignment's start is not attributed to the task, and that base is read only when the task carries
+    `started_at` and its commit is the base in use, so neither a backfill's base nor a stale entry from a
+    rewritten history hides anything.
     """
     import workspace_gates as gates
 
@@ -589,10 +628,13 @@ def _outside_write_findings(state: dict[str, Any], task: dict[str, Any]) -> list
         base = _task_base(state, task, repo)
         if not base:
             continue
+        recorded = _recorded_base(task, repo) if "started_at" in task else None
+        changed = recorded.get("changed") if recorded and recorded.get("commit") == base else None
+        at_start = set(changed) if isinstance(changed, list) else set()
         findings.extend(
-            OUTSIDE_WRITE.format(path=change.path, repo=repo)
+            OUTSIDE_WRITE.format(path=change.path, repo=repo, task=task["id"])
             for change in gates.changed_files(repo, base)
-            if not gates._under_path(change.path, scope)
+            if not gates._under_path(change.path, scope) and change.path not in at_start
         )
     return findings
 
