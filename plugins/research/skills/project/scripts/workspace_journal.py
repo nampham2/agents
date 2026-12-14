@@ -454,8 +454,8 @@ def _finish_operation(project: Path, path: Path, journal: dict[str, Any], result
     """Settle the journal after the advance: rebuild the index once, mark the operation complete, retitle the briefing.
 
     The briefing is retitled last, after the completed journal is persisted: a hook that wrote it earlier could
-    leave a new H1 behind while the journal said nothing was saved. A failure here cannot report a saved list
-    that hides the new H1, because the H1 is written only after everything else landed.
+    leave a new H1 behind while the journal said nothing was saved. The journal's completeness is written before
+    the retitle, and the retitle's own failure is reported beside it, never as an incomplete operation.
     """
     if journal["state_committed"] and not journal["complete"]:
         _rebuild_index_after_commit(project.parent, "operation state is committed", 5.0)
@@ -464,10 +464,27 @@ def _finish_operation(project: Path, path: Path, journal: dict[str, Any], result
     atomic_write_json(path, journal)
     title = result.pop("_briefing_title", None)
     if title is not None:
-        changed = retitle_documents(project, title, names=("briefing.md",))
-        if changed:
-            result["title_documents"] = changed
+        _retitle_briefing(project, title, result)
     return result
+
+
+def _retitle_briefing(project: Path, title: str, result: dict[str, Any]) -> None:
+    """Retitle the briefing under the project lock, reporting a failure in `result` instead of raising it.
+
+    The caller already wrote a complete journal, so an error here must not reach `_run_operation` as an
+    incomplete operation. The directory lock is not reentrant: this holds it and tells `retitle_documents`
+    so, and the operator retries the title with an `update` title patch.
+    """
+    try:
+        with DirectoryLock(project / ".project.lock"):
+            changed = retitle_documents(project, title, names=("briefing.md",), locked=True)
+    except (OSError, WorkspaceError) as error:
+        result["retitle_error"] = (
+            f"briefing.md was not retitled: {error}; retry the title with an `update` title patch"
+        )
+        return
+    if changed:
+        result["title_documents"] = changed
 
 
 def _failure_result(

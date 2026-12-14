@@ -333,5 +333,37 @@ def test_a_conflict_after_the_hook_leaves_the_briefing_h1(tmp_path: Path) -> Non
     assert (project / "briefing.md").read_text(encoding="utf-8") == before
 
 
+def test_a_retitle_failure_is_reported_with_the_journal_complete(tmp_path: Path) -> None:
+    # The H1 is cosmetic and comes last: its failure must not turn a landed operation into one
+    # reported as incomplete, or the operator would replay a journal that already advanced.
+    project = _reconcilable(tmp_path)
+    before = (project / "briefing.md").read_text(encoding="utf-8")
+    with patch.object(journal, "retitle_documents", side_effect=WorkspaceError("disk full")):
+        result = workflow(project, "reconcile", _reconcile_request(project))
+    assert result["complete"] is True
+    assert "briefing.md" in result["retitle_error"]
+    assert "update" in result["retitle_error"]
+    assert "disk full" in result["retitle_error"]
+    assert lib.load_json(journal.journal_path(project, "operation"))["complete"] is True
+    assert (project / "briefing.md").read_text(encoding="utf-8") == before
+
+
+def test_the_briefing_retitle_runs_under_the_project_lock(tmp_path: Path) -> None:
+    # run_operation released the project lock before _finish_operation: the retitle must take it
+    # itself, and tell retitle_documents it did, since the directory lock is not reentrant.
+    project = _reconcilable(tmp_path)
+    observed: dict[str, Any] = {}
+    real_retitle = journal.retitle_documents
+
+    def observe(*args: Any, **kwargs: Any) -> dict[str, str]:
+        observed["locked"] = kwargs.get("locked")
+        observed["lock_held"] = (project / ".project.lock").is_dir()
+        return real_retitle(*args, **kwargs)
+
+    with patch.object(journal, "retitle_documents", side_effect=observe):
+        workflow(project, "reconcile", _reconcile_request(project))
+    assert observed == {"locked": True, "lock_held": True}
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
