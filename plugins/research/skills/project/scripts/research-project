@@ -25,8 +25,9 @@ if [[ -z ${RESEARCH_PROJECT_INSTALLED_COPY:-} ]]; then
 fi
 
 # A project's own gate fix is the plugin code its gates run, so the recorded `target` worktree's
-# copy wins when it can run: manage_workspace.py is executable there and python_select.sh is a
-# file beside it. There is no version comparison -- an older worktree copy still wins, because the
+# copy wins when it can run: manage_workspace.py is readable there and python_select.sh is a
+# file beside it. The mode bit does not matter, because the launcher runs the script through the
+# interpreter. There is no version comparison -- an older worktree copy still wins, because the
 # point is that the project's own code runs. Otherwise the copy beside this launcher runs, and one
 # line on stderr names it.
 reason=
@@ -55,14 +56,14 @@ PY
   fi
   worktree=$target/plugins/research/skills/project/scripts
   if [[ -n $target ]] && [[ -f $worktree/manage_workspace.py ]] \
-    && [[ -x $worktree/manage_workspace.py ]] && [[ -f $worktree/python_select.sh ]]; then
+    && [[ -r $worktree/manage_workspace.py ]] && [[ -f $worktree/python_select.sh ]]; then
     here=$worktree
     reason=
   elif [[ -n $target ]]; then
     if [[ ! -f $worktree/manage_workspace.py || ! -f $worktree/python_select.sh ]]; then
       reason="no plugin copy in the target worktree"
     else
-      reason="the target worktree's plugin copy is not executable"
+      reason="the target worktree's plugin copy is not readable"
     fi
   fi
   if [[ -n $reason ]]; then
