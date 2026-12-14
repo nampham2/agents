@@ -378,6 +378,53 @@ def test_a_backfilled_task_is_still_judged(
     assert any("outside-write" in finding and "outside.txt" in finding for finding in findings)
 
 
+def _repo_todo_at(tmp_path: Path, policy: int) -> tuple[Path, Path]:
+    """A project at `policy` whose T02 writes `one.txt` in a recorded Git worktree and is still TODO."""
+    project = _project(tmp_path, policy)
+    repo = Path(raw_state(project)["working_directory"])
+    (repo / "one.txt").write_text("one\n", encoding="utf-8")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "initial")
+    state = raw_state(project)
+    state["worktrees"] = [worktree_entry(repo, base_commit=git(repo, "rev-parse", "HEAD"))]
+    write_state(project, state)
+    _set(project, "T02", outputs=[{"root": "target", "path": "one.txt", "required": True}])
+    return project, repo
+
+
+def test_a_backfill_of_a_stale_start_keeps_no_stamp_and_still_judges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A TODO task left from an earlier assignment loses its stamps in a backfill, so its base is the gate base."""
+    monkeypatch.setitem(GIT_ENV, "GIT_COMMITTER_DATE", "2020-01-01T00:00:00+00:00")
+    project, repo = _repo_todo_at(tmp_path, 5)
+    head = git(repo, "rev-parse", "HEAD")
+    state = raw_state(project)
+    state["gates"] = {"enabled": False, "commands": [], "approval": None, "waiver": None, "base_commit": head}
+    write_state(project, state)
+    # The stamps an earlier RUNNING assignment left on a task that is TODO again.
+    _set(
+        project, "T02",
+        started_at="2021-01-01T00:00:00+00:00",
+        assignment_started_at="2021-01-01T00:00:00+00:00",
+    )
+    (repo / "outside.txt").write_text("outside\n", encoding="utf-8")
+    git(repo, "add", "outside.txt")
+    monkeypatch.setitem(GIT_ENV, "GIT_COMMITTER_DATE", "2022-01-01T00:00:00+00:00")
+    git(repo, "commit", "-q", "-m", "another task's commit")
+    monkeypatch.setattr(workspace_lib, "GATES_ENFORCED_FROM", "2020-01-01T00:00:00+00:00")
+    task_operation(
+        project, "finish", "T02", expected_revision=_load_state(project)["revision"],
+        evidence_record_ids=[_evidence(project, "T02")], backfill=True, note="the work was done earlier",
+    )
+    state = _load_state(project)
+    task = next(item for item in state["tasks"] if item["id"] == "T02")
+    findings = workspace_durability.task_finish_findings(project, state, {**task, "status": "DONE"})
+    assert any("outside-write" in finding and "outside.txt" in finding for finding in findings)
+    assert "started_at" not in task and "assignment_started_at" not in task
+
+
 def test_a_successor_started_by_start_next_records_its_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

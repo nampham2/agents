@@ -354,8 +354,14 @@ def task_operation(
         selected.update(status="RUNNING", block_reason=None, skip_reason=None)
         if durable:
             selected.update(stamp_transitions(before_by_id[task_id], selected))
+        if not stamp_start:
+            # A backfill starts without a start stamp: an earlier assignment's stamps are not this
+            # assignment's base, and keeping them would hide outside writes made before the backfill.
+            # After stamp_transitions, which refreshes assignment_started_at on entering RUNNING.
+            selected.pop("started_at", None)
+            selected.pop("assignment_started_at", None)
         # The first start only: a task restarted after BLOCKED keeps the moment work began.
-        if stamps and stamp_start and "started_at" not in selected:
+        elif stamps and "started_at" not in selected:
             selected["started_at"] = now_iso()
         if state["status"] in ("PLANNING", "BLOCKED", "REVIEW"):
             state["status"] = "EXECUTING"
