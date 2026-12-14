@@ -15,7 +15,15 @@ import manage_workspace
 import pytest
 from workspace_context import resume_bundle
 from workspace_lib import WorkspaceError, allocate_project, atomic_write_json, validate_project
-from workspace_session import TOKEN_DOCUMENTS, document_token_path, list_projects, project_context, read_project_text
+from workspace_session import (
+    TOKEN_DOCUMENTS,
+    document_token_path,
+    document_tokens,
+    list_projects,
+    next_move,
+    project_context,
+    read_project_text,
+)
 
 from tests.conftest import REPO_ROOT
 from tests.plugins.research.project.test_report_contract import GOOD_HTML, GOOD_MARKDOWN
@@ -48,6 +56,25 @@ def test_context_returns_the_tokens_a_guarded_write_needs(workspace: WorkspaceFi
     changed = project_context(workspace.project_dir)["tokens"]
     assert changed["planning"] != result["tokens"]["planning"]
     assert changed["spec"] == result["tokens"]["spec"]
+
+
+def test_context_projects_the_document_token_map_unchanged(workspace: WorkspaceFixture) -> None:
+    """`document_tokens` is the only producer: the view adds no token and drops none."""
+    (workspace.project_dir / "handoff.md").write_text("# Handoff\n", encoding="utf-8")
+    (workspace.project_dir / "tasks" / "T01.md").write_text("note\n", encoding="utf-8")
+    assert project_context(workspace.project_dir)["tokens"] == document_tokens(workspace.project_dir)
+
+
+def test_an_executing_project_with_no_tasks_is_told_to_plan(workspace: WorkspaceFixture) -> None:
+    """Pins the empty-task advice: planning, not finalizing, and no stop_reason.
+
+    This case is already correct at this revision; the test is a regression pin, not a failing-first
+    control, because the reported bug could not be reproduced (spec.md decision history).
+    """
+    state = {**workspace.state(), "status": "EXECUTING", "tasks": []}
+    move = next_move(state)
+    assert move["continue"] == "plan"
+    assert move["stop_reason"] is None
 
 
 def test_resume_returns_the_same_tokens_as_context(workspace: WorkspaceFixture) -> None:

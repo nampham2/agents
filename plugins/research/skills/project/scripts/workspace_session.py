@@ -134,16 +134,8 @@ def _worker_context(
     }
 
 
-def project_context(
-    project_dir: Path, *, limit: int = 5, task_id: str | None = None, worker: bool = False,
-    task_only: bool = False,
-) -> dict[str, Any]:
-    """Read one canonical snapshot; omit terminal history and cap the normal resume payload.
-
-    Structural validation precedes traversal. This is a context view, not a substitute for file,
-    evidence, or execution-journal validation. An explicitly selected task is returned in full.
-    Worker mode omits the general resume view and returns only the task and direct dependency references.
-    """
+def _context_options(limit: int, task_id: str | None, worker: bool, task_only: bool) -> None:
+    """Refuse an unusable context request before any document is read."""
     if not 1 <= limit <= 20:
         raise WorkspaceError("context limit must be between 1 and 20")
     if worker and task_id is None:
@@ -152,24 +144,73 @@ def project_context(
         raise WorkspaceError("context --task-only requires --task")
     if task_only and worker:
         raise WorkspaceError("choose --task-only or --worker")
-    project_dir = project_dir.resolve()
-    state = _load_state(project_dir)
-    tasks = state["tasks"]
-    selected = None
-    if task_id is not None:
-        selected = next((task for task in tasks if task["id"] == task_id), None)
-        if selected is None:
-            raise WorkspaceError(f"unknown task: {task_id}")
-        if worker or task_only:
-            with_packet = task_packets_enabled(state) and not task_only
-            result = _worker_context(project_dir, state, selected, with_packet)
-            if task_only:
-                result["role"] = "coordinator"
-            elif with_packet:
-                from workspace_packets import build_packet  # function-local: it imports this module
 
-                result["packet"] = build_packet(project_dir, state, selected)
-            return result
+
+def _find_task(tasks: list[dict[str, Any]], task_id: str) -> dict[str, Any]:
+    selected = next((task for task in tasks if task["id"] == task_id), None)
+    if selected is None:
+        raise WorkspaceError(f"unknown task: {task_id}")
+    return selected
+
+
+def _task_projection(
+    project_dir: Path, state: dict[str, Any], selected: dict[str, Any], *, worker: bool, task_only: bool,
+) -> dict[str, Any] | None:
+    """The worker or task-only view of one task; None when the caller also wants the resume view."""
+    if not (worker or task_only):
+        return None
+    with_packet = task_packets_enabled(state) and not task_only
+    result = _worker_context(project_dir, state, selected, with_packet)
+    if task_only:
+        result["role"] = "coordinator"
+    elif with_packet:
+        from workspace_packets import build_packet  # function-local: it imports this module
+
+        result["packet"] = build_packet(project_dir, state, selected)
+    return result
+
+
+def _current_spec(spec: str) -> str:
+    """The specification without its decision history: old decisions need not be loaded to resume."""
+    history = next(
+        (pos for level, title, pos in _headings(spec) if level == 2 and title == "Decision history"), len(spec)
+    )
+    return spec[:history]
+
+
+def _context_memory_candidates(
+    project_dir: Path, state: dict[str, Any], spec: str,
+) -> list[dict[str, Any]] | None:
+    """At most three ranked topics, absent when the workspace root has no memory layer.
+
+    Memory is consulted once per project here, without anyone remembering to search: bounded in
+    bytes, and it can never make a project unresumable because the lookup swallows its own failures.
+    """
+    workspace_root = project_dir.parent
+    if not (workspace_root / "memory").is_dir():
+        return None
+    return memory_candidates(workspace_root, title=state["title"], objective=objective_text(spec))
+
+
+def _closure_hint(state: dict[str, Any]) -> str | None:
+    """The closing advice when every task is finished in an executing or reviewing project."""
+    tasks = state["tasks"]
+    if not tasks or not all(task["status"] in ("DONE", "SKIPPED") for task in tasks):
+        return None
+    if state["status"] not in ("EXECUTING", "REVIEW"):
+        return None
+    review = state["review"]
+    if review["required"] and review["status"] != "accepted":
+        return (
+            "every task is finished but a required delivery review is not accepted: save it with "
+            "workflow review, then close with workflow finalize"
+        )
+    return "every task is finished: close the project with workflow finalize"
+
+
+def _resume_context(project_dir: Path, state: dict[str, Any], *, limit: int) -> dict[str, Any]:
+    """The bounded project view: active tasks first, then ready ones, the current spec and the token map."""
+    tasks = state["tasks"]
     active = [task for task in tasks if task["status"] not in ("DONE", "SKIPPED")]
     ready = ready_task_ids(tasks)
     # Running and blocked work comes first; TODO ordering remains the plan's ordering.
@@ -186,19 +227,7 @@ def project_context(
         for task in active[:limit]
     ]
     spec_path = project_dir / "spec.md"
-    spec = read_text(spec_path) if spec_path.exists() else ""
-    # Old decision history need not be loaded to resume current work.
-    history = next(
-        (pos for level, title, pos in _headings(spec) if level == 2 and title == "Decision history"), len(spec)
-    )
-    spec = spec[:history]
-    # Memory is consulted once per project here, without anyone remembering to search: at most three
-    # ranked topics for the title and objective, bounded in bytes, and absent when the root has no
-    # memory layer. It can never make a project unresumable; the lookup swallows its own failures.
-    workspace_root = project_dir.parent
-    candidates = None
-    if (workspace_root / "memory").is_dir():
-        candidates = memory_candidates(workspace_root, title=state["title"], objective=objective_text(spec))
+    spec = _current_spec(read_text(spec_path) if spec_path.exists() else "")
     result: dict[str, Any] = {
         "project": state["project"],
         "title": state["title"][:200],
@@ -206,6 +235,7 @@ def project_context(
         "revision": state["revision"],
         "schema_version": state["schema_version"],
         "working_directory": state["working_directory"],
+        # The one producer of the map: the view projects it unchanged, adding no token and dropping none.
         "tokens": document_tokens(project_dir),
         "task_counts": dict(Counter(t["status"] for t in tasks)),
         "tasks": summaries,
@@ -220,19 +250,34 @@ def project_context(
         "spec_truncated": len(spec) > 6000,
         "validation": "structure only; run research-validate on resume and at closure",
     }
+    candidates = _context_memory_candidates(project_dir, state, spec)
     if candidates is not None:
         result["memory_candidates"] = candidates
-    if tasks and all(task["status"] in ("DONE", "SKIPPED") for task in tasks) and state["status"] in (
-        "EXECUTING", "REVIEW"
-    ):
-        review = state["review"]
-        if review["required"] and review["status"] != "accepted":
-            result["closure_hint"] = (
-                "every task is finished but a required delivery review is not accepted: save it with "
-                "workflow review, then close with workflow finalize"
-            )
-        else:
-            result["closure_hint"] = "every task is finished: close the project with workflow finalize"
+    hint = _closure_hint(state)
+    if hint is not None:
+        result["closure_hint"] = hint
+    return result
+
+
+def project_context(
+    project_dir: Path, *, limit: int = 5, task_id: str | None = None, worker: bool = False,
+    task_only: bool = False,
+) -> dict[str, Any]:
+    """Read one canonical snapshot; omit terminal history and cap the normal resume payload.
+
+    Structural validation precedes traversal. This is a context view, not a substitute for file,
+    evidence, or execution-journal validation. An explicitly selected task is returned in full.
+    Worker mode omits the general resume view and returns only the task and direct dependency references.
+    """
+    _context_options(limit, task_id, worker, task_only)
+    project_dir = project_dir.resolve()
+    state = _load_state(project_dir)
+    selected = _find_task(state["tasks"], task_id) if task_id is not None else None
+    if selected is not None:
+        projection = _task_projection(project_dir, state, selected, worker=worker, task_only=task_only)
+        if projection is not None:
+            return projection
+    result = _resume_context(project_dir, state, limit=limit)
     if selected is not None:
         result["selected_task"] = selected
     return result
