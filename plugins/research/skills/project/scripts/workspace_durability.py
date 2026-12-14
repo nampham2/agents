@@ -585,6 +585,8 @@ def _task_base(state: dict[str, Any], task: dict[str, Any], repo: Path) -> str:
 
     A recorded base is used only when the task also carries `started_at`: a backfilled task starts without the
     start stamp, so the base its start half wrote is not an assignment base and must not hide its outside writes.
+    Known limit: a backfill of a TODO task that still carries an old `started_at` is indistinguishable from a
+    resume, so its base at HEAD can hide outside writes made earlier.
     """
     import workspace_gates as gates
 

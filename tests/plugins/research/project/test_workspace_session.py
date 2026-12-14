@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import manage_workspace
 import pytest
+from workspace_durability import _task_base
 from workspace_lib import (
     WorkspaceError,
     allocate_project,
@@ -110,9 +111,13 @@ def test_an_update_that_starts_a_task_records_its_base(tmp_path: Path, current_m
         "tasks": [{**task(), "status": "TODO", "block_generation": 0, "assignment_counter": 0}],
     }
     candidate = prepare_update(state, {"tasks": [{"id": "T01", "status": "RUNNING"}]})
-    assert candidate["tasks"][0]["start_bases"] == [
+    started = candidate["tasks"][0]
+    assert started["start_bases"] == [
         {"path": str(repo), "commit": git(repo, "rev-parse", "HEAD"), "changed": []}
     ]
+    # The stamp makes the recorded base readable: without it the reader ignores the entry.
+    assert isinstance(started["started_at"], str)
+    assert _task_base(candidate, started, repo) == git(repo, "rev-parse", "HEAD")
 
 
 def test_small_updates_execute_verify_and_close(fixture: WorkspaceFixture) -> None:

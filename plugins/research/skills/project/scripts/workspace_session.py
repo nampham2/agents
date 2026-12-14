@@ -26,6 +26,7 @@ from workspace_lib import (
     document_sha256,
     load_json,
     modes_enabled,
+    now_iso,
     option_keys,
     planning_path,
     project_mode,
@@ -969,13 +970,16 @@ def _merge_task_changes(
         seen.add(task_id)
         if task_id in by_id:
             _merge_reported(by_id[task_id], change, warnings)
-            if durable:
-                by_id[task_id].update(stamp_transitions(originals[task_id], by_id[task_id]))
             started = (
                 task_stamps_enabled(state)
                 and by_id[task_id].get("status") == "RUNNING"
                 and originals[task_id].get("status") != "RUNNING"
             )
+            if started and "started_at" not in by_id[task_id]:
+                # A patch that starts a task is a start: the stamp keeps the recorded base readable.
+                by_id[task_id]["started_at"] = now_iso()
+            if durable:
+                by_id[task_id].update(stamp_transitions(originals[task_id], by_id[task_id]))
             if started:
                 by_id[task_id]["start_bases"] = task_start_bases(state, by_id[task_id])
         else:
