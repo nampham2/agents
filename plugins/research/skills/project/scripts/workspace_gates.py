@@ -2425,8 +2425,6 @@ PYTEST_CONFIG_FILES = (
     "setup.cfg",
 )
 PYTEST_TABLE_TOML = ("pytest.toml", ".pytest.toml")
-ADDOPTS_ENVIRONMENT = "PYTEST_ADDOPTS"
-COVERAGE_RCFILE_ENVIRONMENT = "COVERAGE_RCFILE"
 FLOOR_OPTION = "--cov-fail-under"
 
 
@@ -2520,38 +2518,30 @@ def _cov_config_files(names: list[str]) -> list[str]:
     return [name for name in names if name != DEFAULT_COV_CONFIG]
 
 
-def _coverage_files(named: list[str], *, at_root: bool, named_anywhere: list[str]) -> list[tuple[str, bool, bool]]:
+def _coverage_files(named: list[str]) -> list[tuple[str, bool, bool]]:
     """Every coverage file to read as (name, own, required), at one base.
 
-    `COVERAGE_RCFILE` counts only at the repository root, and only when no `--cov-config` names a file at
-    any base: coverage ignores it then, and a file the environment named is never opened where it was not named.
+    `COVERAGE_RCFILE` is not read: a recorded command runs with the allowlist of
+    `workspace_lib.EVIDENCE_ENVIRONMENT_VARIABLES`, which does not carry it, so coverage in that command never
+    sees the file and a floor from it would judge an option the command does not use.
     """
-    named = _cov_config_files(named)
-    if at_root and not _cov_config_files(named_anywhere) and os.environ.get(COVERAGE_RCFILE_ENVIRONMENT):
-        named = [os.environ[COVERAGE_RCFILE_ENVIRONMENT]]
     return [
         *((name, True, False) for name in COVERAGE_OWN_FILES),
         *((name, False, False) for name in COVERAGE_PROBE_FILES),
-        *((name, True, True) for name in named),
+        *((name, True, True) for name in _cov_config_files(named)),
     ]
 
 
-def _coverage_floors(base: Path, named: list[str], *, at_root: bool, named_anywhere: list[str]) -> list[float]:
+def _coverage_floors(base: Path, named: list[str]) -> list[float]:
     """`fail_under` of the coverage config files of one base, and of every file named by `--cov-config` there."""
     floors: list[float] = []
-    for name, own, required in _coverage_files(named, at_root=at_root, named_anywhere=named_anywhere):
+    for name, own, required in _coverage_files(named):
         path = base / name
         for section in _coverage_sections(path.name, own):
             value = _config_table(path, section, required).get(FLOOR_KEYS[0])
             if value is not None:
                 floors.append(_floor_number(value, f"{name} fail_under"))
     return floors
-
-
-def _environment_tokens() -> list[str]:
-    """The arguments of `PYTEST_ADDOPTS`, which pytest puts before the command line."""
-    raw = os.environ.get(ADDOPTS_ENVIRONMENT)
-    return _addopts_tokens(raw, ADDOPTS_ENVIRONMENT) if raw else []
 
 
 def _file_addopts(base: Path, named: list[str]) -> list[tuple[object, str]]:
@@ -2567,20 +2557,21 @@ def _file_addopts(base: Path, named: list[str]) -> list[tuple[object, str]]:
 
 
 def _addopts_sources(base: Path, args: list[str], argv_named: bool) -> list[tuple[object, str]]:
-    """Every `addopts` value pytest could read at one base, with where it came from: config files, `-c` files, `-o`,
-    and the `PYTEST_ADDOPTS` variable of the environment the command runs in. pytest takes `-c` and `-o` from the
-    environment's arguments as well as the command line, before it opens any file; the `addopts` of a file
-    comes too late to pick a file. `-c`, `-o` and `PYTEST_ADDOPTS` are the command's own arguments and name the
-    command's own files, so they are read at the primary base alone (`argv_named`); any other base contributes
-    only its own default config files' `addopts`."""
-    selection = [*_environment_tokens(), *args] if argv_named else []
+    """Every `addopts` value pytest could read at one base, with where it came from: config files, `-c` files and
+    `-o`. pytest takes `-c` and `-o` before it opens any file; the `addopts` of a file comes too late to pick a
+    file. `-c` and `-o` are the command's own arguments and name the command's own files, so they are read at the
+    primary base alone (`argv_named`); any other base contributes only its own default config files' `addopts`.
+
+    `PYTEST_ADDOPTS` is not read: a recorded command runs with the allowlist of
+    `workspace_lib.EVIDENCE_ENVIRONMENT_VARIABLES`, which does not carry it, so pytest in that command never
+    sees the variable and the gate must not add a `--cov` scope or a floor from it.
+    """
+    selection = args if argv_named else []
     sources = _file_addopts(base, _option_values(selection, "-c", "--config-file"))
     for item in _option_values(selection, "-o", "--override-ini"):
         key, _, value = item.partition("=")
         if key == OPTION_KEYS[0]:
             sources.append((value, f"-o {item}"))
-    if argv_named and os.environ.get(ADDOPTS_ENVIRONMENT):
-        sources.append((os.environ[ADDOPTS_ENVIRONMENT], ADDOPTS_ENVIRONMENT))
     return sources
 
 
@@ -2595,7 +2586,7 @@ def _pytest_floors(groups: list[tuple[list[str], str]]) -> list[float]:
 
 def _cov_config_names(args: list[str], groups: list[tuple[list[str], str]], argv_named: bool) -> list[str]:
     """The `--cov-config` values of every `addopts` source of one base and, at the command's own directory, of the
-    command line and of `PYTEST_ADDOPTS`."""
+    command line."""
     sets = [*([args] if argv_named else []), *(tokens for tokens, _ in groups)]
     return [name for tokens in sets for name in _option_values(tokens, "", "--cov-config")]
 
@@ -2620,10 +2611,10 @@ def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
     at the directory the approved command runs in and at the repository root, so far as `_floor_bases` reads them.
 
     It reads the coverage tables and pytest `addopts` of every base, and the approved argv, following `-c`, `-o`
-    and `--cov-config` (the last also from every `addopts`), and the `PYTEST_ADDOPTS` and `COVERAGE_RCFILE`
-    variables of the runner's environment, which the command inherits. A name the command line or
-    `PYTEST_ADDOPTS` supplies is opened at the command's own directory alone, and `COVERAGE_RCFILE` at the root
-    alone.
+    and `--cov-config` (the last also from every `addopts`). It does not read `PYTEST_ADDOPTS` or
+    `COVERAGE_RCFILE`: a recorded command runs with the allowlist of
+    `workspace_lib.EVIDENCE_ENVIRONMENT_VARIABLES`, which carries neither, so a value in the caller's shell
+    never reaches the command and must not raise or lower the floor judged here.
     None means no floor anywhere. Fail closed: ValueError when a file does not parse, a named file is missing or a
     value is not a number from 0 to 100.
     """
@@ -2631,22 +2622,11 @@ def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
     if "--" in args:
         args = args[: args.index("--")]
     bases = _floor_bases(repo, argv)
-    named_anywhere = [
-        name
-        for index, base in enumerate(bases)
-        for name in _cov_config_names(args, _addopts_groups(base, args, index == 0), index == 0)
-    ]
     floors: list[float] = []
     for index, base in enumerate(bases):
         primary = index == 0
         groups = _addopts_groups(base, args, primary)
-        coverage = _coverage_floors(
-            base,
-            _cov_config_names(args, groups, primary),
-            at_root=base == repo,
-            named_anywhere=named_anywhere,
-        )
-        floors += [*coverage, *_pytest_floors(groups)]
+        floors += [*_coverage_floors(base, _cov_config_names(args, groups, primary)), *_pytest_floors(groups)]
     floors += _token_floors(args, "argv")
     return max(floors, default=None)
 

@@ -2302,9 +2302,10 @@ class TestGateRunLineFloor:
             ("COVERAGE_RCFILE", "rc.ini", {"rc.ini": "[report]\nfail_under = 100\n"}),
         ],
     )
-    def test_a_floor_from_the_environment_reaches_a_full_gate_run(
+    def test_a_floor_from_the_environment_does_not_reach_a_full_gate_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str, files: "dict[str, str]"
     ) -> None:
+        """The recorded command runs with the allowlist, so a variable of the caller's shell is not its floor."""
         monkeypatch.setenv(variable, value)
         project, repo = floor_project(tmp_path, {"app.py": LINE_GAP, **files})
         (repo / "other.py").write_text("def h():\n    return 1\n", encoding="utf-8")
@@ -2313,8 +2314,9 @@ class TestGateRunLineFloor:
             encoding="utf-8",
         )
         result = run_gates(project)
-        assert result["passed"] is False
-        assert any("below the repository floor 100" in item for item in result["failures"]), result["failures"]
+        assert result["passed"] is True, result["failures"]
+        assert not any("below the repository floor" in item for item in result["failures"]), result["failures"]
+        assert not any(item.startswith("coverage-missing") for item in result["failures"]), result["failures"]
 
     def test_a_floor_of_100_passes_when_every_line_is_covered_and_one_branch_is_not(self, tmp_path: Path) -> None:
         project, repo = floor_project(
@@ -2602,16 +2604,17 @@ class TestRepoFailUnder:
         write_files(tmp_path, {name: text})
         assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-config", name]) == 93.0
 
-    def test_coverage_rcfile_is_its_own_file_and_reads_both_spellings(
+    def test_coverage_rcfile_of_the_environment_is_ignored(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """The command never inherits COVERAGE_RCFILE, so its file is not a floor the gate can judge."""
         write_files(
             tmp_path, {"rc.cfg": "[coverage:report]\nfail_under = 95\n", "p.toml": "[report]\nfail_under = 96\n"}
         )
         monkeypatch.setenv("COVERAGE_RCFILE", "rc.cfg")
-        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 95.0
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
         monkeypatch.setenv("COVERAGE_RCFILE", "p.toml")
-        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 96.0
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
 
     @pytest.mark.parametrize(
         "files",
@@ -2632,27 +2635,27 @@ class TestRepoFailUnder:
         argv = ["pytest", "-o", "addopts=--cov-config=ci/c.ini"]
         assert gates.repo_fail_under(tmp_path, argv) == 93.0
 
-    def test_a_cov_config_carried_in_pytest_addopts_is_followed(
+    def test_a_cov_config_carried_in_pytest_addopts_is_ignored(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """pytest in the recorded command never sees PYTEST_ADDOPTS, so its --cov-config is not opened."""
         (tmp_path / "ci").mkdir()
         write_files(tmp_path, {"ci/c.ini": "[report]\nfail_under = 93\n"})
         monkeypatch.setenv("PYTEST_ADDOPTS", "-q --cov-config=ci/c.ini")
-        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 93.0
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
         monkeypatch.setenv("PYTEST_ADDOPTS", "--cov-config=ci/gone.ini")
-        with pytest.raises(ValueError, match="does not exist"):
-            gates.repo_fail_under(tmp_path, ["pytest"])
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
 
-    def test_a_config_file_and_an_override_in_pytest_addopts_are_followed(
+    def test_a_config_file_and_an_override_in_pytest_addopts_are_ignored(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """pytest prepends `PYTEST_ADDOPTS` to the arguments before it picks the config file."""
+        """A -c or -o in PYTEST_ADDOPTS would not reach the recorded command, so neither is followed."""
         (tmp_path / "ci").mkdir()
         write_files(tmp_path, {"ci/p.ini": "[pytest]\naddopts = --cov-fail-under=92\n"})
         monkeypatch.setenv("PYTEST_ADDOPTS", "-c ci/p.ini")
-        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 92.0
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
         monkeypatch.setenv("PYTEST_ADDOPTS", "-o addopts=--cov-fail-under=91")
-        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 91.0
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
 
     def test_a_dash_c_inside_config_addopts_is_not_followed(self, tmp_path: Path) -> None:
         """pytest has picked its config file before it expands the file's addopts, so a `-c` there does nothing."""
@@ -2672,50 +2675,34 @@ class TestRepoFailUnder:
         assert gates.repo_fail_under(tmp_path, ["pytest", "-c", "ci/p.cfg"]) is None
 
     @pytest.mark.parametrize(
-        ("argv", "addopts"),
-        [
-            (["pytest", "--cov-config=ci/c.ini"], ""),
-            (["pytest", "-o", "addopts=--cov-config=ci/c.ini"], ""),
-            (["pytest"], "--cov-config=ci/c.ini"),
-        ],
+        "argv",
+        [["pytest", "--cov-config=ci/c.ini"], ["pytest", "-o", "addopts=--cov-config=ci/c.ini"]],
     )
-    def test_coverage_rcfile_is_ignored_when_a_cov_config_is_given(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: "list[str]", addopts: str
-    ) -> None:
+    def test_a_cov_config_of_the_command_is_read(self, tmp_path: Path, argv: "list[str]") -> None:
         (tmp_path / "ci").mkdir()
-        write_files(
-            tmp_path, {"ci/c.ini": "[report]\nfail_under = 93\n", "stale.ini": "[report]\nfail_under = 99\n"}
-        )
-        monkeypatch.setenv("COVERAGE_RCFILE", "stale.ini")
-        monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
-        assert gates.repo_fail_under(tmp_path, argv) == 93.0
-        monkeypatch.setenv("COVERAGE_RCFILE", "gone.ini")
+        write_files(tmp_path, {"ci/c.ini": "[report]\nfail_under = 93\n"})
         assert gates.repo_fail_under(tmp_path, argv) == 93.0
 
-    def test_coverage_rcfile_still_counts_beside_the_default_cov_config_name(
+    def test_coverage_rcfile_of_the_environment_is_ignored_beside_the_default_cov_config_name(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """pytest-cov's own default is `.coveragerc`, which coverage treats as no name at all."""
+        """pytest-cov's own default is `.coveragerc`, and COVERAGE_RCFILE is not inherited besides it."""
         write_files(tmp_path, {"rc.ini": "[report]\nfail_under = 95\n"})
         monkeypatch.setenv("COVERAGE_RCFILE", "rc.ini")
-        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-config=.coveragerc"]) == 95.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--cov-config=.coveragerc"]) is None
 
     def test_an_empty_argument_never_matches_an_option_with_no_short_name(self) -> None:
         assert gates._option_values([""], "", "--cov-fail-under") == []
         assert gates._option_values(["", "7"], "", "--cov-fail-under") == []
         assert gates._option_values(["-c", "x"], "-c", "--config-file") == ["x"]
 
-    def test_pytest_addopts_of_the_environment_is_read(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("PYTEST_ADDOPTS", "-q --cov-fail-under=94")
-        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 94.0
-        monkeypatch.setenv("PYTEST_ADDOPTS", "--cov-fail-under=abc")
-        with pytest.raises(ValueError, match="PYTEST_ADDOPTS"):
-            gates.repo_fail_under(tmp_path, ["pytest"])
-        monkeypatch.setenv("PYTEST_ADDOPTS", "'--cov-fail-under=1")
-        with pytest.raises(ValueError):
-            gates.repo_fail_under(tmp_path, ["pytest"])
-        monkeypatch.setenv("PYTEST_ADDOPTS", "")
-        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
+    def test_pytest_addopts_of_the_environment_is_ignored(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Even malformed values are ignored: the command never receives the variable, so it cannot fail on it."""
+        for value in ("-q --cov-fail-under=94", "--cov-fail-under=abc", "'--cov-fail-under=1", ""):
+            monkeypatch.setenv("PYTEST_ADDOPTS", value)
+            assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
 
     @pytest.mark.parametrize(
         ("name", "text"),
@@ -2726,24 +2713,23 @@ class TestRepoFailUnder:
             ("ci/pyproject.toml", "[tool.coverage.report]\nfail_under = 95\n"),
         ],
     )
-    def test_coverage_rcfile_of_the_environment_is_read(
+    def test_coverage_rcfile_of_the_environment_is_ignored_whatever_its_shape(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str
     ) -> None:
         (tmp_path / "ci").mkdir()
         write_files(tmp_path, {name: text})
         monkeypatch.setenv("COVERAGE_RCFILE", name)
-        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 95.0
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
 
-    def test_a_missing_or_broken_coverage_rcfile_fails_closed(
+    def test_a_missing_or_broken_coverage_rcfile_is_not_opened(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """The command would not open it either, so an absent or malformed file is not a gate failure."""
         monkeypatch.setenv("COVERAGE_RCFILE", "gone.toml")
-        with pytest.raises(ValueError, match="does not exist"):
-            gates.repo_fail_under(tmp_path, ["pytest"])
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
         write_files(tmp_path, {"bad.toml": "[report\n"})
         monkeypatch.setenv("COVERAGE_RCFILE", "bad.toml")
-        with pytest.raises(ValueError, match="cannot be parsed"):
-            gates.repo_fail_under(tmp_path, ["pytest"])
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) is None
 
     @pytest.mark.parametrize(
         "option", [["-c", "gone.ini"], ["--cov-config", "gone.ini"], ["-c"], ["--cov-config"], ["--cov-fail-under"]]
@@ -2872,24 +2858,23 @@ class TestRepoFailUnder:
         argv = ["pytest", "--directory", "member", "-o", "addopts=--cov-fail-under=91"]
         assert gates.repo_fail_under(tmp_path, argv) == 91.0
 
-    def test_pytest_addopts_names_are_opened_at_the_members_directory_alone(
+    def test_pytest_addopts_names_are_not_opened_at_either_base(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """`PYTEST_ADDOPTS` is the command's own selection, so its names are read at the primary base alone."""
+        """PYTEST_ADDOPTS does not reach the command, so its names are not opened at the member or the root."""
         (tmp_path / "member" / "ci").mkdir(parents=True)
         write_files(tmp_path, {"member/ci/c.ini": "[report]\nfail_under = 93\n"})
         monkeypatch.setenv("PYTEST_ADDOPTS", "--cov-config=ci/c.ini")
-        # Opening the name at the root would raise `does not exist`, because the root holds no `ci/c.ini`.
-        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 93.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) is None
 
-    def test_a_pytest_config_in_pytest_addopts_is_opened_at_the_members_directory_alone(
+    def test_a_pytest_config_in_pytest_addopts_is_not_opened(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """`-c` in `PYTEST_ADDOPTS` is the command's own name, so the root base never opens it."""
+        """A -c in PYTEST_ADDOPTS would not reach the command, so no base opens that file."""
         (tmp_path / "member" / "ci").mkdir(parents=True)
         write_files(tmp_path, {"member/ci/p.ini": "[pytest]\naddopts = --cov-fail-under=92\n"})
         monkeypatch.setenv("PYTEST_ADDOPTS", "-c ci/p.ini")
-        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 92.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) is None
 
     def test_a_cov_config_of_a_members_own_addopts_is_opened_at_the_member(self, tmp_path: Path) -> None:
         (tmp_path / "member" / "ci").mkdir(parents=True)
@@ -2902,10 +2887,10 @@ class TestRepoFailUnder:
         )
         assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 93.0
 
-    def test_a_cov_config_named_at_the_member_keeps_coverage_rcfile_out_of_the_read(
+    def test_a_cov_config_named_at_the_member_is_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """`COVERAGE_RCFILE` counts only when no `--cov-config` names a file at any base."""
+        """The member's own addopts names the file; a COVERAGE_RCFILE in the shell changes nothing."""
         (tmp_path / "member" / "ci").mkdir(parents=True)
         write_files(
             tmp_path,
@@ -2921,24 +2906,23 @@ class TestRepoFailUnder:
     def test_a_coverage_rcfile_only_in_the_members_directory_is_not_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The recorded gap: coverage resolves the variable from the command's directory, this reader at the root."""
+        """COVERAGE_RCFILE is not inherited, so it is not opened at the member either."""
         (tmp_path / "member").mkdir()
         write_files(tmp_path, {"member/rc.ini": "[report]\nfail_under = 96\n"})
         monkeypatch.setenv("COVERAGE_RCFILE", "rc.ini")
-        with pytest.raises(ValueError, match="does not exist"):
-            gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"])
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) is None
 
-    def test_a_coverage_rcfile_is_opened_at_the_root_alone(
+    def test_a_coverage_rcfile_is_not_opened_at_the_root_either(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """`at_root`: the environment's file is read at the repository root, never at the command's directory."""
+        """The variable is not inherited, so neither the root's file nor the member's is read."""
         (tmp_path / "member").mkdir()
         write_files(
             tmp_path,
             {"rc.ini": "[report]\nfail_under = 70\n", "member/rc.ini": "[report]\nfail_under = 96\n"},
         )
         monkeypatch.setenv("COVERAGE_RCFILE", "rc.ini")
-        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 70.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) is None
 
     def test_a_default_cov_config_name_opens_no_missing_file(self, tmp_path: Path) -> None:
         """`--cov-config=.coveragerc` is no name at all, so a base that holds none is not an error."""
@@ -2947,15 +2931,10 @@ class TestRepoFailUnder:
         argv = ["pytest", "--directory", "member", "--cov-config=.coveragerc"]
         assert gates.repo_fail_under(tmp_path, argv) == 80.0
 
-    def test_a_cov_config_of_a_root_config_file_keeps_coverage_rcfile_out_of_the_read(
+    def test_a_cov_config_of_a_root_config_file_is_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The root base's own `--cov-config` suppresses `COVERAGE_RCFILE` at the root, where the variable is read.
-
-        The cross-base union that `named_anywhere` exists for is pinned by
-        `test_a_cov_config_named_at_the_member_keeps_coverage_rcfile_out_of_the_read`: here a per-base precondition
-        answers 93 too, because the only base that can promote the variable is the one holding the name.
-        """
+        """The root base's own addopts names the file; a COVERAGE_RCFILE in the shell changes nothing."""
         (tmp_path / "member").mkdir()
         (tmp_path / "ci").mkdir()
         write_files(

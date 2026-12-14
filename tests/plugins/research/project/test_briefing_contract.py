@@ -29,6 +29,7 @@ from workspace_lib import (
     BRIEFING_CANONICAL_SECTIONS,
     BRIEFING_PLACEHOLDER_PREFIX,
     BRIEFING_SECTION_PROMPTS,
+    WorkspaceConflict,
     WorkspaceError,
     allocate_project,
     briefing_section_warnings,
@@ -289,6 +290,45 @@ def test_a_reconcile_refused_by_a_gate_leaves_the_briefing_h1(tmp_path: Path) ->
     before = (project / "briefing.md").read_text(encoding="utf-8")
     with patch.object(lib, "transition_gate_errors", return_value=(["gate refused"], [])):
         with pytest.raises(WorkspaceError, match="gate refused"):
+            workflow(project, "reconcile", _reconcile_request(project))
+    assert (project / "briefing.md").read_text(encoding="utf-8") == before
+
+
+def test_a_hook_added_document_is_checked_after_the_hook(tmp_path: Path) -> None:
+    """The hook may return another documents map; every entry in it is checked against a token, not skipped."""
+    project = _reconcilable(tmp_path)
+    spec = (project / "spec.md").read_text(encoding="utf-8")
+    request = {
+        "id": "hook-add",
+        "expected_revision": _load_state(project)["revision"],
+        "tokens": {"spec": journal.snapshot(project / "spec.md")[1], "planning": "0" * 64},
+    }
+
+    def builder(state: dict[str, Any]) -> tuple[dict[str, str], None, dict[str, Any]]:
+        return {"spec": spec}, None, {}
+
+    def add_planning(built: Any) -> Any:
+        documents, patch_request, result = built
+        return {**documents, "planning": "## Plan\n\nAdded by the hook.\n"}, patch_request, result
+
+    with pytest.raises(WorkspaceError, match="document conflict: planning"):
+        journal.run_operation(project, "test", request, builder, add_planning)
+
+
+def test_a_failed_journal_persist_leaves_the_briefing_h1(tmp_path: Path) -> None:
+    project = _reconcilable(tmp_path)
+    before = (project / "briefing.md").read_text(encoding="utf-8")
+    with patch.object(journal, "atomic_write_json", side_effect=OSError("disk full")):
+        with pytest.raises(WorkspaceError, match="disk full"):
+            workflow(project, "reconcile", _reconcile_request(project))
+    assert (project / "briefing.md").read_text(encoding="utf-8") == before
+
+
+def test_a_conflict_after_the_hook_leaves_the_briefing_h1(tmp_path: Path) -> None:
+    project = _reconcilable(tmp_path)
+    before = (project / "briefing.md").read_text(encoding="utf-8")
+    with patch.object(journal, "_advance", side_effect=WorkspaceConflict("state changed")):
+        with pytest.raises(WorkspaceError, match="state changed"):
             workflow(project, "reconcile", _reconcile_request(project))
     assert (project / "briefing.md").read_text(encoding="utf-8") == before
 

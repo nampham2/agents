@@ -277,6 +277,30 @@ def test_a_corrupting_record_body_is_refused_before_any_write(
     assert (project / "spec.md").read_bytes() == before
 
 
+def test_a_direct_record_writer_refuses_a_corrupting_body(project: Path) -> None:
+    """Every writer goes through the guard, not only the CLI's token-returning wrapper."""
+    before = (project / "spec.md").read_bytes()
+    with pytest.raises(WorkspaceError, match="bare backtick"):
+        append_record(project, "decision", "use `x`", entry_id="direct-corrupting")
+    assert (project / "spec.md").read_bytes() == before
+
+
+def test_a_friction_pointer_is_guarded_as_stored(project: Path) -> None:
+    """The guard sees the final text: `Pointer:` is prepended before the body is checked."""
+    with pytest.raises(WorkspaceError, match="bare backtick"):
+        append_record(project, "friction", "body", friction_kind="tool-defect", pointer="a `b`")
+    assert not (project / "friction.md").exists()
+
+
+def test_the_append_cli_guards_the_friction_pointer(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arguments = ["append", project, "friction", "--kind", "tool-defect", "--pointer", "a `b`", "--body", "x"]
+    assert run(*arguments) == 1
+    assert "bare backtick" in capsys.readouterr().err
+    assert not (project / "friction.md").exists()
+
+
 def test_a_fenced_block_may_hold_a_heading_a_backtick_and_a_dollar(project: Path) -> None:
     body = "Example:\n\n```\n# not a heading\nprice $5 and `x`\n```"
     result = append_record_with_tokens(project, "decision", body, entry_id="fenced")

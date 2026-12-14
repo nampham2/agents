@@ -360,6 +360,74 @@ def edit_document(
     return result
 
 
+def _record_body(kind: str, body: str, friction_kind: str | None, pointer: str | None) -> str:
+    """The final stored body, refused when it would corrupt the record's Markdown.
+
+    The guard runs on the text that is stored, after `_friction_body` prepends `Kind:` and `Pointer:`, so a
+    corrupting pointer is refused like a corrupting sentence. Every writer reaches it through `append_record`.
+    """
+    body = body.strip()
+    if not body:
+        raise WorkspaceError("record body must not be empty")
+    if kind == "friction":
+        body = _friction_body(body, friction_kind, pointer)
+    elif friction_kind is not None or pointer is not None:
+        raise WorkspaceError("--kind and --pointer belong to a friction entry")
+    _check_record_body(body)
+    return body
+
+
+def _record_entry_id(entry_id: str | None) -> str:
+    if entry_id is None:
+        entry_id = f"entry-{uuid.uuid4().hex}"
+    if ENTRY_ID_PATTERN.fullmatch(entry_id) is None:
+        raise WorkspaceError("entry ID must contain only lowercase letters, digits, and hyphens")
+    return entry_id
+
+
+def _record_document(project_dir: Path, kind: str, task_id: str | None) -> tuple[str, Path]:
+    document = {"decision": "spec", "finding": "notes", "friction": "friction"}.get(kind, "")
+    if not document:
+        raise WorkspaceError("record kind must be decision, finding or friction")
+    if kind == "friction" and task_id is not None:
+        raise WorkspaceError("a friction entry belongs to the project, not to a task")
+    return document, _managed_path(project_dir, document, task_id)
+
+
+def _replayed_record(
+    kind: str, current: str, marker: str, entry_id: str, body_digest: str, path: Path
+) -> dict[str, Any] | None:
+    """The stored result when this entry ID already holds this body, a conflict when it holds another."""
+    if entry_id not in [match.group("id") for match in ENTRY_MARKER_PATTERN.finditer(current)]:
+        return None
+    start = current.index(marker)
+    end = current.find("\n<!-- research-entry: ", start + len(marker))
+    existing = current[start:end if end >= 0 else len(current)]
+    if ENTRY_BODY_PATTERN.findall(existing) != [body_digest]:
+        raise WorkspaceConflict(f"entry ID already exists with different content: {entry_id}")
+    return {
+        "operation": f"{kind}.append", "entry_id": entry_id, "path": str(path),
+        "anchor": entry_id, "document_sha256": document_sha256(current), "existing": True,
+    }
+
+
+def _entry_block(marker: str, body_digest: str, entry_id: str, body: str) -> str:
+    newline = "\n"
+    return (
+        f"{marker}{newline}<!-- research-body-sha256: {body_digest} -->{newline}"
+        f"<a id=\"{entry_id}\"></a>{newline}"
+        f"### {now_iso()} \u2014 {entry_id}{newline}{newline}{body}{newline}"
+    )
+
+
+def _record_replacement(kind: str, current: str, entry: str) -> str:
+    newline = "\n"
+    if kind == "decision":
+        _, _, _, end = _section_span(current, "Decision history")
+        return current[:end].rstrip("\r\n") + newline + newline + entry + current[end:]
+    return current.rstrip("\r\n") + newline + newline + entry
+
+
 def append_record(
     project_dir: Path,
     kind: str,
@@ -371,28 +439,16 @@ def append_record(
     friction_kind: str | None = None,
     pointer: str | None = None,
 ) -> dict[str, Any]:
-    """Append an idempotent decision, task finding or friction entry under the project lock."""
-    body = body.strip()
-    if not body:
-        raise WorkspaceError("record body must not be empty")
-    if kind == "friction":
-        body = _friction_body(body, friction_kind, pointer)
-    elif friction_kind is not None or pointer is not None:
-        raise WorkspaceError("--kind and --pointer belong to a friction entry")
-    if entry_id is None:
-        entry_id = f"entry-{uuid.uuid4().hex}"
-    if ENTRY_ID_PATTERN.fullmatch(entry_id) is None:
-        raise WorkspaceError("entry ID must contain only lowercase letters, digits, and hyphens")
+    """Append an idempotent decision, task finding or friction entry under the project lock.
+
+    This is the one writer, so its corrupting-body guard covers the CLI and every internal caller.
+    """
+    body = _record_body(kind, body, friction_kind, pointer)
+    entry_id = _record_entry_id(entry_id)
     project_dir = project_dir.resolve()
-    document = {"decision": "spec", "finding": "notes", "friction": "friction"}.get(kind, "")
-    if not document:
-        raise WorkspaceError("record kind must be decision, finding or friction")
-    if kind == "friction" and task_id is not None:
-        raise WorkspaceError("a friction entry belongs to the project, not to a task")
-    path = _managed_path(project_dir, document, task_id)
+    _, path = _record_document(project_dir, kind, task_id)
     marker = f"<!-- research-entry: {entry_id} -->"
     body_digest = document_sha256(body)
-    newline = "\n"
     try:
         with DirectoryLock(project_dir / ".project.lock", timeout=lock_timeout):
             state = _load_state(project_dir)
@@ -400,29 +456,10 @@ def append_record(
                 raise WorkspaceError("project execution is active; resolve executor ownership before appending records")
             fresh = FRICTION_HEADER if kind == "friction" else f"# Task {task_id} notes\n"
             current = read_text(path, preserve_newlines=True) if path.exists() else fresh
-            existing_ids = [match.group("id") for match in ENTRY_MARKER_PATTERN.finditer(current)]
-            if entry_id in existing_ids:
-                start = current.index(marker)
-                end = current.find("\n<!-- research-entry: ", start + len(marker))
-                existing = current[start:end if end >= 0 else len(current)]
-                existing_digests = ENTRY_BODY_PATTERN.findall(existing)
-                if existing_digests == [body_digest]:
-                    return {
-                        "operation": f"{kind}.append", "entry_id": entry_id, "path": str(path),
-                        "anchor": entry_id, "document_sha256": document_sha256(current), "existing": True,
-                    }
-                raise WorkspaceConflict(f"entry ID already exists with different content: {entry_id}")
-            stamp = now_iso()
-            entry = (
-                f"{marker}{newline}<!-- research-body-sha256: {body_digest} -->{newline}"
-                f"<a id=\"{entry_id}\"></a>{newline}"
-                f"### {stamp} — {entry_id}{newline}{newline}{body}{newline}"
-            )
-            if kind == "decision":
-                _, _, _, end = _section_span(current, "Decision history")
-                replacement = current[:end].rstrip("\r\n") + newline + newline + entry + current[end:]
-            else:
-                replacement = current.rstrip("\r\n") + newline + newline + entry
+            replayed = _replayed_record(kind, current, marker, entry_id, body_digest, path)
+            if replayed is not None:
+                return replayed
+            replacement = _record_replacement(kind, current, _entry_block(marker, body_digest, entry_id, body))
             atomic_write_text(path, replacement)
     except OSError as error:
         raise WorkspaceError(f"cannot write {path}: {error}") from error
@@ -461,7 +498,6 @@ def append_record_with_tokens(
     pointer: str | None = None,
 ) -> dict[str, Any]:
     """`append_record` plus the refreshed token of the document it wrote, for the CLI result."""
-    _check_record_body(body)
     result = append_record(
         project_dir, kind, body, task_id=task_id, entry_id=entry_id, lock_timeout=lock_timeout,
         friction_kind=friction_kind, pointer=pointer,

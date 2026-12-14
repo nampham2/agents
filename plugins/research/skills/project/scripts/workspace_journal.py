@@ -24,7 +24,7 @@ from workspace_lib import (
     planning_path,
     read_text,
 )
-from workspace_session import _load_state, prepare_update
+from workspace_session import _load_state, prepare_update, retitle_documents
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -390,6 +390,9 @@ def _prepare_operation(
     candidate = _checked_candidate(project, action, state, expected, patch, result)
     if after_guards is not None:
         documents, patch, result = after_guards((documents, patch, result))
+        # The hook may add, drop or replace a document: re-check every entry that is now journaled against
+        # the request's tokens, so a hook-added document is guarded instead of raising KeyError on `before`.
+        before = _checked_documents(project, documents, request.get("tokens", {}))
     journal = {
         "kind": "metadata",
         "id": operation_id,
@@ -448,12 +451,22 @@ def _checked_candidate(
 
 
 def _finish_operation(project: Path, path: Path, journal: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
-    """Settle the journal after the advance: rebuild the index once and mark the operation complete."""
+    """Settle the journal after the advance: rebuild the index once, mark the operation complete, retitle the briefing.
+
+    The briefing is retitled last, after the completed journal is persisted: a hook that wrote it earlier could
+    leave a new H1 behind while the journal said nothing was saved. A failure here cannot report a saved list
+    that hides the new H1, because the H1 is written only after everything else landed.
+    """
     if journal["state_committed"] and not journal["complete"]:
         _rebuild_index_after_commit(project.parent, "operation state is committed", 5.0)
     journal["complete"] = True
     result["complete"] = True
     atomic_write_json(path, journal)
+    title = result.pop("_briefing_title", None)
+    if title is not None:
+        changed = retitle_documents(project, title, names=("briefing.md",))
+        if changed:
+            result["title_documents"] = changed
     return result
 
 
@@ -517,9 +530,4 @@ def _recover_operation(project: Path, path: Path, *, apply: bool) -> dict[str, A
         raise WorkspaceError("command/memory attempts require their own same-ID recovery; never generic replay")
     with DirectoryLock(project / ".project.lock"):
         result = _advance(project, path, journal)
-    if journal["state_committed"] and not journal["complete"]:
-        _rebuild_index_after_commit(project.parent, "operation state is committed", 5.0)
-    journal["complete"] = True
-    result["complete"] = True
-    atomic_write_json(path, journal)
-    return result
+    return _finish_operation(project, path, journal, result)

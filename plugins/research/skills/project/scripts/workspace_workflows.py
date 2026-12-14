@@ -79,7 +79,7 @@ from workspace_fields import (
     NESTED_INPUTS,
     NESTED_REQUIRED,
 )
-from workspace_gates import GATE_PRE_RULES, gates_change, gates_discover, gates_run
+from workspace_gates import GATE_PRE_RULES, gates_change, gates_discover, gates_run, missing_kinds
 from workspace_goldfish import (
     GOLDFISH_PRE_RULES,
     OPERATION_FIELDS,
@@ -174,7 +174,6 @@ from workspace_session import (
     decision_state,
     mode_counter_values,
     prepare_update,
-    retitle_documents,
 )
 
 # Shortest reflection `finalize` accepts: enough for an outcome and a limitation, not a bare token.
@@ -2090,17 +2089,20 @@ GATE_WORDS_ASK = (
 
 
 def _gate_words(state: dict[str, Any]) -> dict[str, Any]:
-    """What the first code task start would ask for: the approved commands, or the approval ask."""
+    """What the first code task start would accept: the approved commands, or the approval ask.
+
+    A command list alone is not enough: `task start` also needs a base commit and a command or waiver for every
+    mandatory kind, so a partial approval asks instead of claiming one.
+    """
     stored = state.get("gates")
-    if not isinstance(stored, dict):
-        return {}
-    commands = stored.get("commands") or []
+    gates = stored if isinstance(stored, dict) else {}
+    commands = gates.get("commands")
+    commands = [item for item in commands if isinstance(item, dict)] if isinstance(commands, list) else []
+    waiver = gates.get("waiver") if isinstance(gates.get("waiver"), dict) else None
     approved = [
-        {"id": item.get("id"), "kind": item.get("kind"), "argv": item.get("argv")}
-        for item in commands
-        if isinstance(item, dict)
+        {"id": item.get("id"), "kind": item.get("kind"), "argv": item.get("argv")} for item in commands
     ]
-    if approved:
+    if approved and gates.get("base_commit") and not missing_kinds(commands, waiver):
         return {"approved": approved}
     return {"ask": GATE_WORDS_ASK}
 
@@ -2155,13 +2157,13 @@ def _dispatch(project: Path, action: str, request: dict[str, Any], state: dict[s
     return built
 
 
-def _retitle_reconcile(project: Path, built: Built) -> Built:
+def _retitle_reconcile(built: Built) -> Built:
     """Re-render the H1 documents of a reconcile patch that changes the title.
 
-    Reconcile already holds `.project.lock`, so the title write takes the locked form. The
-    specification is retitled inside the journaled documents, because the journal owns that file;
-    the briefing is not a journal document and is written directly, its token reported beside the
-    result.
+    The specification is retitled inside the journaled documents, because the journal owns that file. The
+    briefing is not a journal document: its title is recorded in the result and written by
+    `workspace_journal._finish_operation` once the journal has advanced, so a later refusal cannot leave a new
+    H1 behind a journal that says nothing was saved.
     """
     documents, patch, result = built
     if not patch or "title" not in patch:
@@ -2171,10 +2173,7 @@ def _retitle_reconcile(project: Path, built: Built) -> Built:
     title = patch["title"]
     if "spec" in documents:
         documents["spec"] = _retitled(documents["spec"], title)
-    changed = retitle_documents(project, title, names=("briefing.md",), locked=True)
-    if changed:
-        result["title_documents"] = changed
-    return documents, patch, result
+    return documents, patch, {**result, "_briefing_title": title}
 
 
 def _journaled_write(
@@ -2496,7 +2495,7 @@ def _write_workflow(project: Path, action: str, request: dict[str, Any]) -> dict
         note(task=request["task"])
     if action == "goldfish" and request.get("operation") in OPERATIONS:
         note(operation=request["operation"])
-    after_guards = (lambda built: _retitle_reconcile(project, built)) if action == "reconcile" else None
+    after_guards = _retitle_reconcile if action == "reconcile" else None
     return run_operation(
         project, action, request, lambda state: _dispatch(project, action, request, state), after_guards
     )
