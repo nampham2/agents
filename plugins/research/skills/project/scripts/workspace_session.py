@@ -884,7 +884,7 @@ def update_project_data(
     state carries the re-rendered documents' tokens under `title_documents`.
     """
     project_dir = project_dir.resolve()
-    state = prepare_update(_load_state(project_dir), patch)
+    state = prepare_update(_load_state(project_dir), patch, warnings=warnings)
     changed: dict[str, str] = {}
 
     def retitle(current: dict[str, Any]) -> None:
@@ -900,6 +900,8 @@ def update_project_data(
 
 
 UPDATE_FIELDS = {"title", "status", "review", "cancellation_reason", "predecessor", "tasks"}
+# Fields whose silent merge is reported: a patched name or effect that differs from the stored task.
+REPORTED_MERGE_FIELDS = ("name", "effect")
 # Fields only a verifying operation may patch: `update` must not be able to declare a worktree or
 # move the target root without the Git observations the `worktree` action insists on.
 INTERNAL_UPDATE_FIELDS = UPDATE_FIELDS | {
@@ -908,8 +910,76 @@ INTERNAL_UPDATE_FIELDS = UPDATE_FIELDS | {
 }
 
 
-def prepare_update(current: dict[str, Any], patch: dict[str, Any], *, internal: bool = False) -> dict[str, Any]:
-    """Build a candidate without writing or mutating the caller's state."""
+def _merge_reported(task: dict[str, Any], change: dict[str, Any], warnings: list[str] | None) -> None:
+    """Merge one task change, reporting a differing name or effect that the merge would apply silently."""
+    before = {field: copy.deepcopy(task.get(field)) for field in REPORTED_MERGE_FIELDS}
+    _merge(task, change)
+    if warnings is None:
+        return
+    for field in REPORTED_MERGE_FIELDS:
+        if field in change and task.get(field) != before[field]:
+            warnings.append(
+                f"task {task['id']} update changes {field} from {before[field]!r} to {task.get(field)!r}"
+            )
+
+
+def _validate_task_change(change: object) -> dict[str, Any]:
+    """Refuse a task change that is malformed or writes a tool-managed field."""
+    if not isinstance(change, dict) or not isinstance(change.get("id"), str) or not change["id"].strip():
+        raise WorkspaceError("each task update needs a non-empty id")
+    if set(TASK_DURABLE_FIELDS) & change.keys():
+        raise WorkspaceError(
+            "generation and counter are tool-managed: block_generation and assignment_counter cannot be set"
+        )
+    if "replan" in change:
+        raise WorkspaceError("replan is written by task finish; it cannot be set")
+    return change
+
+
+def _merge_task_changes(
+    changes: list[Any], state: dict[str, Any], *, durable: bool, warnings: list[str] | None,
+) -> None:
+    """Merge validated task changes by id, appending each new task, and report a differing name or effect."""
+    by_id = {task["id"]: task for task in state["tasks"]}
+    originals = copy.deepcopy(by_id)
+    seen: set[str] = set()
+    for change in changes:
+        change = _validate_task_change(change)
+        task_id = change["id"]
+        if task_id in seen:
+            raise WorkspaceError(f"duplicate task update: {task_id}")
+        seen.add(task_id)
+        if task_id in by_id:
+            _merge_reported(by_id[task_id], change, warnings)
+            if durable:
+                by_id[task_id].update(stamp_transitions(originals[task_id], by_id[task_id]))
+        else:
+            state["tasks"].append(_new_task(change, durable))
+
+
+def _drop_replaced_settings(state: dict[str, Any], changes: dict[str, Any]) -> None:
+    """Drop the settings a patch replaces before it merges: a null leaves the field unset."""
+    for key in SETTINGS_FIELDS[:2]:
+        if key in changes:
+            state.pop(key, None)
+
+
+def _drop_none_settings(state: dict[str, Any]) -> None:
+    """Remove the settings a patch unset, after the merge."""
+    for key in SETTINGS_FIELDS:
+        if key in state and state[key] is None:
+            del state[key]
+
+
+def prepare_update(
+    current: dict[str, Any], patch: dict[str, Any], *, internal: bool = False,
+    warnings: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build a candidate without writing or mutating the caller's state.
+
+    `warnings`, when given, receives a report of each patched task name or effect that differs from the
+    stored task: the merge applies it, so the report is the only sign of the change.
+    """
     state = copy.deepcopy(current)
     if not isinstance(patch, dict):
         raise WorkspaceError("update patch must be a JSON object")
@@ -920,40 +990,15 @@ def prepare_update(current: dict[str, Any], patch: dict[str, Any], *, internal: 
     task_changes = changes.pop("tasks", [])
     if not isinstance(task_changes, list):
         raise WorkspaceError("update tasks must be an array of objects with unique ids")
-    by_id = {task["id"]: task for task in state["tasks"]}
-    originals = copy.deepcopy(by_id)
     # The candidate decides, so an internal patch that sets `policy_version` with tasks stamps for the new policy.
     candidate_policy = {**state, "policy_version": changes["policy_version"]} if "policy_version" in changes else state
-    durable = task_durable_enabled(candidate_policy)
-    seen: set[str] = set()
-    for change in task_changes:
-        if not isinstance(change, dict) or not isinstance(change.get("id"), str) or not change["id"].strip():
-            raise WorkspaceError("each task update needs a non-empty id")
-        if set(TASK_DURABLE_FIELDS) & change.keys():
-            raise WorkspaceError(
-                "generation and counter are tool-managed: block_generation and assignment_counter cannot be set"
-            )
-        if "replan" in change:
-            raise WorkspaceError("replan is written by task finish; it cannot be set")
-        task_id = change["id"]
-        if task_id in seen:
-            raise WorkspaceError(f"duplicate task update: {task_id}")
-        seen.add(task_id)
-        if task_id in by_id:
-            _merge(by_id[task_id], change)
-            if durable:
-                by_id[task_id].update(stamp_transitions(originals[task_id], by_id[task_id]))
-        else:
-            state["tasks"].append(_new_task(change, durable))
+    _merge_task_changes(
+        task_changes, state, durable=task_durable_enabled(candidate_policy), warnings=warnings,
+    )
     if internal:
-        # `settings` replaces a risk or fallback and merges options per key; a null leaves the field unset.
-        for key in SETTINGS_FIELDS[:2]:
-            if key in changes:
-                state.pop(key, None)
+        _drop_replaced_settings(state, changes)
     _merge(state, changes)
     if internal:
-        for key in SETTINGS_FIELDS:
-            if key in state and state[key] is None:
-                del state[key]
+        _drop_none_settings(state)
     state["current_tasks"] = [task["id"] for task in state["tasks"] if task.get("status") == "RUNNING"]
     return state
