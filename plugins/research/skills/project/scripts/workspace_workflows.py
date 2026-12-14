@@ -2083,6 +2083,28 @@ def _finalize_result(project: Path, state: dict[str, Any], request: dict[str, An
     return documents, patch, {**result, "dangerous_actions": copy.deepcopy(state.get("dangerous_actions", []))}
 
 
+GATE_WORDS_ASK = (
+    "gates-not-approved: approve the gate commands with `workflow <project-dir> gates` "
+    "(operation approve, or waive) and the user's words"
+)
+
+
+def _gate_words(state: dict[str, Any]) -> dict[str, Any]:
+    """What the first code task start would ask for: the approved commands, or the approval ask."""
+    stored = state.get("gates")
+    if not isinstance(stored, dict):
+        return {}
+    commands = stored.get("commands") or []
+    approved = [
+        {"id": item.get("id"), "kind": item.get("kind"), "argv": item.get("argv")}
+        for item in commands
+        if isinstance(item, dict)
+    ]
+    if approved:
+        return {"approved": approved}
+    return {"ask": GATE_WORDS_ASK}
+
+
 def _default_planning_review_id(
     project: Path, state: dict[str, Any], request: dict[str, Any]
 ) -> dict[str, Any]:
@@ -2379,6 +2401,8 @@ def workflow(project: Path, action: str, request: dict[str, Any]) -> dict[str, A
             return apply_opt_in(project, request)
         before = _round_texts(project) if action == "round" else {}
         result = _workflow(project, action, request)
+        if action == "confirm":
+            result = {**result, "gate_words": _gate_words(_load_state(project))}
         # Computed at first application only: a journal replay returns the stored result without it.
         return {**result, **_round_warning(project, before)} if before else result
     except OSError as error:

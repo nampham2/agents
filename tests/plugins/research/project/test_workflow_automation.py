@@ -30,7 +30,7 @@ from workspace_lib import (
 )
 from workspace_operations import CloseOperationError, close_project, task_operation
 from workspace_session import update_project_data, validated_project_context
-from workspace_workflows import workflow
+from workspace_workflows import GATE_WORDS_ASK, workflow
 
 from tests.conftest import MANAGER, REPO_ROOT, backdate_project
 
@@ -1359,3 +1359,72 @@ def test_a_refused_check_is_stored_as_that_attempt_error(project: Path) -> None:
     assert "result" not in attempt
     assert result["passed"] is False
     assert (project / "evidence.md").read_bytes() == before
+
+
+PLANNING_TEXT = "# A1\n\nStatus: draft\n\n## Modules\n\nOne parser.\n"
+
+
+def draft(project: Path) -> dict[str, str]:
+    """A filled spec and a drafted planning document, with their tokens."""
+    fill_spec(project)
+    (project / "planning.md").write_text(PLANNING_TEXT, encoding="utf-8")
+    return {name: document_snapshot(project, name)["document_sha256"] for name in ("spec", "planning")}
+
+
+def gate_state(project: Path, gates: dict[str, Any] | None) -> None:
+    path = project / "project.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if gates is None:
+        state.pop("gates", None)
+    else:
+        state["gates"] = gates
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def confirm_alignment(
+    project: Path, current: dict[str, str], identity: str = "confirm-1", **overrides: Any
+) -> dict[str, Any]:
+    request = {
+        "id": identity,
+        "expected_revision": 0,
+        "tokens": current,
+        "kind": "alignment",
+        "requirements_sha256": current["spec"],
+        "planning_sha256": current["planning"],
+        "review_id": "A1",
+        "response": "Yes, proceed",
+        "source": "user reply in the test",
+        "scope": "requirements and design",
+    }
+    request.update(overrides)
+    return workflow(project, "confirm", request)
+
+
+@pytest.mark.parametrize(
+    ("gates", "expected"),
+    [
+        (
+            {
+                "enabled": True,
+                "commands": [{"id": "lint", "kind": "lint", "argv": ["uv", "run", "ruff", "check", "."]}],
+                "approval": None,
+                "waiver": None,
+            },
+            {"approved": [{"id": "lint", "kind": "lint", "argv": ["uv", "run", "ruff", "check", "."]}]},
+        ),
+        ({"enabled": True, "commands": [], "approval": None, "waiver": None}, {"ask": GATE_WORDS_ASK}),
+        (None, {}),
+    ],
+)
+def test_the_confirmation_carries_the_gate_words(
+    project: Path, gates: dict[str, Any] | None, expected: dict[str, Any]
+) -> None:
+    gate_state(project, gates)
+    assert confirm_alignment(project, draft(project))["gate_words"] == expected
+
+
+def test_a_stale_journal_token_refuses_the_confirm_before_it_writes(project: Path) -> None:
+    current = draft(project)
+    with pytest.raises(WorkspaceError, match="planning"):
+        confirm_alignment(project, current, tokens={**current, "planning": "0" * 64})
+    assert {name: document_snapshot(project, name)["document_sha256"] for name in ("spec", "planning")} == current
