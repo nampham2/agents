@@ -23,9 +23,9 @@ Lead with one Mermaid dependency diagram of the work breakdown, labeled with rea
 then prose. Walk the user through success and failure scenarios. Update diagrams with
 the plan.
 
-For low effort with nothing open, a short planning document is enough: lists may replace the
-diagram, and the proposal may use the combined `alignment` confirmation in [grill.md](grill.md).
-Medium and high effort keep full coverage and separate confirmations.
+For low effort with nothing open, lists may replace the diagram, and the proposal may use the
+combined `alignment` confirmation in [grill.md](grill.md). Medium and high effort keep full
+coverage and separate confirmations.
 
 ## Make effort reviewable
 
@@ -47,7 +47,7 @@ If an unknown blocks a level or choice, name it and propose the smallest investi
 disposable prototype that would resolve it, within existing authorization, and feed the result
 back. A blocking decision found later, including by the design task,
 reopens this review through [execution-changes.md](execution-changes.md); never settle it inside a
-task. Residual uncertainty needs explicit shared acceptance and a validation or contingency
+task. Residual uncertainty needs shared acceptance and a validation or contingency
 approach.
 
 ## Iterate to agreement
@@ -78,9 +78,10 @@ and write it whole with the guarded `edit ... planning` in [commands.md](command
 unrelated changes. It must stand without the chat transcript, with these sections
 (`Template: v1`):
 
-1. Header: title, review identifier (`A1`, `A2`), a status line `Status: draft` or `Status: agreed`
-   near the top in any Markdown emphasis (validation reads the first such line), the agreement
-   date and source once agreed, and the template version. Substantive changes make a new draft.
+1. Header: title, review identifier (`goldfish_NN`, the Goldfish round id), a status line
+   `Status: draft` or `Status: agreed` near the top in any Markdown emphasis (validation reads the
+   first such line), the agreement date and source once agreed, and the template version.
+   Substantive changes make a new draft.
 2. Requirements and boundaries linked to `spec.md`, with constraints and assumptions.
 3. Approach and key decisions: the chosen approach and each alternative with its trade-off and the
    requirement it serves.
@@ -121,13 +122,14 @@ revision awaiting confirmation in the continuation note.
 
 Append dated decisions for consequential changes and a confirmation entry naming the agreed
 requirements and planning revision, effort assumptions and the user's actual response. Use the
-review identifier (A1, A2) in `planning.md`, its spec link and the decisions, so approval cannot be
-reused for another proposal; a later substantive edit makes the confirmation stale. Preserve
-history, never invent confirmation.
+review identifier (`goldfish_NN`) in `planning.md`, its spec link and the decisions, so approval
+cannot be reused for another proposal; a later substantive edit makes the confirmation stale. The
+planning confirmation defaults to the latest passing planning round's id; an explicit id wins.
+Preserve history, never invent confirmation.
 
-On resume, read the linked planning document and reuse agreement that still covers the current
-proposal; a missing or draft document is not a completed gate. A project with no recorded agreement
-completes alignment before new planning or affected implementation. Pause affected work beyond
+On resume, read the linked planning document and reuse agreement that still covers the proposal; a
+missing or draft document is not a completed gate. A project with no recorded agreement completes
+alignment before new planning or implementation. Pause affected work beyond
 `ALIGNING`. Validation warns when a `PLANNING`, `EXECUTING` or `REVIEW` project lacks an agreed
 planning document; a project created on or after the gate cutoff cannot leave `ALIGNING` until its
 spec, agreed planning document and both confirmations are recorded. Neither proves agreement. The
