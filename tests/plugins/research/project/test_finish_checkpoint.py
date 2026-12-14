@@ -11,13 +11,23 @@ from unittest.mock import patch
 import manage_workspace
 import pytest
 from workspace_context import checkpoint_data
+from workspace_durability import task_finish_findings
 from workspace_journal import OperationError
-from workspace_lib import WorkspaceError, allocate_project
+from workspace_lib import WorkspaceError, allocate_project, now_iso
 from workspace_operations import _group_by_output, finish_and_checkpoint, task_operation
 from workspace_session import _load_state
 from workspace_workflows import workflow
 
+from tests.plugins.research.project.test_coordinator_gate import _finish, _project, _start, _worker
 from tests.plugins.research.project.test_lifecycle_commands import planned
+from tests.plugins.research.project.test_packets import _set
+from tests.plugins.research.project.test_workspace_gates import (
+    GIT_ENV,
+    git,
+    raw_state,
+    worktree_entry,
+    write_state,
+)
 
 
 @pytest.fixture
@@ -128,6 +138,70 @@ def test_a_validation_refusal_is_regrouped_per_output() -> None:
 @pytest.mark.parametrize("message", ["no such task", "candidate validation failed:", "candidate validation failed:\n"])
 def test_other_messages_are_left_alone(message: str) -> None:
     assert _group_by_output(message) == message
+
+
+def _repo_task(tmp_path: Path) -> tuple[Path, Path]:
+    """A coordinator project whose T02 writes `one.txt` in a recorded Git worktree, started with one attempt."""
+    project = _project(tmp_path, 6)
+    repo = Path(raw_state(project)["working_directory"])
+    (repo / "one.txt").write_text("one\n", encoding="utf-8")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "initial")
+    state = raw_state(project)
+    state["worktrees"] = [worktree_entry(repo, base_commit=git(repo, "rev-parse", "HEAD"))]
+    write_state(project, state)
+    _set(project, "T02", started_at=now_iso(), outputs=[{"root": "target", "path": "one.txt", "required": True}])
+    _start(project, "T02")
+    _worker(project, "T02", "completed")
+    return project, repo
+
+
+def test_an_uncommitted_change_outside_the_outputs_refuses_completion(tmp_path: Path) -> None:
+    project, repo = _repo_task(tmp_path)
+    (repo / "one.txt").write_text("changed\n", encoding="utf-8")
+    (repo / "other.txt").write_text("outside\n", encoding="utf-8")
+    with pytest.raises(WorkspaceError) as caught:
+        _finish(project, "T02")
+    assert "outside-write" in str(caught.value) and "other.txt" in str(caught.value)
+
+
+def test_a_committed_change_outside_the_outputs_refuses_completion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, repo = _repo_task(tmp_path)
+    (repo / "other.txt").write_text("outside\n", encoding="utf-8")
+    git(repo, "add", "other.txt")
+    # A committer date after the task start, so the start commit stays the base the log is read from.
+    monkeypatch.setitem(GIT_ENV, "GIT_COMMITTER_DATE", "2099-01-01T00:00:00+00:00")
+    git(repo, "commit", "-q", "-m", "outside write")
+    with pytest.raises(WorkspaceError) as caught:
+        _finish(project, "T02")
+    assert "outside-write" in str(caught.value) and "other.txt" in str(caught.value)
+
+
+def test_a_change_inside_the_outputs_finishes(tmp_path: Path) -> None:
+    project, repo = _repo_task(tmp_path)
+    (repo / "one.txt").write_text("changed\n", encoding="utf-8")
+    assert _finish(project, "T02")["changed_tasks"] == [{"id": "T02", "status": "DONE"}]
+
+
+def test_a_workspace_only_task_ignores_repository_changes(tmp_path: Path) -> None:
+    project, repo = _repo_task(tmp_path)
+    (project / "notes.md").write_text("notes\n", encoding="utf-8")
+    _set(project, "T02", outputs=[{"root": "workspace", "path": "notes.md", "required": True}])
+    (repo / "other.txt").write_text("outside\n", encoding="utf-8")
+    assert _finish(project, "T02")["changed_tasks"] == [{"id": "T02", "status": "DONE"}]
+
+
+def test_a_task_with_no_known_base_is_not_judged(tmp_path: Path) -> None:
+    project, repo = _repo_task(tmp_path)
+    state = raw_state(project)
+    task = next(item for item in state["tasks"] if item["id"] == "T02")
+    del task["started_at"]
+    task.update(effect={"kind": "external"}, replan={"statement": "none", "reason": "no base"})
+    (repo / "other.txt").write_text("outside\n", encoding="utf-8")
+    assert task_finish_findings(project, state, task) == []
 
 
 def test_a_regrouped_refusal_keeps_its_first_line(project: Path) -> None:

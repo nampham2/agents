@@ -247,7 +247,10 @@ class World:
         tasks = [
             {"id": identifier, "name": f"Change {name}", "success_criteria": "the module works",
              "verification": "run the tests", "effect": {"kind": "local_write", "description": f"edit {name}"},
-             "outputs": [{"root": "target", "path": f"{name}.py", "required": True}],
+             "outputs": [
+                 {"root": "target", "path": f"{name}.py", "required": True},
+                 {"root": "target", "path": f"tests/test_{name}.py", "required": True},
+             ],
              "spec_refs": ["Objective and audience"]}
             for identifier, name in (("T01", "alpha"), ("T02", "beta"))
         ]
@@ -265,6 +268,9 @@ class World:
 
     def start_task(self, task: str, name: str) -> None:
         """Start a code task and write the worker's change: one covered function in `<name>.py` of the worktree."""
+        if git(self.worktree, "status", "--porcelain"):
+            # A shared worktree keeps the finished task's work; commit it, so the next task starts from it.
+            self.commit("the finished task")
         task_operation(self.project, "start", task, expected_revision=self.state()["revision"])
         code = self.worktree / f"{name}.py"
         code.write_text(code.read_text(encoding="utf-8") + "\n\ndef more():\n    return 3\n", encoding="utf-8")
