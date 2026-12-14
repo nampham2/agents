@@ -149,15 +149,25 @@ finished before approval and a `no-repository` project are exempt.
   An approved `--cov-fail-under=N` can raise the floor and never lowers it. This is stricter than
   pytest and coverage, which read one file and let a command-line value win. A floor that cannot be
   read, or is not a number from 0 to 100, fails the run.
-- Where the floor is read from, at the directory the tests command runs in and at the repository
-  root: `fail_under` of `.coveragerc`, `.coveragerc.toml`, `setup.cfg`, `tox.ini` and
-  `pyproject.toml`; `addopts` of `pyproject.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`,
-  `.pytest.ini`, `tox.ini` and `setup.cfg`. Also read: `-c` or `--config-file`, `--cov-config` and
+- The configuration the command uses governs. The floor and the `addopts` and `--cov-config` names
+  are read at one base: the nearest directory from the command's own directory up to the repository
+  root that declares pytest or coverage configuration. A directory declares it with a non-empty
+  pytest table, or with an existing coverage source the reader reads: `.coveragerc`,
+  `.coveragerc.toml`, or a `[tool.coverage.*]` or `[coverage:*]` table in `pyproject.toml`,
+  `setup.cfg` or `tox.ini`. A bare `pyproject.toml` declares nothing, and when no directory declares
+  anything the root is the base. A member's floor governs the member's command even when it is
+  below the root's; a member that declares no floor has none; the root floor governs the root
+  command. The maximum within that base still wins. Files named by `-c`, `-o` or `--cov-config` on
+  the command line stay resolved at the command's own directory, whatever the base.
+- Where the floor is read from, at the one base that governs the command: `fail_under` of
+  `.coveragerc`, `.coveragerc.toml`, `setup.cfg`, `tox.ini` and `pyproject.toml`; `addopts` of
+  `pyproject.toml`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini` and
+  `setup.cfg`. Also read: `-c` or `--config-file`, `--cov-config` and
   `-o addopts=...` in the approved command; `--cov-config` in any `addopts`; `-c` and
   `-o addopts=...` in `PYTEST_ADDOPTS`, as pytest takes them; and `PYTEST_ADDOPTS` and
   `COVERAGE_RCFILE` in the environment the runner passes to the command. `COVERAGE_RCFILE` counts
-  only when no `--cov-config` names another file at either base, and only at the repository root,
-  so a file it names that the root does not hold fails the run. The command line's `-c`,
+  only when no `--cov-config` names another file at the governing base, and only at the repository
+  root, so a file it names that the root does not hold fails the run. The command line's `-c`,
   `--config-file`, `--cov-config` and `-o addopts=...`, and the `PYTEST_ADDOPTS` variable, count at
   the command's directory alone, and a `--cov-config` in a config file's own `addopts` stays at
   that file's base. An absolute `--directory`, or one that escapes the repository, including
@@ -174,18 +184,18 @@ finished before approval and a `no-repository` project are exempt.
 - Where the *report's* keys are rooted, and where they are not. A command that names its project
   with `--directory <dir>` or `-C <dir>` writes its coverage keys from that directory, so the gate
   prefixes the first `tests` command's report keys with it before comparing them with the change
-  set, and a key that already carries the prefix still matches. The *floor* readers above read that
-  directory as well as the repository root, and the floor is the higher of the two, so a project
-  directory with its own floor is measured and enforced — unless the directory names no base of its
-  own, as an absolute or escaping one does. The `cd <dir> &&` form is not read at all, because
+  set, and a key that already carries the prefix still matches. The *floor* readers above read the
+  governing base, which is that directory when it declares configuration, so a project directory
+  with its own floor is measured and enforced — unless the directory names no base of its own, as an
+  absolute or escaping one does. The `cd <dir> &&` form is not read at all, because
   approval refuses a tests argv whose program is not `pytest`, directly or behind a launcher.
 - Not read: a pytest config in a child directory chosen by a positional path argument (pytest
-  searches upward from that path, this reader opens only the command's directory and the repository
-  root); a `-c` or `-o` inside a config file's own `addopts` (pytest has picked its file by then); a
+  searches upward from that path, this reader opens only the governing base); a `-c` or `-o` inside
+  a config file's own `addopts` (pytest has picked its file by then); a
   floor in a config the test code loads at runtime (a `conftest.py` or plugin that changes the
   options, `pytest.main` arguments in code); the `--cov-fail-under` of a `-p` plugin; and a config
-  file in a parent or `rootdir` directory other than the repository root. Such a floor is neither
-  enforced nor refused.
+  file in a directory the base search does not reach (above the governing base, or beside the
+  command's path). Such a floor is neither enforced nor refused.
 
 ## Timing fields
 
