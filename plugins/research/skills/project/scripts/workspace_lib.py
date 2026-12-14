@@ -1864,6 +1864,23 @@ def task_stamps_enabled(state: dict[str, Any]) -> bool:
     return state.get("schema_version") == 4 and is_new_project(state)
 
 
+def task_start_bases(state: dict[str, Any], task: dict[str, Any]) -> list[dict[str, Any]]:
+    """The assignment base: per worktree the task writes in, its HEAD and the paths changed there now."""
+    import workspace_gates as gates
+
+    bases: list[dict[str, Any]] = []
+    for entry in gates._worktree_candidates(state):
+        repo = Path(entry["path"])
+        if not gates._task_paths(state, task, repo):
+            continue
+        commit = gates._head_of_root(repo)
+        if not commit:
+            continue
+        changed = sorted({change.path for change in gates.changed_files(repo, commit)})
+        bases.append({"path": str(repo), "commit": commit, "changed": changed})
+    return sorted(bases, key=lambda item: item["path"])
+
+
 def _stale_confirmation_message(document: str, kind: str, bound: bool) -> str:
     if bound:
         return (

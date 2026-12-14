@@ -20,10 +20,11 @@ from workspace_lib import (
     record_evidence,
     validate_project,
 )
-from workspace_session import next_move, project_context, update_project, update_project_data
+from workspace_session import next_move, prepare_update, project_context, update_project, update_project_data
 
 from tests.conftest import REPO_ROOT, backdate_project
 from tests.plugins.research.project.test_workspace import WorkspaceFixture
+from tests.plugins.research.project.test_workspace_gates import git
 
 
 @pytest.fixture
@@ -59,17 +60,23 @@ def aligning_state(**fields: Any) -> dict[str, Any]:
     }
 
 
-def test_aligning_in_lightweight_mode_continues_once_alignment_is_recorded() -> None:
-    # delivery_target is the recorded fact an alignment confirmation leaves; the gate exposes no state helper.
+def test_aligning_in_lightweight_mode_stops_even_when_a_delivery_target_is_recorded() -> None:
+    """A delivery target is not an alignment record: it says where delivery goes, not that the user agreed.
+
+    The gate reads the requirements, planning and alignment confirmations, so the advice keeps stopping
+    until they are recorded, whichever target is set.
+    """
     move = next_move(aligning_state(delivery_target="release"))
-    assert (move["continue"], move["stop_reason"]) == ("plan", None)
+    assert (move["continue"], move["stop_reason"]) == (None, "user-decision")
+    assert "workflow confirm" in move["move_detail"]
 
 
-def test_aligning_in_lightweight_mode_stops_until_alignment_is_recorded() -> None:
+def test_aligning_in_lightweight_mode_names_the_standing_consent() -> None:
     move = next_move(aligning_state())
     assert (move["continue"], move["stop_reason"]) == (None, "user-decision")
     assert "workflow confirm" in move["move_detail"]
     assert "optin-1" in move["move_detail"]
+    assert "standing consent" in move["move_detail"]
     assert "user's agreement" not in move["move_detail"]
 
 
@@ -81,6 +88,31 @@ def test_aligning_in_normal_mode_still_stops_for_the_user() -> None:
         "stop_reason": "user-decision",
         "move_detail": "requirements and design need the user's agreement before planning",
     }
+
+
+def test_an_update_that_starts_a_task_records_its_base(tmp_path: Path, current_mode: str) -> None:
+    """A patch that sets a task RUNNING is a start, so it records the assignment base like `task start`."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "out.txt").write_text("one\n", encoding="utf-8")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "initial")
+    state: dict[str, Any] = {
+        "schema_version": 4,
+        "created": "2026-12-14T00:00:00+00:00",
+        "policy_version": 7,
+        "options": {"mode": "lightweight"},
+        "working_directory": str(repo),
+        "worktrees": [
+            {"repository": str(repo), "path": str(repo), "kind": "existing", "role": "target", "status": "active"}
+        ],
+        "tasks": [{**task(), "status": "TODO", "block_generation": 0, "assignment_counter": 0}],
+    }
+    candidate = prepare_update(state, {"tasks": [{"id": "T01", "status": "RUNNING"}]})
+    assert candidate["tasks"][0]["start_bases"] == [
+        {"path": str(repo), "commit": git(repo, "rev-parse", "HEAD"), "changed": []}
+    ]
 
 
 def test_small_updates_execute_verify_and_close(fixture: WorkspaceFixture) -> None:

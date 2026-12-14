@@ -23,7 +23,6 @@ from workspace_lib import (
     automated_enabled,
     commit_state,
     coordinator_enabled,
-    delivery_rules,
     document_sha256,
     load_json,
     modes_enabled,
@@ -35,6 +34,8 @@ from workspace_lib import (
     tags_of,
     task_durable_enabled,
     task_packets_enabled,
+    task_stamps_enabled,
+    task_start_bases,
     validate_project,
     validate_v3_state,
     validate_v4_state,
@@ -666,20 +667,16 @@ def next_move(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def _aligning_move(state: dict[str, Any]) -> dict[str, Any]:
-    """The ALIGNING advice: the user's agreement, or what lightweight mode records instead."""
+    """The ALIGNING advice: the user's agreement, or the standing consent that answers it in lightweight mode."""
     if project_mode(state) == "lightweight":
         record = state.get("opt_in")
         opt_in = record.get("id") if isinstance(record, dict) else None
-        if delivery_rules(state).target is not None:
-            return {
-                "continue": "plan", "stop_reason": None,
-                "move_detail": "lightweight mode: the alignment is recorded; derive the tasks from the agreed design",
-            }
         return {
             "continue": None, "stop_reason": "user-decision",
             "move_detail": (
                 "lightweight mode: record the requirements, planning and alignment confirmations with "
-                f"'workflow confirm' under the standing consent (opt-in {opt_in}), then derive the tasks"
+                f"'workflow confirm' under the standing consent (opt-in {opt_in}), which answers the agreement; "
+                "the move continues once they are recorded"
             ),
         }
     return {
@@ -974,6 +971,13 @@ def _merge_task_changes(
             _merge_reported(by_id[task_id], change, warnings)
             if durable:
                 by_id[task_id].update(stamp_transitions(originals[task_id], by_id[task_id]))
+            started = (
+                task_stamps_enabled(state)
+                and by_id[task_id].get("status") == "RUNNING"
+                and originals[task_id].get("status") != "RUNNING"
+            )
+            if started:
+                by_id[task_id]["start_bases"] = task_start_bases(state, by_id[task_id])
         else:
             state["tasks"].append(_new_task(change, durable))
 

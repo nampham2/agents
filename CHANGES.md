@@ -7,11 +7,12 @@
 - uNyHNs4i: `_entry`'s final record body passes the shared record-body check; the `review_id` hint
   names the Goldfish round id (`goldfish_NN`) as `planning-review.md` does; and the briefing retitle
   runs under the project lock, reporting its own `retitle_error` instead of an incomplete journal.
-- 3Dd9FvWw: `task start` records `assignment_started_at`, refreshed on every block-and-resume; the
-  write-scope check bases on it (falling back to `started_at`, then `gates.base_commit`), names the
-  owning task, and ignores an untracked file older than the start.
+- 3Dd9FvWw: `task start` records `start_bases` (per worktree: its HEAD and the paths already
+  changed), refreshed on every block-and-resume; the write-scope check bases on it (falling back to
+  `started_at`, then `gates.base_commit`), names the owning task, and reads the recorded change
+  list only while its commit is the base.
 - h2VULMnP: the ALIGNING resume advice in lightweight mode names the standing-consent path
-  (`workflow confirm` under the opt-in) instead of asking the user to stop.
+  (`workflow confirm` under the opt-in) and still stops until the agreement is recorded.
 - LWBhf3mA: `research-project` runs the plugin copy in the project's recorded `target` worktree when
   it is executable, so a project's own gate fix is used in its run; otherwise it uses the copy
   beside the launcher and says which on stderr.

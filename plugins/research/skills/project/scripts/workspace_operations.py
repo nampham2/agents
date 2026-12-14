@@ -12,13 +12,7 @@ import workspace_durability
 from workspace_documents import append_record, edit_document, follow_up_items
 from workspace_durability import mode_gate_errors, task_finish_findings
 from workspace_evidence import evidence_entries, evidence_findings, selected_evidence_references
-from workspace_gates import (
-    _head_of_root,
-    _task_paths,
-    _worktree_candidates,
-    changed_files,
-    gate_findings,
-)
+from workspace_gates import gate_findings
 from workspace_goldfish import residual_findings
 from workspace_journal import OperationError, snapshot
 from workspace_lib import (
@@ -50,6 +44,7 @@ from workspace_lib import (
     task_durable_enabled,
     task_packets_enabled,
     task_stamps_enabled,
+    task_start_bases,
     validate_project,
     vcs_warnings,
 )
@@ -236,21 +231,6 @@ def _start_findings(state: dict[str, Any], task: dict[str, Any]) -> list[str]:
     return findings
 
 
-def _start_bases(state: dict[str, Any], task: dict[str, Any]) -> list[dict[str, Any]]:
-    """The assignment base: per worktree the task writes in, its HEAD and the paths changed there now."""
-    bases: list[dict[str, Any]] = []
-    for entry in _worktree_candidates(state):
-        repo = Path(entry["path"])
-        if not _task_paths(state, task, repo):
-            continue
-        commit = _head_of_root(repo)
-        if not commit:
-            continue
-        changed = sorted({change.path for change in changed_files(repo, commit)})
-        bases.append({"path": str(repo), "commit": commit, "changed": changed})
-    return sorted(bases, key=lambda item: item["path"])
-
-
 def task_preconditions(
     state: dict[str, Any],
     task: dict[str, Any],
@@ -259,24 +239,28 @@ def task_preconditions(
     record_ids: list[str],
     observation_ids: list[str],
     project_dir: "Path | None" = None,
+    stamp_start: bool = True,
 ) -> list[str]:
     """Every unmet precondition of `task start` or `task finish`, gathered so one message names them all.
 
     A start also records the assignment base in `task`: one `{path, commit, changed}` entry per worktree it
-    writes in, when the project carries task stamps. With a `project_dir`, a finish also lists the gate
+    writes in, when the project carries task stamps and `stamp_start` is set (a backfill starts without the
+    start stamp, so it must not record a base either). With a `project_dir`, a finish also lists the gate
     profile's findings (the early message; the shared commit check in `transition_gate_errors` is the rule
     that counts).
     """
     if action == "start":
         findings = _start_findings(state, task)
-        if task_stamps_enabled(state):
-            task["start_bases"] = _start_bases(state, task)
+        if stamp_start and task_stamps_enabled(state):
+            task["start_bases"] = task_start_bases(state, task)
         return findings
     findings = [*evidence_findings(record_ids, observation_ids), *receipt_findings(task)]
     if project_dir is not None:
         findings.extend(gate_findings(project_dir, state, {**task, "status": "DONE"}))
     if successor is not None:
         findings.extend(_start_findings(state, successor))
+        if successor.get("status") != "RUNNING" and task_stamps_enabled(state):
+            successor["start_bases"] = task_start_bases(state, successor)
     return findings
 
 
@@ -534,7 +518,7 @@ def _backfill_finish(
     selected = _task(state, task_id)
     successor = _task(state, start_next) if start_next is not None and start_next != task_id else None
     _refuse_unmet(task_id, "backfill", [
-        *task_preconditions(state, selected, "start", None, [], [], project_dir),
+        *task_preconditions(state, selected, "start", None, [], [], project_dir, stamp_start=False),
         *task_preconditions(
             state, selected, "finish", successor, evidence_record_ids or [], observation_record_ids or [],
             project_dir,

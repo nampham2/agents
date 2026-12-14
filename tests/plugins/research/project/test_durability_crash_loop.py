@@ -16,9 +16,9 @@ import pytest
 import workspace_gates
 from workspace_context import compact_context, infer_stop_reason, next_hint, start_project
 from workspace_documents import append_record
-from workspace_durability import _task_base, crash_loops, durability_view, durable_move
+from workspace_durability import _outside_write_findings, _task_base, crash_loops, durability_view, durable_move
 from workspace_invocations import INVOCATIONS_FILENAME
-from workspace_lib import WorkspaceError
+from workspace_lib import WorkspaceError, now_iso, task_start_bases
 from workspace_session import _load_state, next_move, validated_project_context
 from workspace_workflows import workflow
 
@@ -323,8 +323,6 @@ def test_a_malformed_assignment_start_is_ignored(tmp_path: Path) -> None:
 
 def test_start_bases_skips_an_unwritten_worktree_and_one_without_a_commit(tmp_path: Path) -> None:
     """Only a worktree the task writes in, with a readable HEAD, gets an entry."""
-    from workspace_operations import _start_bases
-
     plain = tmp_path / "plain"
     plain.mkdir()
     state: dict[str, Any] = {
@@ -334,9 +332,9 @@ def test_start_bases_skips_an_unwritten_worktree_and_one_without_a_commit(tmp_pa
         ],
     }
     task: dict[str, Any] = {"id": "T01", "outputs": [{"root": "workspace", "path": "notes.md", "required": True}]}
-    assert _start_bases(state, task) == []
+    assert task_start_bases(state, task) == []
     task["outputs"] = [{"root": "target", "path": "one.txt", "required": True}]
-    assert _start_bases(state, task) == []
+    assert task_start_bases(state, task) == []
 
 
 def test_a_recorded_commit_no_longer_in_the_history_falls_back(tmp_path: Path) -> None:
@@ -348,3 +346,16 @@ def test_a_recorded_commit_no_longer_in_the_history_falls_back(tmp_path: Path) -
     task.pop("assignment_started_at", None)
     task["start_bases"] = [{"path": str(repo), "commit": "0" * 40, "changed": []}]
     assert _task_base(state, task, repo) == workspace_gates._start_commit(repo, task["started_at"])
+
+
+def test_a_stale_recorded_change_list_does_not_hide_an_outside_write(tmp_path: Path) -> None:
+    """A rewritten history leaves the old `changed` list stale: it hides nothing once its commit is gone."""
+    project, repo = _repo_task(tmp_path)
+    state = _load_state(project)
+    task = next(item for item in state["tasks"] if item["id"] == "T02")
+    task["started_at"] = now_iso()
+    task.pop("assignment_started_at", None)
+    task["start_bases"] = [{"path": str(repo), "commit": "0" * 40, "changed": ["other.txt"]}]
+    (repo / "other.txt").write_text("outside\n", encoding="utf-8")
+    findings = _outside_write_findings(state, task)
+    assert any("other.txt" in finding for finding in findings)

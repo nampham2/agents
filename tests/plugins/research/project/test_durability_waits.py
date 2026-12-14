@@ -24,12 +24,19 @@ from workspace_operations import task_operation
 from workspace_session import _load_state, validated_project_context
 from workspace_workflows import input_schema, worker_events, workflow
 
-from tests.plugins.research.project.test_coordinator_gate import _finish, _worker
+from tests.plugins.research.project.test_coordinator_gate import (
+    _evidence,
+    _finish,
+    _project,
+    _receipt,
+    _start,
+    _worker,
+)
 from tests.plugins.research.project.test_durability_effects import lines, make_running, manage
 from tests.plugins.research.project.test_finish_checkpoint import _repo_task
 from tests.plugins.research.project.test_lifecycle_commands import request
 from tests.plugins.research.project.test_packets import _set
-from tests.plugins.research.project.test_workspace_gates import GIT_ENV, git
+from tests.plugins.research.project.test_workspace_gates import GIT_ENV, git, raw_state, worktree_entry, write_state
 
 PAST = "2020-01-01T09:00:00+00:00"
 FUTURE = "2099-01-01T09:00:00+00:00"
@@ -312,3 +319,87 @@ def test_a_blocked_then_resumed_task_finishes_without_a_false_outside_write(
     _worker(project, "T02", "completed")
     (repo / "one.txt").write_text("changed\n", encoding="utf-8")
     assert _finish(project, "T02")["changed_tasks"] == [{"id": "T02", "status": "DONE"}]
+
+
+def test_a_dirty_tracked_file_at_resume_is_not_an_outside_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tracked file already dirty at the resume is in the recorded base, so it is not the task's write."""
+    monkeypatch.setitem(GIT_ENV, "GIT_COMMITTER_DATE", "2020-01-01T00:00:00+00:00")
+    project, repo = _repo_task(tmp_path)
+    (repo / "kept.txt").write_text("kept\n", encoding="utf-8")
+    git(repo, "add", "kept.txt")
+    git(repo, "commit", "-q", "-m", "tracked before the resume")
+    _set(project, "T02", started_at="2021-01-01T00:00:00+00:00")
+    block(project, "T02", reason="waiting for the reviewer")
+    (repo / "kept.txt").write_text("dirty before the resume\n", encoding="utf-8")
+    monkeypatch.setattr(workspace_lib, "GATES_ENFORCED_FROM", "2020-01-01T00:00:00+00:00")
+    task_operation(project, "start", "T02", expected_revision=_load_state(project)["revision"])
+    recorded = next(item for item in _load_state(project)["tasks"] if item["id"] == "T02")["start_bases"]
+    assert recorded[0]["changed"] == ["kept.txt"]
+    _worker(project, "T02", "completed")
+    (repo / "one.txt").write_text("changed\n", encoding="utf-8")
+    assert _finish(project, "T02")["changed_tasks"] == [{"id": "T02", "status": "DONE"}]
+
+
+def _repo_todo(tmp_path: Path) -> tuple[Path, Path]:
+    """A policy-7 project whose T02 writes `one.txt` in a recorded Git worktree and is still TODO."""
+    project = make_running(tmp_path, start=())
+    repo = Path(raw_state(project)["working_directory"])
+    (repo / "one.txt").write_text("one\n", encoding="utf-8")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "initial")
+    state = raw_state(project)
+    state["worktrees"] = [worktree_entry(repo, base_commit=git(repo, "rev-parse", "HEAD"))]
+    write_state(project, state)
+    _set(project, "T02", outputs=[{"root": "target", "path": "one.txt", "required": True}])
+    return project, repo
+
+
+def test_a_backfilled_task_is_still_judged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A backfill has no start stamp, so the base its start half wrote is ignored and outside writes are caught."""
+    project, repo = _repo_todo(tmp_path)
+    head = git(repo, "rev-parse", "HEAD")
+    state = raw_state(project)
+    state["gates"] = {"enabled": False, "commands": [], "approval": None, "waiver": None, "base_commit": head}
+    write_state(project, state)
+    (repo / "outside.txt").write_text("outside\n", encoding="utf-8")
+    monkeypatch.setattr(workspace_lib, "GATES_ENFORCED_FROM", "2020-01-01T00:00:00+00:00")
+    task_operation(
+        project, "finish", "T02", expected_revision=_load_state(project)["revision"],
+        evidence_record_ids=[_evidence(project, "T02")], backfill=True, note="the work was done earlier",
+    )
+    state = _load_state(project)
+    task = next(item for item in state["tasks"] if item["id"] == "T02")
+    findings = workspace_durability.task_finish_findings(project, state, {**task, "status": "DONE"})
+    assert any("outside-write" in finding and "outside.txt" in finding for finding in findings)
+
+
+def test_a_successor_started_by_start_next_records_its_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--start-next` starts an assignment, so it records the successor's base and its dirty paths."""
+    project = _project(tmp_path, 6)
+    repo = Path(raw_state(project)["working_directory"])
+    (repo / "kept.txt").write_text("kept\n", encoding="utf-8")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "initial")
+    state = raw_state(project)
+    state["worktrees"] = [worktree_entry(repo, base_commit=git(repo, "rev-parse", "HEAD"))]
+    write_state(project, state)
+    _set(project, "T02", outputs=[{"root": "target", "path": "one.txt", "required": True}])
+    _start(project, "T01")
+    _worker(project, "T01", "completed")
+    _receipt(project, "T01")
+    (repo / "kept.txt").write_text("dirty before the successor\n", encoding="utf-8")
+    monkeypatch.setattr(workspace_lib, "GATES_ENFORCED_FROM", "2020-01-01T00:00:00+00:00")
+    _finish(project, "T01", start_next="T02")
+    successor = next(item for item in _load_state(project)["tasks"] if item["id"] == "T02")
+    assert successor["status"] == "RUNNING"
+    assert successor["start_bases"] == [{
+        "path": str(repo), "commit": git(repo, "rev-parse", "HEAD"), "changed": ["kept.txt"],
+    }]
