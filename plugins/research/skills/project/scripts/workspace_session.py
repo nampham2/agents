@@ -664,6 +664,22 @@ def next_move(state: dict[str, Any]) -> dict[str, Any]:
     return move
 
 
+def _aligning_move(state: dict[str, Any]) -> dict[str, Any]:
+    """The ALIGNING advice: the user's agreement, or the standing consent that answers it in lightweight mode."""
+    if project_mode(state) == "lightweight":
+        return {
+            "continue": "plan", "stop_reason": None,
+            "move_detail": (
+                "lightweight mode: record the requirements, planning and alignment confirmations with "
+                f"'workflow confirm' under the standing consent (opt-in {state['opt_in']['id']}), then derive the tasks"
+            ),
+        }
+    return {
+        "continue": None, "stop_reason": "user-decision",
+        "move_detail": "requirements and design need the user's agreement before planning",
+    }
+
+
 def _base_move(state: dict[str, Any]) -> dict[str, Any]:
     """The move from the task graph and the closure steps alone."""
     tasks = state["tasks"]
@@ -671,10 +687,7 @@ def _base_move(state: dict[str, Any]) -> dict[str, Any]:
     if status in ("DONE", "CANCELLED"):
         return {"continue": None, "stop_reason": "closed", "move_detail": f"the project is {status}"}
     if status == "ALIGNING":
-        return {
-            "continue": None, "stop_reason": "user-decision",
-            "move_detail": "requirements and design need the user's agreement before planning",
-        }
+        return _aligning_move(state)
     running = [task["id"] for task in tasks if task["status"] == "RUNNING"]
     if running:
         return {"continue": running[0], "stop_reason": None, "move_detail": f"{running[0]} is running; keep working it"}

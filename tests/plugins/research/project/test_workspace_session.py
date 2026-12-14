@@ -20,7 +20,7 @@ from workspace_lib import (
     record_evidence,
     validate_project,
 )
-from workspace_session import project_context, update_project, update_project_data
+from workspace_session import next_move, project_context, update_project, update_project_data
 
 from tests.conftest import REPO_ROOT, backdate_project
 from tests.plugins.research.project.test_workspace import WorkspaceFixture
@@ -49,6 +49,31 @@ def task(task_id: str = "T01") -> dict[str, Any]:
         "verification": "Run the output check",
         "effect": {"kind": "none"},
         "outputs": [{"root": "target", "path": "out.txt", "required": True}],
+    }
+
+
+def aligning_state(**fields: Any) -> dict[str, Any]:
+    return {
+        "status": "ALIGNING", "tasks": [], "options": {"mode": "lightweight", "coordinator": True},
+        "policy_version": 7, "opt_in": {"id": "optin-1"}, **fields,
+    }
+
+
+def test_aligning_in_lightweight_mode_names_the_standing_consent() -> None:
+    move = next_move(aligning_state())
+    assert (move["continue"], move["stop_reason"]) == ("plan", None)
+    assert "optin-1" in move["move_detail"]
+    assert "standing consent" in move["move_detail"]
+    assert "user's agreement" not in move["move_detail"]
+
+
+def test_aligning_in_normal_mode_still_stops_for_the_user() -> None:
+    state = aligning_state(options={"coordinator": True})
+    del state["opt_in"]
+    assert next_move(state) == {
+        "continue": None,
+        "stop_reason": "user-decision",
+        "move_detail": "requirements and design need the user's agreement before planning",
     }
 
 
