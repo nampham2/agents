@@ -155,6 +155,14 @@ of its commits happen at once. Both are timezone-aware ISO-8601, `finished_at` b
 A launcher older than the release that introduced them rejects a task that carries them and names a
 newer plugin as the likely cause, which is why projects created earlier never gain one.
 
+At policy 4 a task entering `RUNNING` also carries `assignment_started_at`, the moment that
+assignment began: it is written with `assignment_counter` and refreshed on every block-and-resume,
+so a resumed task is judged from where it resumed. The write-scope check takes its base from it
+(the newest commit at or before it), falling back to `started_at` and then `gates.base_commit`
+when it is absent, malformed or finds no commit; a malformed value is ignored, never an error. An
+untracked path whose mtime predates it is not reported as an outside write. A launcher older than
+the release that introduced it rejects a task that carries it.
+
 At policy 5 a task also carries `spec_refs` (the exact `###` heading text under `## Current
 specification`, at least one while the task is not `DONE` or `SKIPPED`) and `decision_refs` (IDs of
 `research-entry` markers in `spec.md`); both are lists of unique strings, and an edit to either

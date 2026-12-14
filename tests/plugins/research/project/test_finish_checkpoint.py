@@ -198,7 +198,9 @@ def test_a_task_with_no_known_base_is_not_judged(tmp_path: Path) -> None:
     project, repo = _repo_task(tmp_path)
     state = raw_state(project)
     task = next(item for item in state["tasks"] if item["id"] == "T02")
+    # Both stamps are bases (the assignment start is read first), so "no known base" means neither.
     del task["started_at"]
+    del task["assignment_started_at"]
     task.update(effect={"kind": "external"}, replan={"statement": "none", "reason": "no base"})
     (repo / "other.txt").write_text("outside\n", encoding="utf-8")
     assert task_finish_findings(project, state, task) == []

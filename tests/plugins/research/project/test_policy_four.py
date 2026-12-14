@@ -149,11 +149,14 @@ def test_the_keys_are_errors_below_policy_four(tmp_path: Path, policy: int) -> N
 # --- stamping, route by route -----------------------------------------------------------------------------
 
 
-def test_stamp_transitions_is_pure_and_positive_listed() -> None:
+def test_stamp_transitions_is_pure_and_positive_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The clock is pinned so the exact return can include the assignment start a RUNNING entry stamps.
+    monkeypatch.setattr(lib, "now_iso", lambda: "2026-01-01T00:00:00+00:00")
     before = {"status": "TODO", "assignment_counter": 0, "block_generation": 0, "name": "a"}
     assert stamp_transitions(before, {**before, "status": "RUNNING"}) == {
         "block_generation": 0,
         "assignment_counter": 1,
+        "assignment_started_at": "2026-01-01T00:00:00+00:00",
     }
     assert stamp_transitions(before, {**before, "status": "BLOCKED"}) == {
         "block_generation": 1,

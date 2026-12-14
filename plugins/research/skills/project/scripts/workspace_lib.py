@@ -246,8 +246,11 @@ ASSIGNMENT_DEFAULTS: "dict[str, Any]" = {
 }
 # Policy 6 only: the replan statement `task finish` writes in coordinator mode, `{statement, reason}`.
 TASK_MODE_FIELDS = ("replan",)
+# Written by the durable stamping when a task enters RUNNING: the start of that assignment, so a resumed
+# task is judged from where it resumed. Its readers ignore a malformed value.
+TASK_BASE_FIELDS = ("assignment_started_at",)
 TASK_V4_FIELDS = TASK_FIELDS | {
-    "reads", *TASK_STAMP_FIELDS, *TASK_DURABLE_FIELDS, *TASK_PACKET_FIELDS, *TASK_MODE_FIELDS,
+    "reads", *TASK_STAMP_FIELDS, *TASK_DURABLE_FIELDS, *TASK_PACKET_FIELDS, *TASK_MODE_FIELDS, *TASK_BASE_FIELDS,
 }
 REPLAN_STATEMENTS = ("none", "changed")
 REPLAN_REASON_LIMIT = 200
@@ -1824,11 +1827,12 @@ def task_packets_enabled(state: dict[str, Any]) -> bool:
     return valid and policy >= 5
 
 
-def stamp_transitions(before: "dict[str, Any] | None", after: dict[str, Any]) -> dict[str, int]:
+def stamp_transitions(before: "dict[str, Any] | None", after: dict[str, Any]) -> dict[str, Any]:
     """The `block_generation` and `assignment_counter` values `after` must carry, from the task it replaces.
 
     `before` is None for a new task. A re-block (`task block` on a BLOCKED task) is not visible in a diff, so
     `task block` bumps the generation itself; this function covers entering BLOCKED and RUNNING and assignment edits.
+    A task entering RUNNING is a new assignment, so its start is recorded as `assignment_started_at` too.
     """
     old = before or {}
     for name in TASK_DURABLE_FIELDS:
@@ -1846,7 +1850,10 @@ def stamp_transitions(before: "dict[str, Any] | None", after: dict[str, Any]) ->
         for name in ASSIGNMENT_FIELDS
     ):
         counter += 1
-    return {"block_generation": generation, "assignment_counter": counter}
+    stamped: dict[str, Any] = {"block_generation": generation, "assignment_counter": counter}
+    if status == "RUNNING" and old.get("status") != "RUNNING":
+        stamped["assignment_started_at"] = now_iso()
+    return stamped
 
 
 def task_stamps_enabled(state: dict[str, Any]) -> bool:

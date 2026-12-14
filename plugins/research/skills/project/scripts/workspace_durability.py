@@ -520,7 +520,7 @@ R2 = (
     "use 'task finish --replan none' or '--replan changed' with --replan-reason \"<one line>\""
 )
 OUTSIDE_WRITE = (
-    "outside-write: {path} changed in {repo} and is not in the task's write scope; move it into the task's "
+    "outside-write: {path} changed in {repo} outside task {task}'s write scope; move it into the task's "
     "outputs or revert it"
 )
 K1 = (
@@ -559,10 +559,49 @@ def _attempt_findings(project: Path, state: dict[str, Any], task: dict[str, Any]
     return findings
 
 
-def _task_base(state: dict[str, Any], task: dict[str, Any], repo: Path) -> str:
-    """The commit `task` started from in `repo`: its `started_at`, else the approved gate base; empty if unknown."""
+def _assignment_start(task: dict[str, Any]) -> "datetime | None":
+    """The recorded start of the current assignment, or None when it is absent or not a time."""
+    value = task.get("assignment_started_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def _untracked_paths(repo: Path) -> set[str]:
+    """The paths Git reports untracked in `repo`; empty when it cannot say."""
     import workspace_gates as gates
 
+    try:
+        output = gates._git_bytes(repo, "ls-files", "--others", "--exclude-standard", "-z")
+    except WorkspaceError:
+        return set()
+    return {item.decode("utf-8", "surrogateescape") for item in output.split(b"\0") if item}
+
+
+def _pre_existing(repo: Path, path: str, start: "datetime | None", untracked: set[str]) -> bool:
+    """Whether `path` is an untracked file in `repo` last written before `start`, so not this assignment's."""
+    if start is None or path not in untracked:
+        return False
+    try:
+        modified = (repo / path).stat().st_mtime
+    except OSError:
+        return False
+    return datetime.fromtimestamp(modified, tz=timezone.utc) < start
+
+
+def _task_base(state: dict[str, Any], task: dict[str, Any], repo: Path) -> str:
+    """The commit `task` started from in `repo`: its assignment start, else `started_at`, else the gate base."""
+    import workspace_gates as gates
+
+    assignment = _assignment_start(task)
+    if assignment is not None:
+        commit = gates._start_commit(repo, assignment.isoformat())
+        if commit:
+            return commit
     recorded = state.get("gates")
     gate_base = recorded.get("base_commit") if isinstance(recorded, dict) else None
     fallback = gate_base if isinstance(gate_base, str) else ""
@@ -576,7 +615,8 @@ def _outside_write_findings(state: dict[str, Any], task: dict[str, Any]) -> list
     Only a recorded repository worktree that an output resolves into is read, so a workspace-only task is
     never judged by a repository it happens to sit beside. Everything since the task's start commit is
     read (`changed_files`: committed, staged, modified and untracked), so both a committed and an
-    uncommitted outside write are caught.
+    uncommitted outside write are caught; an untracked path last written before the assignment started
+    is not attributed.
     """
     import workspace_gates as gates
 
@@ -589,10 +629,13 @@ def _outside_write_findings(state: dict[str, Any], task: dict[str, Any]) -> list
         base = _task_base(state, task, repo)
         if not base:
             continue
+        start = _assignment_start(task)
+        untracked = _untracked_paths(repo)
         findings.extend(
-            OUTSIDE_WRITE.format(path=change.path, repo=repo)
+            OUTSIDE_WRITE.format(path=change.path, repo=repo, task=task["id"])
             for change in gates.changed_files(repo, base)
             if not gates._under_path(change.path, scope)
+            and not _pre_existing(repo, change.path, start, untracked)
         )
     return findings
 

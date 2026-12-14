@@ -23,8 +23,12 @@ from workspace_operations import task_operation
 from workspace_session import _load_state, validated_project_context
 from workspace_workflows import input_schema, worker_events, workflow
 
+from tests.plugins.research.project.test_coordinator_gate import _finish, _worker
 from tests.plugins.research.project.test_durability_effects import lines, make_running, manage
+from tests.plugins.research.project.test_finish_checkpoint import _repo_task
 from tests.plugins.research.project.test_lifecycle_commands import request
+from tests.plugins.research.project.test_packets import _set
+from tests.plugins.research.project.test_workspace_gates import GIT_ENV, git
 
 PAST = "2020-01-01T09:00:00+00:00"
 FUTURE = "2099-01-01T09:00:00+00:00"
@@ -281,3 +285,23 @@ def test_an_unreadable_row_passes_through_attach_waits(tmp_path: Path) -> None:
     (tmp_path / "2026-11-06-009").mkdir()
     row = dash.build_project(tmp_path / "2026-11-06-009")
     assert row["unreadable"] and dash.attach_waits([row], dash.utcnow()) == [row]
+
+
+def test_a_blocked_then_resumed_task_finishes_without_a_false_outside_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A block and resume is a new assignment: a change made before the resume is not blamed on it."""
+    monkeypatch.setitem(GIT_ENV, "GIT_COMMITTER_DATE", "2020-01-01T00:00:00+00:00")
+    project, repo = _repo_task(tmp_path)
+    # The first start is old, so the old derivation of the base lands on the initial commit.
+    _set(project, "T02", started_at="2021-01-01T00:00:00+00:00")
+    block(project, "T02", reason="waiting for the reviewer")
+    (repo / "other.txt").write_text("another task's work\n", encoding="utf-8")
+    git(repo, "add", "other.txt")
+    # Between the first start and the resume, so only the resume's own start is after it.
+    monkeypatch.setitem(GIT_ENV, "GIT_COMMITTER_DATE", "2022-01-01T00:00:00+00:00")
+    git(repo, "commit", "-q", "-m", "another task's commit")
+    task_operation(project, "start", "T02", expected_revision=_load_state(project)["revision"])
+    _worker(project, "T02", "completed")
+    (repo / "one.txt").write_text("changed\n", encoding="utf-8")
+    assert _finish(project, "T02")["changed_tasks"] == [{"id": "T02", "status": "DONE"}]
