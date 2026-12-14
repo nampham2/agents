@@ -579,20 +579,26 @@ def _working_prefix(state: dict[str, Any], found: list[dict[str, Any]]) -> "Pure
 
 
 def _wanted_paths(
-    entry: dict[str, Any], prefix: "PurePosixPath | None", task: dict[str, Any], named_roots: "dict[str, str]"
+    entry: dict[str, Any],
+    prefix: "PurePosixPath | None",
+    task: dict[str, Any],
+    named_roots: "dict[str, str]",
+    *,
+    required_only: bool = True,
 ) -> list[str]:
-    """The required outputs of `task` that belong to `entry`, as paths relative to that worktree's root.
+    """The outputs of `task` that belong to `entry`, as paths relative to that worktree's root.
 
     A `target` output resolves under the working directory, so it carries that directory's prefix inside the
     worktree. An output under a recorded name belongs to the entry the name records, whatever the working
-    directory is, and needs no prefix: a working directory outside every recorded worktree is normal.
+    directory is, and needs no prefix: a working directory outside every recorded worktree is normal. Only a
+    required output is judged by `_holds_outputs`; the task's whole write scope is read with `required_only=False`.
     """
     wanted: list[str] = []
     outputs = task.get("outputs")
     for item in outputs if isinstance(outputs, list) else []:
-        if not (
-            isinstance(item, dict) and isinstance(item.get("path"), str) and item.get("required") is True
-        ):
+        if not (isinstance(item, dict) and isinstance(item.get("path"), str)):
+            continue
+        if required_only and item.get("required") is not True:
             continue
         root = item.get("root")
         relative = item["path"].rstrip("/")
@@ -602,6 +608,21 @@ def _wanted_paths(
         elif isinstance(root, str) and named_roots.get(root) == entry.get("path"):
             wanted.append(PurePosixPath(relative).as_posix())
     return wanted
+
+
+def _task_paths(state: dict[str, Any], task: dict[str, Any], repo: Path) -> list[str]:
+    """The paths the task's write scope names in `repo`, relative to its root; empty when they do not resolve."""
+    found = _worktree_candidates(state)
+    entry = next((item for item in found if Path(item["path"]) == repo), None)
+    if entry is None:
+        return []
+    prefix = _working_prefix(state, found)
+    return _wanted_paths(entry, prefix, task, recorded_root_paths(state), required_only=False)
+
+
+def _under_path(path: str, wanted: list[str]) -> bool:
+    """Whether `path` is one of `wanted` or lies below one of them (a directory output holds its files)."""
+    return any(path == item or path.startswith(f"{item}/") for item in wanted)
 
 
 def _holds_outputs(
@@ -622,7 +643,7 @@ def _holds_outputs(
     if not wanted:
         return False
     changed = changed_files(Path(entry["path"]), base_commit)
-    return any(item.path == path or item.path.startswith(f"{path}/") for item in changed for path in wanted)
+    return any(_under_path(item.path, wanted) for item in changed)
 
 
 def task_worktree(state: dict[str, Any], task: dict[str, Any], base_commit: str) -> "Path | None":
@@ -2086,6 +2107,24 @@ def function_extents(source: str) -> "list[Extent] | None":
     return sorted(extents, key=lambda item: item.line)
 
 
+def prose_lines(source: str) -> set[int]:
+    """The lines of every string-expression statement of `source`: a docstring or a bare string, no control flow.
+
+    An edit that only changes these lines changes no branch, so it is not a complexity increase and does not
+    touch the function that holds it.
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        value = getattr(node, "value", None)
+        if isinstance(node, ast.Expr) and isinstance(value, ast.Constant) and isinstance(value.value, str):
+            lines.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+    return lines
+
+
 def ruff_argv() -> list[str]:
     """How to run ruff for the complexity check: on the PATH, else this interpreter's module, else `uv run`."""
     found = shutil.which("ruff")
@@ -2130,13 +2169,19 @@ def _ruff_complexity(repo: Path, files: list[str]) -> "list[dict[str, Any]]":
     return [item for item in loaded if isinstance(item, dict)]
 
 
-def touched_complexity(repo: Path, changes: list[FileChange]) -> dict[str, Any]:
+def touched_complexity(
+    repo: Path, changes: list[FileChange], own: "list[str] | None" = None
+) -> dict[str, Any]:
     """Complexity of the functions the change touches: `touched`, `max`, `over_limit` and any `failures`.
 
     A ruff C901 violation counts only when its function's extent holds a touched line (an added line, or the line
-    before a deletion). Legacy violations elsewhere in the file are not the change's. A file that does not parse
-    fails the check.
+    before a deletion) that is not prose (a docstring or a bare string): a docstring-only edit changes no branch.
+    Legacy violations elsewhere in the file are not the change's. A file that does not parse fails the check.
+    `own`, when given, is the task's own paths (its write scope): a change to any other file belongs to another
+    task and is not graded.
     """
+    if own is not None:
+        changes = [change for change in changes if _under_path(change.path, own)]
     failures: list[str] = []
     extents: dict[str, list[Extent]] = {}
     touched = 0
@@ -2152,7 +2197,11 @@ def touched_complexity(repo: Path, changes: list[FileChange]) -> dict[str, Any]:
         if found is None:
             failures.append(f"{change.path}: does not parse, so its complexity cannot be checked")
             continue
-        hit = [item for item in found if any(item.start <= line <= item.end for line in change.touched)]
+        hit = [
+            item
+            for item in found
+            if any(item.start <= line <= item.end for line in change.touched - prose_lines(source))
+        ]
         extents[change.path] = hit
         touched += len(hit)
     over: list[dict[str, Any]] = []
@@ -2210,15 +2259,34 @@ def _separator(argv: list[str]) -> int:
     return next((index for index in range(_pytest_position(argv) + 1, len(argv)) if argv[index] == "--"), len(argv))
 
 
-def tests_argv(argv: list[str], scratch: Path) -> list[str]:
+def _cov_named(argv: list[str], repo: "Path | None") -> bool:
+    """Whether a `--cov` option is already named: in the argv, or, when `repo` is given, in its pytest `addopts`."""
+    if any(item == "--cov" or item.startswith("--cov=") for item in argv):
+        return True
+    if repo is None:
+        return False
+    args = argv[_pytest_position(argv) + 1 :]
+    if "--" in args:
+        args = args[: args.index("--")]
+    try:
+        groups = _addopts_groups(repo, args, True)
+    except ValueError:
+        # A malformed addopts is reported by the floor read, which turns it into a gate failure.
+        return False
+    return any(item == "--cov" or item.startswith("--cov=") for tokens, _ in groups for item in tokens)
+
+
+def tests_argv(argv: list[str], scratch: Path, repo: "Path | None" = None) -> list[str]:
     """The approved pytest argv plus the options the run needs: branch coverage to a JSON report and a junit file.
 
-    `--cov=.` is added only when the argv has no `--cov` option (without one pytest-cov writes no report); an
-    approved `--cov=<dir>` is kept. The options go before a `--` separator that follows the pytest token.
-    `--cov-fail-under=0` comes after the approved args, so pytest-cov never fails on its branch-inclusive total;
-    the repository floor is judged afterwards on lines (`repo_fail_under`, `line_floor_failures`).
+    `--cov=.` is added only when neither the argv nor, when `repo` is given, its pytest `addopts` names a `--cov`
+    option (without one pytest-cov writes no report): an approved or configured `--cov=<dir>` keeps its scope, so
+    the repository floor is judged over the same scope pytest measures. The options go before a `--` separator
+    that follows the pytest token. `--cov-fail-under=0` comes after the approved args, so pytest-cov never fails
+    on its branch-inclusive total; the repository floor is judged afterwards on lines (`repo_fail_under`,
+    `line_floor_failures`).
     """
-    extra = [] if any(item == "--cov" or item.startswith("--cov=") for item in argv) else ["--cov=."]
+    extra = [] if _cov_named(argv, repo) else ["--cov=."]
     extra += [
         "--cov-branch",
         "--cov-fail-under=0",
@@ -2357,8 +2425,6 @@ PYTEST_CONFIG_FILES = (
     "setup.cfg",
 )
 PYTEST_TABLE_TOML = ("pytest.toml", ".pytest.toml")
-ADDOPTS_ENVIRONMENT = "PYTEST_ADDOPTS"
-COVERAGE_RCFILE_ENVIRONMENT = "COVERAGE_RCFILE"
 FLOOR_OPTION = "--cov-fail-under"
 
 
@@ -2452,38 +2518,30 @@ def _cov_config_files(names: list[str]) -> list[str]:
     return [name for name in names if name != DEFAULT_COV_CONFIG]
 
 
-def _coverage_files(named: list[str], *, at_root: bool, named_anywhere: list[str]) -> list[tuple[str, bool, bool]]:
+def _coverage_files(named: list[str]) -> list[tuple[str, bool, bool]]:
     """Every coverage file to read as (name, own, required), at one base.
 
-    `COVERAGE_RCFILE` counts only at the repository root, and only when no `--cov-config` names a file at
-    any base: coverage ignores it then, and a file the environment named is never opened where it was not named.
+    `COVERAGE_RCFILE` is not read: a recorded command runs with the allowlist of
+    `workspace_lib.EVIDENCE_ENVIRONMENT_VARIABLES`, which does not carry it, so coverage in that command never
+    sees the file and a floor from it would judge an option the command does not use.
     """
-    named = _cov_config_files(named)
-    if at_root and not _cov_config_files(named_anywhere) and os.environ.get(COVERAGE_RCFILE_ENVIRONMENT):
-        named = [os.environ[COVERAGE_RCFILE_ENVIRONMENT]]
     return [
         *((name, True, False) for name in COVERAGE_OWN_FILES),
         *((name, False, False) for name in COVERAGE_PROBE_FILES),
-        *((name, True, True) for name in named),
+        *((name, True, True) for name in _cov_config_files(named)),
     ]
 
 
-def _coverage_floors(base: Path, named: list[str], *, at_root: bool, named_anywhere: list[str]) -> list[float]:
+def _coverage_floors(base: Path, named: list[str]) -> list[float]:
     """`fail_under` of the coverage config files of one base, and of every file named by `--cov-config` there."""
     floors: list[float] = []
-    for name, own, required in _coverage_files(named, at_root=at_root, named_anywhere=named_anywhere):
+    for name, own, required in _coverage_files(named):
         path = base / name
         for section in _coverage_sections(path.name, own):
             value = _config_table(path, section, required).get(FLOOR_KEYS[0])
             if value is not None:
                 floors.append(_floor_number(value, f"{name} fail_under"))
     return floors
-
-
-def _environment_tokens() -> list[str]:
-    """The arguments of `PYTEST_ADDOPTS`, which pytest puts before the command line."""
-    raw = os.environ.get(ADDOPTS_ENVIRONMENT)
-    return _addopts_tokens(raw, ADDOPTS_ENVIRONMENT) if raw else []
 
 
 def _file_addopts(base: Path, named: list[str]) -> list[tuple[object, str]]:
@@ -2499,20 +2557,21 @@ def _file_addopts(base: Path, named: list[str]) -> list[tuple[object, str]]:
 
 
 def _addopts_sources(base: Path, args: list[str], argv_named: bool) -> list[tuple[object, str]]:
-    """Every `addopts` value pytest could read at one base, with where it came from: config files, `-c` files, `-o`,
-    and the `PYTEST_ADDOPTS` variable of the environment the command runs in. pytest takes `-c` and `-o` from the
-    environment's arguments as well as the command line, before it opens any file; the `addopts` of a file
-    comes too late to pick a file. `-c`, `-o` and `PYTEST_ADDOPTS` are the command's own arguments and name the
-    command's own files, so they are read at the primary base alone (`argv_named`); any other base contributes
-    only its own default config files' `addopts`."""
-    selection = [*_environment_tokens(), *args] if argv_named else []
+    """Every `addopts` value pytest could read at one base, with where it came from: config files, `-c` files and
+    `-o`. pytest takes `-c` and `-o` before it opens any file; the `addopts` of a file comes too late to pick a
+    file. `-c` and `-o` are the command's own arguments and name the command's own files, so they are read at the
+    primary base alone (`argv_named`); any other base contributes only its own default config files' `addopts`.
+
+    `PYTEST_ADDOPTS` is not read: a recorded command runs with the allowlist of
+    `workspace_lib.EVIDENCE_ENVIRONMENT_VARIABLES`, which does not carry it, so pytest in that command never
+    sees the variable and the gate must not add a `--cov` scope or a floor from it.
+    """
+    selection = args if argv_named else []
     sources = _file_addopts(base, _option_values(selection, "-c", "--config-file"))
     for item in _option_values(selection, "-o", "--override-ini"):
         key, _, value = item.partition("=")
         if key == OPTION_KEYS[0]:
             sources.append((value, f"-o {item}"))
-    if argv_named and os.environ.get(ADDOPTS_ENVIRONMENT):
-        sources.append((os.environ[ADDOPTS_ENVIRONMENT], ADDOPTS_ENVIRONMENT))
     return sources
 
 
@@ -2527,7 +2586,7 @@ def _pytest_floors(groups: list[tuple[list[str], str]]) -> list[float]:
 
 def _cov_config_names(args: list[str], groups: list[tuple[list[str], str]], argv_named: bool) -> list[str]:
     """The `--cov-config` values of every `addopts` source of one base and, at the command's own directory, of the
-    command line and of `PYTEST_ADDOPTS`."""
+    command line."""
     sets = [*([args] if argv_named else []), *(tokens for tokens, _ in groups)]
     return [name for tokens in sets for name in _option_values(tokens, "", "--cov-config")]
 
@@ -2552,10 +2611,10 @@ def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
     at the directory the approved command runs in and at the repository root, so far as `_floor_bases` reads them.
 
     It reads the coverage tables and pytest `addopts` of every base, and the approved argv, following `-c`, `-o`
-    and `--cov-config` (the last also from every `addopts`), and the `PYTEST_ADDOPTS` and `COVERAGE_RCFILE`
-    variables of the runner's environment, which the command inherits. A name the command line or
-    `PYTEST_ADDOPTS` supplies is opened at the command's own directory alone, and `COVERAGE_RCFILE` at the root
-    alone.
+    and `--cov-config` (the last also from every `addopts`). It does not read `PYTEST_ADDOPTS` or
+    `COVERAGE_RCFILE`: a recorded command runs with the allowlist of
+    `workspace_lib.EVIDENCE_ENVIRONMENT_VARIABLES`, which carries neither, so a value in the caller's shell
+    never reaches the command and must not raise or lower the floor judged here.
     None means no floor anywhere. Fail closed: ValueError when a file does not parse, a named file is missing or a
     value is not a number from 0 to 100.
     """
@@ -2563,22 +2622,11 @@ def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
     if "--" in args:
         args = args[: args.index("--")]
     bases = _floor_bases(repo, argv)
-    named_anywhere = [
-        name
-        for index, base in enumerate(bases)
-        for name in _cov_config_names(args, _addopts_groups(base, args, index == 0), index == 0)
-    ]
     floors: list[float] = []
     for index, base in enumerate(bases):
         primary = index == 0
         groups = _addopts_groups(base, args, primary)
-        coverage = _coverage_floors(
-            base,
-            _cov_config_names(args, groups, primary),
-            at_root=base == repo,
-            named_anywhere=named_anywhere,
-        )
-        floors += [*coverage, *_pytest_floors(groups)]
+        floors += [*_coverage_floors(base, _cov_config_names(args, groups, primary)), *_pytest_floors(groups)]
     floors += _token_floors(args, "argv")
     return max(floors, default=None)
 
@@ -2782,14 +2830,20 @@ def _command_scope(command: dict[str, Any], scope: str, selected: list[str], cha
 
 
 def _command_argv(
-    command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str], where: Path
+    command: dict[str, Any],
+    scope: str,
+    selected: list[str],
+    changed_py: list[str],
+    where: Path,
+    repo: "Path | None" = None,
 ) -> list[str]:
     """The argv of one run. `full` is the approved argv, a tests command with the coverage options.
     `changed` adds the tool's coverage-off option and the junit file before any `--` after the pytest token, then the
-    selected tests; a marked lint, types or format command gets the changed Python files."""
+    selected tests; a marked lint, types or format command gets the changed Python files. `repo` lets a tests command
+    read the repository's `addopts` before it adds a coverage scope."""
     argv = command["argv"]
     if _command_scope(command, scope, selected, changed_py) == "full":
-        return tests_argv(argv, where) if command["kind"] == "tests" else argv
+        return tests_argv(argv, where, repo) if command["kind"] == "tests" else argv
     if command["kind"] == "tests":
         cut = _separator(argv)
         options = [WEAKENING_FLAGS[0], f"--junitxml={where}/junit.xml"]
@@ -2868,6 +2922,7 @@ def _gate_checks(
                     plan.selected.get(command["id"], []),
                     plan.changed_py,
                     where,
+                    repo,
                 ),
             }
         )
@@ -2905,6 +2960,7 @@ def _run_locked(
     scratch = project / SCRATCH / run
     scratch.mkdir(parents=True)
     commands: list[dict[str, Any]] = gates["commands"]
+    task = next(item for item in state["tasks"] if item.get("id") == task_id)
     try:
         attempts: list[dict[str, Any]] = []
         plan = _plan_scopes(state, gates, task_id, repo, commands, scope)
@@ -2940,7 +2996,7 @@ def _run_locked(
                     "detail": "no changed executable Python lines, so diff coverage measured nothing",
                 }
             )
-        complexity = touched_complexity(repo, changes)
+        complexity = touched_complexity(repo, changes, _task_paths(state, task, repo) or None)
         failures += test_failures + _record_failures(findings) + complexity.pop("failures")
         failures += [
             f"gate-failed: complexity {item['complexity']} over {COMPLEXITY_LIMIT} in {item['function']} "

@@ -6023,6 +6023,22 @@ def _refuse_misrooted_arguments(command: Sequence[str], project_dir: Path, worki
         )
 
 
+# The environment a recorded command runs in: an allowlist, never the caller's whole environment. PATH finds
+# the command and the tools it calls; HOME lets `uv`, `git` and `pip` find their caches and configuration;
+# TMPDIR/TEMP/TMP give temporary files a place; the locale variables keep a child's output stable. Anything
+# else - a virtualenv, PYTHONPATH, GIT_*, UV_* - is caller state that would make a gate result depend on the
+# shell that launched it.
+EVIDENCE_ENVIRONMENT_VARIABLES = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE")
+
+
+def _evidence_environment(project_dir: Path) -> dict[str, str]:
+    """The controlled environment of a recorded command, with the project's own paths added."""
+    environment = {name: os.environ[name] for name in EVIDENCE_ENVIRONMENT_VARIABLES if name in os.environ}
+    environment["RESEARCH_PROJECT_DIR"] = str(project_dir)
+    environment["RESEARCH_WORKSPACE_ROOT"] = str(project_dir.parent)
+    return environment
+
+
 def _run_evidence_command(
     command: Sequence[str],
     working_directory: str,
@@ -6039,11 +6055,7 @@ def _run_evidence_command(
             completed = subprocess.run(
                 list(command),
                 cwd=working_directory,
-                env={
-                    **os.environ,
-                    "RESEARCH_PROJECT_DIR": str(project_dir),
-                    "RESEARCH_WORKSPACE_ROOT": str(project_dir.parent),
-                },
+                env=_evidence_environment(project_dir),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

@@ -30,7 +30,7 @@ from workspace_lib import (
 )
 from workspace_operations import CloseOperationError, close_project, task_operation
 from workspace_session import update_project_data, validated_project_context
-from workspace_workflows import workflow
+from workspace_workflows import GATE_WORDS_ASK, workflow
 
 from tests.conftest import MANAGER, REPO_ROOT, backdate_project
 
@@ -452,12 +452,20 @@ def test_handoff_guarded_replacement_pagination_and_cli_errors(project: Path) ->
         "edit", str(project), "handoff", "--body", "  ", "--expected-sha256", token,
     ])[0] == 1
     assert invoke(["read", str(project), "handoff", "--section", "Next"])[0] == 1
+    updated = "# Handoff\n\nUpdated.\n"
+    code, _, err = invoke([
+        "edit", str(project), "handoff", "--body", updated, "--expected-sha256", token,
+    ])
+    assert code == 1
+    assert f"from {len(body)} to {len(updated)}" in err
+    assert "--force" in err
+    assert (project / "handoff.md").read_text() == body
     code, output, _ = invoke([
-        "edit", str(project), "handoff", "--body", "# Handoff\n\nUpdated.", "--expected-sha256", token,
+        "edit", str(project), "handoff", "--body", updated, "--expected-sha256", token, "--force",
     ])
     assert code == 0
     assert json.loads(output)["previous_sha256"] == token
-    assert document_snapshot(project, "handoff")["text"] == "# Handoff\n\nUpdated.\n"
+    assert document_snapshot(project, "handoff")["text"] == updated
 
 
 def test_handoff_cannot_release_executor_ownership(project: Path) -> None:
@@ -1351,3 +1359,122 @@ def test_a_refused_check_is_stored_as_that_attempt_error(project: Path) -> None:
     assert "result" not in attempt
     assert result["passed"] is False
     assert (project / "evidence.md").read_bytes() == before
+
+
+PLANNING_TEXT = "# Planning goldfish_01\n\nStatus: draft\n\n## Modules\n\nOne parser.\n"
+
+
+def draft(project: Path) -> dict[str, str]:
+    """A filled spec and a drafted planning document, with their tokens."""
+    fill_spec(project)
+    (project / "planning.md").write_text(PLANNING_TEXT, encoding="utf-8")
+    return {name: document_snapshot(project, name)["document_sha256"] for name in ("spec", "planning")}
+
+
+def gate_state(project: Path, gates: dict[str, Any] | None) -> None:
+    path = project / "project.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if gates is None:
+        state.pop("gates", None)
+    else:
+        state["gates"] = gates
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def confirm_alignment(
+    project: Path, current: dict[str, str], identity: str = "confirm-1", **overrides: Any
+) -> dict[str, Any]:
+    request = {
+        "id": identity,
+        "expected_revision": 0,
+        "tokens": current,
+        "kind": "alignment",
+        "requirements_sha256": current["spec"],
+        "planning_sha256": current["planning"],
+        "review_id": "goldfish_01",
+        "response": "Yes, proceed",
+        "source": "user reply in the test",
+        "scope": "requirements and design",
+    }
+    request.update(overrides)
+    return workflow(project, "confirm", request)
+
+
+@pytest.mark.parametrize(
+    ("gates", "expected"),
+    [
+        (
+            {
+                "enabled": True,
+                "base_commit": "a" * 40,
+                "commands": [
+                    {"id": "lint", "kind": "lint", "argv": ["uv", "run", "ruff", "check", "."]},
+                    {"id": "types", "kind": "types", "argv": ["uv", "run", "ty", "check", "."]},
+                    {"id": "tests", "kind": "tests", "argv": ["uv", "run", "pytest", "-q"]},
+                ],
+                "approval": None,
+                "waiver": None,
+            },
+            {
+                "approved": [
+                    {"id": "lint", "kind": "lint", "argv": ["uv", "run", "ruff", "check", "."]},
+                    {"id": "types", "kind": "types", "argv": ["uv", "run", "ty", "check", "."]},
+                    {"id": "tests", "kind": "tests", "argv": ["uv", "run", "pytest", "-q"]},
+                ]
+            },
+        ),
+        (
+            {
+                "enabled": True,
+                "base_commit": "a" * 40,
+                "commands": [{"id": "lint", "kind": "lint", "argv": ["uv", "run", "ruff", "check", "."]}],
+                "approval": None,
+                "waiver": {
+                    "kinds": ["types", "tests"], "granted_at": "2026-12-14T00:00:00+01:00",
+                    "reason": "types and tests are covered elsewhere", "response": "yes", "source": "user reply",
+                },
+            },
+            {"approved": [{"id": "lint", "kind": "lint", "argv": ["uv", "run", "ruff", "check", "."]}]},
+        ),
+        # One approved command is not enough to start a task: the kinds it lacks are asked for.
+        (
+            {
+                "enabled": True,
+                "base_commit": "a" * 40,
+                "commands": [{"id": "lint", "kind": "lint", "argv": ["uv", "run", "ruff", "check", "."]}],
+                "approval": None,
+                "waiver": None,
+            },
+            {"ask": GATE_WORDS_ASK},
+        ),
+        # No base commit means no approved gate run either.
+        (
+            {
+                "enabled": True,
+                "commands": [
+                    {"id": "lint", "kind": "lint", "argv": ["uv", "run", "ruff", "check", "."]},
+                    {"id": "types", "kind": "types", "argv": ["uv", "run", "ty", "check", "."]},
+                    {"id": "tests", "kind": "tests", "argv": ["uv", "run", "pytest", "-q"]},
+                ],
+                "approval": None,
+                "waiver": None,
+            },
+            {"ask": GATE_WORDS_ASK},
+        ),
+        ({"enabled": True, "commands": [], "approval": None, "waiver": None}, {"ask": GATE_WORDS_ASK}),
+        # No gates record at all: task start would ask for one, not stay silent.
+        (None, {"ask": GATE_WORDS_ASK}),
+    ],
+)
+def test_the_confirmation_carries_the_gate_words(
+    project: Path, gates: dict[str, Any] | None, expected: dict[str, Any]
+) -> None:
+    gate_state(project, gates)
+    assert confirm_alignment(project, draft(project))["gate_words"] == expected
+
+
+def test_a_stale_journal_token_refuses_the_confirm_before_it_writes(project: Path) -> None:
+    current = draft(project)
+    with pytest.raises(WorkspaceError, match="planning"):
+        confirm_alignment(project, current, tokens={**current, "planning": "0" * 64})
+    assert {name: document_snapshot(project, name)["document_sha256"] for name in ("spec", "planning")} == current

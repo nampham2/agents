@@ -24,10 +24,14 @@ from workspace_lib import (
     planning_path,
     read_text,
 )
-from workspace_session import _load_state, prepare_update
+from workspace_session import _load_state, prepare_update, retitle_documents
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    Built = tuple[dict[str, str], dict[str, Any] | None, dict[str, Any]]
+    Builder = Callable[[dict[str, Any]], Built]
+    AfterGuards = Callable[[Built], Built]
 
 DOCUMENT = re.compile(
     r"^(spec|planning|architecture|reflection|handoff|memory-staging|tasks/[A-Za-z0-9_-]+|reviews/review_[0-9]+|reviews/goldfish_(?:[0-9]{2}|[1-9][0-9]{2,})|artifacts/report)$"
@@ -320,21 +324,23 @@ def run_operation(
     project: Path,
     action: str,
     request: dict[str, Any],
-    builder: Callable[[dict[str, Any]], tuple[dict[str, str], dict[str, Any] | None, dict[str, Any]]],
+    builder: Builder,
+    after_guards: AfterGuards | None = None,
 ) -> dict[str, Any]:
     """Preflight and apply a named document/state operation with a durable retry journal."""
     path = journal_path(project, string_input(request.get("id")))
     ensure_writable(_load_state(project))
     path.parent.mkdir(exist_ok=True)
     with DirectoryLock(path.with_suffix(".lock")):
-        return _run_operation(project, action, request, builder)
+        return _run_operation(project, action, request, builder, after_guards)
 
 
 def _run_operation(
     project: Path,
     action: str,
     request: dict[str, Any],
-    builder: Callable[[dict[str, Any]], tuple[dict[str, str], dict[str, Any] | None, dict[str, Any]]],
+    builder: Builder,
+    after_guards: AfterGuards | None = None,
 ) -> dict[str, Any]:
     project = project.resolve()
     operation_id = string_input(request.get("id"))
@@ -343,90 +349,169 @@ def _run_operation(
     journal: dict[str, Any] = {}
     try:
         with DirectoryLock(project / ".project.lock"):
-            if path.exists():
-                journal = load_json(path)
-                if journal.get("signature") != signature or journal.get("kind") != "metadata":
-                    raise WorkspaceConflict("operation ID already used with different input")
-            else:
-                state = _load_state(project)
-                ensure_writable(state)
-                expected = request.get("expected_revision")
-                if type(expected) is not int or expected != state["revision"]:
-                    raise WorkspaceConflict("expected_revision must match current state")
-                documents, patch, result = builder(state)
-                tokens = request.get("tokens", {})
-                if not isinstance(tokens, dict):
-                    raise WorkspaceError("tokens must be a document-to-hash object")
-                prepared = {}
-                for name, body in documents.items():
-                    before = snapshot(document_path(project, name))[1]
-                    if tokens.get(name, "missing") != before:
-                        raise WorkspaceConflict(
-                            document_conflict_message(name, tokens.get(name, "missing"), before, project)
-                        )
-                    prepared[name] = {"before": before, "text": body}
-                candidate = prepare_update(state, patch, internal=True) if patch is not None else None
-                if candidate is not None:
-                    report = check_state_candidate(
-                        project, candidate, expected_revision=expected, check_files=False, action=action
-                    )
-                    if report.errors:
-                        raise WorkspaceError("; ".join(report.errors))
-                    from workspace_lib import transition_gate_errors
-
-                    # The commit paths run these gates too, but only after the documents are written; the
-                    # preflight refuses before anything is journaled.
-                    gated, gate_warnings = transition_gate_errors(project, state, candidate, action)
-                    if gated:
-                        raise WorkspaceError("; ".join(gated))
-                    if gate_warnings:
-                        result["warnings"] = gate_warnings
-                journal = {
-                    "kind": "metadata",
-                    "id": operation_id,
-                    "signature": signature,
-                    "expected_revision": expected,
-                    "documents": prepared,
-                    "candidate": candidate,
-                    "saved": [],
-                    "state_committed": False,
-                    "complete": False,
-                    "after_commit": result.pop("_after_commit", []),
-                    "result": {**result, "operation": action},
-                }
-                atomic_write_json(path, journal)
+            resumed = _resume_journal(path, signature)
+            journal = resumed if resumed is not None else _prepare_operation(
+                project, action, request, builder, path, operation_id, signature, after_guards
+            )
             result = _advance(project, path, journal)
-        if journal["state_committed"] and not journal["complete"]:
-            _rebuild_index_after_commit(project.parent, "operation state is committed", 5.0)
-        journal["complete"] = True
-        result["complete"] = True
-        atomic_write_json(path, journal)
-        return result
+        return _finish_operation(project, path, journal, result)
     except (OSError, WorkspaceError) as error:
-        landed = journal.get("state_committed", False)
-        if journal.get("candidate") is not None:
-            landed = landed or _landed(project, journal)
-        saved = list(journal.get("saved", [])) if isinstance(journal.get("saved"), list) else []
-        documents = journal.get("documents")
-        if isinstance(documents, dict):
-            for name, item in documents.items():
-                if isinstance(item, dict) and isinstance(item.get("text"), str) and DOCUMENT.fullmatch(name):
-                    if snapshot(document_path(project, name))[1] == document_sha256(item["text"]) and name not in saved:
-                        saved.append(name)
-        raise OperationError(
-            str(error),
-            {
-                "operation": action,
-                "operation_id": operation_id,
-                "complete": False,
-                "committed": landed,
-                "saved": saved,
-                "revision": _load_state(project)["revision"],
-                "tokens": {name: snapshot(document_path(project, name))[1] for name in saved},
-                "recovery": "inspect operation; retry the same ID/input or use recover; never replay commands",
-                "error": str(error),
-            },
-        ) from error
+        raise OperationError(str(error), _failure_result(project, action, operation_id, journal, str(error))) from error
+
+
+def _resume_journal(path: Path, signature: str) -> dict[str, Any] | None:
+    """The saved journal for this input, or None when the operation has not run yet."""
+    if not path.exists():
+        return None
+    journal = load_json(path)
+    if journal.get("signature") != signature or journal.get("kind") != "metadata":
+        raise WorkspaceConflict("operation ID already used with different input")
+    return journal
+
+
+def _prepare_operation(
+    project: Path,
+    action: str,
+    request: dict[str, Any],
+    builder: Builder,
+    path: Path,
+    operation_id: str,
+    signature: str,
+    after_guards: AfterGuards | None,
+) -> dict[str, Any]:
+    """Preflight a new operation, run its post-guard hook, and journal it before any document is written."""
+    state = _load_state(project)
+    ensure_writable(state)
+    expected = request.get("expected_revision")
+    if type(expected) is not int or expected != state["revision"]:
+        raise WorkspaceConflict("expected_revision must match current state")
+    documents, patch, result = builder(state)
+    before = _checked_documents(project, documents, request.get("tokens", {}))
+    candidate = _checked_candidate(project, action, state, expected, patch, result)
+    if after_guards is not None:
+        documents, patch, result = after_guards((documents, patch, result))
+        # The hook may add, drop or replace a document: re-check every entry that is now journaled against
+        # the request's tokens, so a hook-added document is guarded instead of raising KeyError on `before`.
+        before = _checked_documents(project, documents, request.get("tokens", {}))
+    journal = {
+        "kind": "metadata",
+        "id": operation_id,
+        "signature": signature,
+        "expected_revision": expected,
+        "documents": {name: {"before": before[name], "text": text} for name, text in documents.items()},
+        "candidate": candidate,
+        "saved": [],
+        "state_committed": False,
+        "complete": False,
+        "after_commit": result.pop("_after_commit", []),
+        "result": {**result, "operation": action},
+    }
+    atomic_write_json(path, journal)
+    return journal
+
+
+def _checked_documents(project: Path, documents: dict[str, str], tokens: Any) -> dict[str, str]:
+    """Each journaled document's current token, refusing a stale request token before anything is written."""
+    if not isinstance(tokens, dict):
+        raise WorkspaceError("tokens must be a document-to-hash object")
+    before = {}
+    for name in documents:
+        current = snapshot(document_path(project, name))[1]
+        if tokens.get(name, "missing") != current:
+            raise WorkspaceConflict(document_conflict_message(name, tokens.get(name, "missing"), current, project))
+        before[name] = current
+    return before
+
+
+def _checked_candidate(
+    project: Path,
+    action: str,
+    state: dict[str, Any],
+    expected: int,
+    patch: dict[str, Any] | None,
+    result: dict[str, Any],
+) -> dict[str, Any] | None:
+    """The candidate state, validated and gated, or None when the operation changes no state."""
+    if patch is None:
+        return None
+    candidate = prepare_update(state, patch, internal=True)
+    report = check_state_candidate(project, candidate, expected_revision=expected, check_files=False, action=action)
+    if report.errors:
+        raise WorkspaceError("; ".join(report.errors))
+    from workspace_lib import transition_gate_errors
+
+    # The commit paths run these gates too, but only after the documents are written; the
+    # preflight refuses before anything is journaled.
+    gated, gate_warnings = transition_gate_errors(project, state, candidate, action)
+    if gated:
+        raise WorkspaceError("; ".join(gated))
+    if gate_warnings:
+        result["warnings"] = gate_warnings
+    return candidate
+
+
+def _finish_operation(project: Path, path: Path, journal: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """Settle the journal after the advance: rebuild the index once, mark the operation complete, retitle the briefing.
+
+    The briefing is retitled last, after the completed journal is persisted: a hook that wrote it earlier could
+    leave a new H1 behind while the journal said nothing was saved. A failure here cannot report a saved list
+    that hides the new H1, because the H1 is written only after everything else landed.
+    """
+    if journal["state_committed"] and not journal["complete"]:
+        _rebuild_index_after_commit(project.parent, "operation state is committed", 5.0)
+    journal["complete"] = True
+    result["complete"] = True
+    atomic_write_json(path, journal)
+    title = result.pop("_briefing_title", None)
+    if title is not None:
+        changed = retitle_documents(project, title, names=("briefing.md",))
+        if changed:
+            result["title_documents"] = changed
+    return result
+
+
+def _failure_result(
+    project: Path, action: str, operation_id: str, journal: dict[str, Any], message: str
+) -> dict[str, Any]:
+    """What a refused or interrupted operation did and did not persist, for its OperationError."""
+    saved = _saved_names(project, journal)
+    return {
+        "operation": action,
+        "operation_id": operation_id,
+        "complete": False,
+        "committed": _committed(project, journal),
+        "saved": saved,
+        "revision": _load_state(project)["revision"],
+        "tokens": {name: snapshot(document_path(project, name))[1] for name in saved},
+        "recovery": "inspect operation; retry the same ID/input or use recover; never replay commands",
+        "error": message,
+    }
+
+
+def _committed(project: Path, journal: dict[str, Any]) -> bool:
+    """Whether the state commit landed, read from the journal and, for a candidate, from the tree."""
+    landed = journal.get("state_committed", False)
+    if journal.get("candidate") is not None:
+        landed = landed or _landed(project, journal)
+    return landed
+
+
+def _saved_names(project: Path, journal: dict[str, Any]) -> list[str]:
+    """The documents the journal saved, plus any already holding their journaled text."""
+    stored = journal.get("saved")
+    saved = list(stored) if isinstance(stored, list) else []
+    documents = journal.get("documents")
+    if isinstance(documents, dict):
+        for name, item in documents.items():
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("text"), str)
+                and DOCUMENT.fullmatch(name)
+                and snapshot(document_path(project, name))[1] == document_sha256(item["text"])
+                and name not in saved
+            ):
+                saved.append(name)
+    return saved
 
 
 def recover_operation(project: Path, operation_id: str, *, apply: bool = False) -> dict[str, Any]:
@@ -445,9 +530,4 @@ def _recover_operation(project: Path, path: Path, *, apply: bool) -> dict[str, A
         raise WorkspaceError("command/memory attempts require their own same-ID recovery; never generic replay")
     with DirectoryLock(project / ".project.lock"):
         result = _advance(project, path, journal)
-    if journal["state_committed"] and not journal["complete"]:
-        _rebuild_index_after_commit(project.parent, "operation state is committed", 5.0)
-    journal["complete"] = True
-    result["complete"] = True
-    atomic_write_json(path, journal)
-    return result
+    return _finish_operation(project, path, journal, result)

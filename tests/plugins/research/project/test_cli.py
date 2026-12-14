@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -7,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+
+import manage_workspace
 
 from tests.conftest import MANAGER, VALIDATOR, backdate_project
 
@@ -199,6 +204,109 @@ class DryRunCommitTests(_CliFixture):
         self.assertEqual(1, result.returncode)
         self.assertIn("--expected-revision", result.stderr)
         self.assertEqual(1, self.state()["revision"])
+
+
+class EditShrinkGuardTests(_CliFixture):
+    """`edit` refuses a drastic shrink unless `--force` says the shrink was meant.
+
+    A whole-document edit replaces the text wholesale, so a body pasted from the wrong draft
+    silently deletes the rest. The refusal names both sizes and the flag that overrides it.
+    """
+
+    LONG_BODY = "# Handoff\n\n" + "".join(f"- step {index}\n" for index in range(40))
+
+    def setUp(self) -> None:
+        super().setUp()
+        initialized = self.run_cli(
+            MANAGER, "init", "--tag", "test", self.workspace_root, "--title", "Edit guard",
+            "--working-directory", self.target,
+        )
+        self.project_dir = Path(initialized.stdout.strip())
+
+    def document_token(self) -> str:
+        if not (self.project_dir / "handoff.md").is_file():
+            return "missing"
+        read = self.run_cli(MANAGER, "read", self.project_dir, "handoff")
+        return json.loads(read.stdout)["document_sha256"]
+
+    def edit_handoff(self, body: str, *extra: object, check: bool = True) -> subprocess.CompletedProcess[str]:
+        return self.run_cli(
+            MANAGER, "edit", self.project_dir, "handoff", "--body", body,
+            "--expected-sha256", self.document_token(), *extra, check=check,
+        )
+
+    def handoff(self) -> str:
+        return (self.project_dir / "handoff.md").read_text(encoding="utf-8")
+
+    def test_a_drastic_shrink_is_refused_and_names_both_sizes_and_the_flag(self) -> None:
+        self.edit_handoff(self.LONG_BODY)
+
+        shortened = "short\n"
+
+        result = self.edit_handoff(shortened, check=False)
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn(f"from {len(self.LONG_BODY)} to {len(shortened)}", result.stderr)
+        self.assertIn("--force", result.stderr)
+        self.assertEqual(self.LONG_BODY, self.handoff(), "the refusal must leave the document unchanged")
+
+    def test_force_writes_the_shrunk_document(self) -> None:
+        self.edit_handoff(self.LONG_BODY)
+
+        result = self.edit_handoff("short\n", "--force")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("short\n", self.handoff())
+
+    def test_a_smaller_but_not_drastic_edit_is_allowed_without_force(self) -> None:
+        self.edit_handoff(self.LONG_BODY)
+        kept = self.LONG_BODY[: len(self.LONG_BODY) // 2 + 1]
+
+        result = self.edit_handoff(kept)
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(kept.rstrip() + "\n", self.handoff())
+
+    def test_a_tiny_document_may_still_shrink_below_half(self) -> None:
+        # Below the guard's minimum there is nothing destructive to lose, so the edit goes through.
+        self.edit_handoff("a short handoff\n")
+
+        result = self.edit_handoff("x\n")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("x\n", self.handoff())
+
+    def test_a_stale_token_still_reports_the_token_conflict_first(self) -> None:
+        self.edit_handoff(self.LONG_BODY)
+
+        result = self.run_cli(
+            MANAGER, "edit", self.project_dir, "handoff", "--body", "short\n",
+            "--expected-sha256", "stale", check=False,
+        )
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("--expected-sha256", result.stderr)
+        self.assertNotIn("--force", result.stderr)
+        self.assertEqual(self.LONG_BODY, self.handoff())
+
+
+class RunDispatchTests(unittest.TestCase):
+    """`_run` refuses a command the dispatch table does not know.
+
+    The parser only builds known subcommands and `record-evidence` and `retro` are handled before the
+    table lookup, so this guard is reached by a direct call, not by the CLI. It must still refuse
+    with the parser's usage error instead of falling through with no handler.
+    """
+
+    def test_an_unknown_command_is_a_parser_error(self) -> None:
+        parser = manage_workspace._build_parser()
+        stderr = io.StringIO()
+
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
+            manage_workspace._run(parser, argparse.Namespace(command="no-such-command"), [])
+
+        self.assertEqual(2, raised.exception.code)
+        self.assertIn("unknown command: no-such-command", stderr.getvalue())
 
 
 if __name__ == "__main__":

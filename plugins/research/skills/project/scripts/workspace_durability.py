@@ -519,6 +519,10 @@ R2 = (
     "coordinator mode needs a replan statement on a finished task; review the tasks that have not started, then "
     "use 'task finish --replan none' or '--replan changed' with --replan-reason \"<one line>\""
 )
+OUTSIDE_WRITE = (
+    "outside-write: {path} changed in {repo} and is not in the task's write scope; move it into the task's "
+    "outputs or revert it"
+)
 K1 = (
     "coordinator mode: effect.kind cannot change from {old} to {new} once the task has an assignment "
     "(assignment_counter {counter}); a worker may not run an exempt step. Skip this task and add a new task for "
@@ -555,16 +559,56 @@ def _attempt_findings(project: Path, state: dict[str, Any], task: dict[str, Any]
     return findings
 
 
+def _task_base(state: dict[str, Any], task: dict[str, Any], repo: Path) -> str:
+    """The commit `task` started from in `repo`: its `started_at`, else the approved gate base; empty if unknown."""
+    import workspace_gates as gates
+
+    recorded = state.get("gates")
+    gate_base = recorded.get("base_commit") if isinstance(recorded, dict) else None
+    fallback = gate_base if isinstance(gate_base, str) else ""
+    return gates._start_commit(repo, task.get("started_at")) or fallback
+
+
+def _outside_write_findings(state: dict[str, Any], task: dict[str, Any]) -> list[str]:
+    """Changed paths in the worktrees `task` writes in that lie outside its outputs.
+
+    The write scope is `outputs`; `effect` names side effects, not paths, so it adds no path to compare.
+    Only a recorded repository worktree that an output resolves into is read, so a workspace-only task is
+    never judged by a repository it happens to sit beside. Everything since the task's start commit is
+    read (`changed_files`: committed, staged, modified and untracked), so both a committed and an
+    uncommitted outside write are caught.
+    """
+    import workspace_gates as gates
+
+    findings: list[str] = []
+    for entry in gates._worktree_candidates(state):
+        repo = Path(entry["path"])
+        scope = gates._task_paths(state, task, repo)
+        if not scope:
+            continue
+        base = _task_base(state, task, repo)
+        if not base:
+            continue
+        findings.extend(
+            OUTSIDE_WRITE.format(path=change.path, repo=repo)
+            for change in gates.changed_files(repo, base)
+            if not gates._under_path(change.path, scope)
+        )
+    return findings
+
+
 def task_finish_findings(project: Path, state: dict[str, Any], task: dict[str, Any]) -> list[str]:
     """Why the modes refuse `task` becoming DONE from `state`; empty when it may (section 4.3).
 
     `state` is the state before the commit and `task` the task as the candidate holds it. Every finished task
     needs a replan statement; a task whose effect kind is not `external` or `destructive` also needs the worker
-    attempts the coordinator recorded.
+    attempts the coordinator recorded, and a task that writes in a repository may not leave a change outside
+    its outputs there.
     """
     findings = [] if "replan" in task else [R2]
     if _effect_kind(task) not in SIDE_EFFECT_KINDS:
         findings.extend(_attempt_findings(project, state, task))
+    findings.extend(_outside_write_findings(state, task))
     replan = task.get("replan")
     if decision_mode_enabled(state) and isinstance(replan, dict) and replan.get("statement") == "changed":
         text = decision_gate(state, "replan", task["id"], "changed")

@@ -391,6 +391,7 @@ class RowChanges(NamedTuple):
 # Identity of a base row -> why deleting it is intended. Keys are the list-item rows of the sentence
 # ledger in the design (artifacts/architecture.md section 3.4); any other deleted row fails the test.
 INTENDED_ROW_CHANGES: dict[str, str] = {
+    "header title review identifier (a1": "planning-review.md header: the Goldfish round id, not A1/A2 (m0T2XLkc)",
     "a pr merged without a": "goldfish-review.md item 7 moves to pull-requests.md step 4 (T08)",
     "stages policy 3+ follows review-risk.md": "goldfish-review.md item 3 moves to review-risk.md (T11)",
     "claude code the non-fork agent": "task-workers.md: the pinned host start becomes a capability sentence (T04)",

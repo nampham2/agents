@@ -16,7 +16,7 @@ import manage_workspace
 import pytest
 import workspace_documents as documents
 import workspace_goldfish as goldfish
-from workspace_documents import append_record, edit_document
+from workspace_documents import append_record, append_record_with_tokens, edit_document
 from workspace_journal import snapshot
 from workspace_lib import WorkspaceError
 from workspace_workflows import workflow
@@ -256,6 +256,63 @@ def test_a_later_round_of_the_other_target_does_not_hide_the_round_of_this_one(p
     passed(project, "spec")
     result = edit_planning(project, PLANNING_BODY + "\nMore.\n")
     assert result["warnings"] == [message(number, "accepted", "the planning document")]
+
+
+@pytest.mark.parametrize(
+    ("body", "fragment"),
+    [
+        ("# A level-one heading", "level-1 or level-2 heading"),
+        ("## A level-two heading", "level-1 or level-2 heading"),
+        ("an inline `code` span", "bare backtick"),
+        ("the price is $5", "dollar sign"),
+    ],
+    ids=["level-one-heading", "level-two-heading", "backtick", "dollar"],
+)
+def test_a_corrupting_record_body_is_refused_before_any_write(
+    project: Path, body: str, fragment: str
+) -> None:
+    before = (project / "spec.md").read_bytes()
+    with pytest.raises(WorkspaceError, match=fragment):
+        append_record_with_tokens(project, "decision", body, entry_id="corrupting")
+    assert (project / "spec.md").read_bytes() == before
+
+
+def test_a_direct_record_writer_refuses_a_corrupting_body(project: Path) -> None:
+    """Every writer goes through the guard, not only the CLI's token-returning wrapper."""
+    before = (project / "spec.md").read_bytes()
+    with pytest.raises(WorkspaceError, match="bare backtick"):
+        append_record(project, "decision", "use `x`", entry_id="direct-corrupting")
+    assert (project / "spec.md").read_bytes() == before
+
+
+def test_a_friction_pointer_is_guarded_as_stored(project: Path) -> None:
+    """The guard sees the final text: `Pointer:` is prepended before the body is checked."""
+    with pytest.raises(WorkspaceError, match="bare backtick"):
+        append_record(project, "friction", "body", friction_kind="tool-defect", pointer="a `b`")
+    assert not (project / "friction.md").exists()
+
+
+def test_the_append_cli_guards_the_friction_pointer(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arguments = ["append", project, "friction", "--kind", "tool-defect", "--pointer", "a `b`", "--body", "x"]
+    assert run(*arguments) == 1
+    assert "bare backtick" in capsys.readouterr().err
+    assert not (project / "friction.md").exists()
+
+
+def test_a_fenced_block_may_hold_a_heading_a_backtick_and_a_dollar(project: Path) -> None:
+    body = "Example:\n\n```\n# not a heading\nprice $5 and `x`\n```"
+    result = append_record_with_tokens(project, "decision", body, entry_id="fenced")
+    assert result["existing"] is False
+    assert result["tokens"]["spec"] == result["document_sha256"]
+
+
+def test_the_append_cli_refuses_a_corrupting_body(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run("append", project, "decision", "--body", "use `x`") == 1
+    assert "bare backtick" in capsys.readouterr().err
 
 
 def test_a_replayed_round_returns_the_stored_result_without_the_advisory(project: Path) -> None:

@@ -9,6 +9,7 @@ control is the task's only evidence.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -181,3 +182,20 @@ def test_record_evidence_wrapper_passes_the_control_flag(project: Path) -> None:
     _start(project)
     assert record_evidence(project, "T01", FAIL, control=True) == 3
     assert "- Control: true" in (project / "evidence.md").read_text(encoding="utf-8")
+
+
+def test_a_recorded_command_runs_with_a_controlled_environment(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OEFVqbMj: the gate command sees an allowlisted environment, not the caller's."""
+    _start(project)
+    monkeypatch.setenv("RESEARCH_TEST_SENTINEL", "from-the-caller")
+    script = (
+        "import os\n"
+        "print('SENTINEL=' + repr(os.environ.get('RESEARCH_TEST_SENTINEL')))\n"
+        "print('PATH=' + repr(os.environ.get('PATH')))"
+    )
+    record_evidence_result(project, "T01", [sys.executable, "-c", script])
+    text = (project / "evidence.md").read_text(encoding="utf-8")
+    assert "SENTINEL=None" in text
+    assert f"PATH={os.environ.get('PATH')!r}" in text

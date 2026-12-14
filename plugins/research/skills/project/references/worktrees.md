@@ -1,8 +1,7 @@
 # Repository worktrees
 
 Every repository a project writes to gets its own git worktree, recorded in `project.json` before
-the first write; some targets also need a draft merge request (MR; a GitHub pull request or GitLab
-merge request).
+the first write; some targets also need a draft merge request (MR).
 The agent runs Git and host commands only after the user confirms them.
 
 ## Delivery target
@@ -38,8 +37,9 @@ reply did not cover a step.
 2. Propose, do not assume. Path: `<repo-parent>/<repo-name>.worktrees/<project-id>`. Branch:
    `<prefix>/<project-id>-<slug>` (prefix: what local branches use, else `project/`; `<slug>`
    from the title). Keep the user's words.
-3. Create it with `git -C <repo> worktree add -b <branch> <path>`. `git status --short --branch` in
-   the main checkout must not change.
+3. Create it with `git -C <repo> worktree add -b <branch> <path> origin/main`, after a fetch; the
+   base commit is recorded in step 5. `git status --short --branch` in the main checkout must not
+   change.
 4. Run `git commit --allow-empty`, `git push -u origin <branch>`, then `gh pr create --draft`
    (GitHub) or `glab mr create --draft` (GitLab). Read the host from `git remote get-url origin`;
    if it is unknown or the CLI is not logged in, stop and ask. List the branch's MRs before
@@ -54,7 +54,7 @@ reply did not cover a step.
    ```
 
    `workflow <project-dir> worktree -` stores the head as `base_commit` and repoints
-   `working_directory` (the `target` root) to the worktree; use absolute paths after. Repeat with
+   `working_directory` to the worktree; use absolute paths after. Repeat with
    `"role":"additional"` per further repository (no repoint); `"name":"<slug>"` there roots that
    repository's outputs; only that role takes one.
    `"kind":"existing"` records a target that already is a linked worktree; `"kind":"none"` records
@@ -69,7 +69,7 @@ reply did not cover a step.
    closing ([versioning.md](versioning.md)).
 
 Delivery order: release, merge on the host, record the merge, then close/remove. Removal is refused
-while the release or merge is unrecorded.
+while either is unrecorded.
 
 Every record takes `path` and a quoted `confirmation`; `workflow <project-dir> worktree --schema`
 prints each operation's keys.

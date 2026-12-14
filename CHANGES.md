@@ -2,6 +2,20 @@
 
 ## Releases
 
+### 0.55.0 follow-up herd: guards, gate scope and documents
+
+- `2026-12-13-018` qUL3TbeX: `gate-run` keeps an addopts-declared `--cov=<dir>` scope instead of widening it with `--cov=.`.
+- pBe7CJyV: `touched_complexity` grades only the task's own changes and ignores docstring-only edits.
+- TjlJZMOA: `_run` is a dispatch table; `edit --force` overrides a shrink guard that refuses a drastic shrink of a document.
+- u8VIAgbI: the reconcile retitle runs after the operation's guards, so a refusal leaves `briefing.md` alone.
+- sEXUtcs7: a record body holding a level-1/2 heading, a backtick or a `$` outside a fence is refused.
+- m0T2XLkc, x4Lgbx7c: `planning-review.md` names the review id the gate checks, and `worktrees.md` bases on `origin/main` and records the base.
+- pORhB4id, msuCyP2N: the token map's contract is recorded; the empty-task resume case is pinned.
+- 9YK5tuPQ, OVT5bwPh: the `confirm` result carries the gate words.
+- lX6C3ubg: an `update` that changes a task's name or effect reports it.
+- OEFVqbMj: recorded commands run with an allowlisted environment.
+- OB1GhXOC: `task finish` refuses a change outside the task's write scope.
+
 ### 0.54.0 memory-budget and document-integrity guards
 
 - `2026-12-13-011` item 18: a memory promotion whose pointer would push `MEMORY.md` past its

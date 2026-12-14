@@ -27,6 +27,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from workspace_delivery import CONFIRM_HINTS
 from workspace_lib import SPEC_CANONICAL_SECTIONS, spec_section_warnings
 
 from tests.conftest import REPO_ROOT
@@ -477,3 +478,34 @@ class WorkerBriefTests(unittest.TestCase):
         self.assertIn("[worker-brief.md](references/worker-brief.md)", skill)
         self.assertIn("[task-workers.md](references/task-workers.md), [worker-brief.md](references/worker-brief.md))",
                       " ".join(skill.split()))
+
+
+class ReviewIdAndWorktreeBaseWordingTests(unittest.TestCase):
+    """T06: the shipped documents agree with the code on the review id and the worktree base.
+
+    The planning confirmation's `review_id` is the Goldfish round id the gate requires in
+    `planning.md`, and a worktree is created from `origin/main` with its base recorded.
+    """
+
+    references = PLUGINS_DIR / "research" / "skills" / "project" / "references"
+
+    def flat(self, name: str) -> str:
+        text = (self.references / name).read_text(encoding="utf-8")
+        return " ".join(text.replace("`", "").split())
+
+    def test_the_planning_header_carries_the_goldfish_round_id(self) -> None:
+        text = self.flat("planning-review.md")
+        self.assertIn("review identifier (goldfish_NN, the Goldfish round id)", text)
+        self.assertNotIn("A1, A2", text)
+
+    def test_the_planning_confirmation_defaults_to_the_round_id_or_takes_one(self) -> None:
+        hint = CONFIRM_HINTS["review_id"]
+        text = self.flat("planning-review.md")
+        self.assertIn("for planning it defaults to the latest passing planning round's id", hint)
+        self.assertIn("defaults to the latest passing planning round's id", text)
+        self.assertIn("an explicit id wins", text)
+
+    def test_the_worktree_is_created_from_origin_main_and_its_base_recorded(self) -> None:
+        text = self.flat("worktrees.md")
+        self.assertIn("worktree add -b <branch> <path> origin/main", text)
+        self.assertIn("after a fetch; the base commit is recorded in step 5", text)

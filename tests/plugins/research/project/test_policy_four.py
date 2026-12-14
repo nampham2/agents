@@ -22,7 +22,7 @@ from workspace_lib import (
     validate_v4_state,
 )
 from workspace_operations import task_operation
-from workspace_session import _load_state, prepare_update
+from workspace_session import _load_state, prepare_update, update_project_data
 from workspace_workflows import workflow
 
 from tests.plugins.research.project.test_durability_effects import make_running
@@ -531,3 +531,35 @@ def test_the_wait_writer_refuses_a_policy_four_task_without_an_integer_generatio
     del state["tasks"][0]["block_generation"]
     with pytest.raises(WorkspaceError, match="no integer block_generation"):
         wait_entry(state, {"task": "T01", "on": "x"})
+
+
+# --- a differing update merge is reported --------------------------------------------------------
+
+
+def test_an_update_that_changes_a_task_name_or_effect_reports_it_and_still_merges(four: Path) -> None:
+    before = _task(four)
+    warnings: list[str] = []
+    updated = update_project_data(
+        four,
+        {"tasks": [{"id": "T01", "name": "renamed", "effect": {"description": "now described"}}]},
+        expected_revision=_load_state(four)["revision"],
+        warnings=warnings,
+    )
+    after = next(task for task in updated["tasks"] if task["id"] == "T01")
+    assert (after["name"], after["effect"]["description"]) == ("renamed", "now described")
+    assert [w for w in warnings if w.startswith("task T01 update changes")] == [
+        f"task T01 update changes name from {before['name']!r} to 'renamed'",
+        f"task T01 update changes effect from {before['effect']!r} to {after['effect']!r}",
+    ]
+
+
+def test_an_update_that_repeats_a_task_name_or_effect_reports_nothing(four: Path) -> None:
+    task = _task(four)
+    warnings: list[str] = []
+    update_project_data(
+        four,
+        {"tasks": [{"id": "T01", "name": task["name"], "effect": {"kind": task["effect"]["kind"]}}]},
+        expected_revision=_load_state(four)["revision"],
+        warnings=warnings,
+    )
+    assert [w for w in warnings if w.startswith("task T01 update changes")] == []
