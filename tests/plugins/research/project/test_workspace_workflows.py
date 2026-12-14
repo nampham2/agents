@@ -11,6 +11,7 @@ import pytest
 import workspace_lib
 import workspace_occupancy
 import workspace_workflows
+from workspace_journal import snapshot
 from workspace_lib import WorkspaceError
 from workspace_occupancy import _holds_project, _listed_worktrees
 from workspace_session import update_project_data
@@ -281,3 +282,27 @@ def test_the_recorded_own_branch_and_worktree_stay_excluded(scene: Scene) -> Non
     write_pair(scene.own, "0.30.0a1", "0.30.0-alpha.1")
     scene.remote_branch(OWN_BRANCH, "0.30.0a1", "0.30.0-alpha.1")
     assert scene.check("0.30.0") == []
+
+
+# --- _entry: the shared record-body guard --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("use `x` for the flag", "bare backtick"),
+        ("## Reopened scope\n\nThe round reopened it.", "level-1 or level-2 heading"),
+    ],
+)
+def test_a_round_decision_body_that_would_corrupt_the_record_is_refused(
+    tmp_path: Path, body: str, reason: str
+) -> None:
+    project = make_project(tmp_path, make_repository(tmp_path))
+    request = {
+        "id": "round-guard",
+        "expected_revision": load_state(project)["revision"],
+        "tokens": {"spec": snapshot(project / "spec.md")[1]},
+        "decisions": [{"id": "d-guard", "body": body}],
+    }
+    with pytest.raises(WorkspaceError, match=reason):
+        workflow(project, "round", request)

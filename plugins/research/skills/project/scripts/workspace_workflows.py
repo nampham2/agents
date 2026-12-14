@@ -40,6 +40,7 @@ from workspace_delivery import (
 )
 from workspace_documents import (
     LEGACY_PLANNING_HINT,
+    _check_record_body,
     _replace_sections,
     _section_span,
     append_staged_section,
@@ -343,6 +344,7 @@ def _entry(text: str, entry_id: str, body: str, *, decision: bool = False) -> st
         f"{marker}\n<!-- research-body-sha256: {document_sha256(body)} -->\n"
         f'<a id="{entry_id}"></a>\n### {now_iso()} — {entry_id}\n\n{body}\n'
     )
+    _check_record_body(entry)
     end = _section_span(text, "Decision history")[3] if decision else len(text)
     return text[:end].rstrip() + "\n\n" + entry + text[end:]
 
