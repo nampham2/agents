@@ -5295,3 +5295,77 @@ class TestCoveragePrefix:
         plain = gates.diff_coverage(source_repo, [changed("src/app.py", [5, 6])], report)
         explicit = gates.diff_coverage(source_repo, [changed("src/app.py", [5, 6])], report, "")
         assert plain == explicit
+
+
+# --- the launcher prefers the project's own plugin copy -------------------------------------------------------
+
+LAUNCHER = SKILL_SCRIPTS / "research-project"
+
+
+def launcher_project(tmp_path: Path, worktrees: "list[dict[str, Any]]") -> Path:
+    """A directory holding only a project.json with `worktrees`: the project argument the launcher reads."""
+    project = tmp_path / "launcher-project"
+    project.mkdir()
+    (project / "project.json").write_text(json.dumps({"worktrees": worktrees}), encoding="utf-8")
+    return project
+
+
+def launcher_worktree_entry(path: Path) -> dict[str, Any]:
+    return {"repository": str(path), "path": str(path), "kind": "existing", "role": "target", "status": "active"}
+
+
+def worktree_plugin(tmp_path: Path, *, executable: bool = True) -> Path:
+    """A recorded target worktree holding the plugin scripts; returns the worktree root."""
+    root = tmp_path / "target-worktree"
+    scripts = root / "plugins/research/skills/project/scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy(SKILL_SCRIPTS / "python_select.sh", scripts / "python_select.sh")
+    marker = scripts / "manage_workspace.py"
+    marker.write_text("print('the worktree copy ran')\n", encoding="utf-8")
+    marker.chmod(0o755 if executable else 0o644)
+    return root
+
+
+def run_launcher(project: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(LAUNCHER), *arguments, str(project)], capture_output=True, text=True, check=False
+    )
+
+
+class TestLauncherPrefersTheWorktreeCopy:
+    """`research-project` runs the target worktree's plugin copy when it can, and says so when it cannot (T07)."""
+
+    def test_the_target_worktree_copy_runs_when_it_is_executable(self, tmp_path: Path) -> None:
+        worktree = worktree_plugin(tmp_path)
+        project = launcher_project(tmp_path, [launcher_worktree_entry(worktree)])
+        result = run_launcher(project, "--help")
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "the worktree copy ran"
+        assert "research-project: using" not in result.stderr
+
+    def test_a_missing_worktree_copy_falls_back_and_names_the_copy_that_ran(self, tmp_path: Path) -> None:
+        worktree = tmp_path / "target-worktree"
+        (worktree / "plugins/research/skills/project/scripts").mkdir(parents=True)
+        project = launcher_project(tmp_path, [launcher_worktree_entry(worktree)])
+        result = run_launcher(project, "--help")
+        assert result.returncode == 0, result.stderr
+        assert f"research-project: using {SKILL_SCRIPTS} (no plugin copy" in result.stderr
+        assert "usage:" in result.stdout
+
+    def test_a_non_executable_worktree_copy_falls_back(self, tmp_path: Path) -> None:
+        worktree = worktree_plugin(tmp_path, executable=False)
+        project = launcher_project(tmp_path, [launcher_worktree_entry(worktree)])
+        result = run_launcher(project, "--help")
+        assert result.returncode == 0, result.stderr
+        assert f"research-project: using {SKILL_SCRIPTS} (the target worktree's plugin copy is not executable)" in (
+            result.stderr
+        )
+        assert "the worktree copy ran" not in result.stdout
+        assert "usage:" in result.stdout
+
+    def test_a_project_without_a_target_worktree_uses_the_copy_beside_the_launcher(self, tmp_path: Path) -> None:
+        project = launcher_project(tmp_path, [])
+        result = run_launcher(project, "--help")
+        assert result.returncode == 0, result.stderr
+        assert f"research-project: using {SKILL_SCRIPTS} (no recorded target worktree)" in result.stderr
+        assert "usage:" in result.stdout

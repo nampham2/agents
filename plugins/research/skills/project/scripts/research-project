@@ -9,6 +9,64 @@ while [[ -L $source ]]; do
   [[ $source != /* ]] && source=$directory/$source
 done
 here=$(cd -P "$(dirname "$source")" && pwd)
+
+# The project directory is an argument of most commands: the first argument that is a directory
+# holding project.json. A positional path and `--project-dir` both match, and no other argument is
+# such a directory, so the scan needs no command grammar.
+project=
+for argument in "$@"; do
+  if [[ -d $argument && -f $argument/project.json ]]; then
+    project=$argument
+    break
+  fi
+done
+
+# A project's own gate fix is the plugin code its gates run, so the recorded `target` worktree's
+# copy wins when it can run: manage_workspace.py is executable there and python_select.sh is a
+# file beside it. There is no version comparison -- an older worktree copy still wins, because the
+# point is that the project's own code runs. Otherwise the copy beside this launcher runs, and one
+# line on stderr names it.
+reason=
+if [[ -n $project ]]; then
+  target=
+  if command -v python3 >/dev/null 2>&1; then
+    target=$(python3 - "$project/project.json" <<'PY' 2>/dev/null || true
+import json
+import sys
+
+try:
+    state = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(0)
+for entry in state.get("worktrees") or []:
+    if not isinstance(entry, dict) or entry.get("role") != "target" or entry.get("status") == "removed":
+        continue
+    if entry.get("kind") != "none" and isinstance(entry.get("path"), str):
+        print(entry["path"])
+    break
+PY
+)
+    reason="no recorded target worktree"
+  else
+    reason="cannot read project.json without python3"
+  fi
+  worktree=$target/plugins/research/skills/project/scripts
+  if [[ -n $target ]] && [[ -f $worktree/manage_workspace.py ]] \
+    && [[ -x $worktree/manage_workspace.py ]] && [[ -f $worktree/python_select.sh ]]; then
+    here=$worktree
+    reason=
+  elif [[ -n $target ]]; then
+    if [[ ! -f $worktree/manage_workspace.py || ! -f $worktree/python_select.sh ]]; then
+      reason="no plugin copy in the target worktree"
+    else
+      reason="the target worktree's plugin copy is not executable"
+    fi
+  fi
+  if [[ -n $reason ]]; then
+    printf 'research-project: using %s (%s)\n' "$here" "$reason" >&2
+  fi
+fi
+
 script=$here/manage_workspace.py
 
 if [[ ! -f $script ]]; then
