@@ -246,9 +246,10 @@ ASSIGNMENT_DEFAULTS: "dict[str, Any]" = {
 }
 # Policy 6 only: the replan statement `task finish` writes in coordinator mode, `{statement, reason}`.
 TASK_MODE_FIELDS = ("replan",)
-# Written by the durable stamping when a task enters RUNNING: the start of that assignment, so a resumed
-# task is judged from where it resumed. Its readers ignore a malformed value.
-TASK_BASE_FIELDS = ("assignment_started_at",)
+# The assignment's base, written at `task start`: `start_bases` is the record (one entry per worktree),
+# and `assignment_started_at` is the legacy timestamp kept as a fallback. Its readers ignore a
+# malformed value.
+TASK_BASE_FIELDS = ("start_bases", "assignment_started_at")
 TASK_V4_FIELDS = TASK_FIELDS | {
     "reads", *TASK_STAMP_FIELDS, *TASK_DURABLE_FIELDS, *TASK_PACKET_FIELDS, *TASK_MODE_FIELDS, *TASK_BASE_FIELDS,
 }
@@ -1832,7 +1833,9 @@ def stamp_transitions(before: "dict[str, Any] | None", after: dict[str, Any]) ->
 
     `before` is None for a new task. A re-block (`task block` on a BLOCKED task) is not visible in a diff, so
     `task block` bumps the generation itself; this function covers entering BLOCKED and RUNNING and assignment edits.
-    A task entering RUNNING is a new assignment, so its start is recorded as `assignment_started_at` too.
+    A task entering RUNNING keeps `assignment_started_at` current, but only when it already carries `started_at`
+    (before or after the transition): a project that never gained that stamp never gains this one either, which
+    is the compatibility rule for projects older than both fields.
     """
     old = before or {}
     for name in TASK_DURABLE_FIELDS:
@@ -1851,7 +1854,7 @@ def stamp_transitions(before: "dict[str, Any] | None", after: dict[str, Any]) ->
     ):
         counter += 1
     stamped: dict[str, Any] = {"block_generation": generation, "assignment_counter": counter}
-    if status == "RUNNING" and old.get("status") != "RUNNING":
+    if status == "RUNNING" and old.get("status") != "RUNNING" and (old.get("started_at") or after.get("started_at")):
         stamped["assignment_started_at"] = now_iso()
     return stamped
 

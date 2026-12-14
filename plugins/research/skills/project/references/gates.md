@@ -84,7 +84,9 @@ required outputs sit in two worktrees is gated in the `target` one; the other is
 
 `research-project` runs the plugin copy in the project's recorded `target` worktree when that
 copy is executable, so a project's own gate fix is the code its gates run. With no such copy it
-runs the copy beside the launcher and prints which one on stderr.
+runs the copy beside the launcher and prints which one on stderr. Set
+`RESEARCH_PROJECT_INSTALLED_COPY` (any non-empty value) to skip the worktree copy and run the
+copy beside the launcher, for a gate run that must use the installed code.
 
 ## Refusal
 

@@ -59,11 +59,17 @@ def aligning_state(**fields: Any) -> dict[str, Any]:
     }
 
 
-def test_aligning_in_lightweight_mode_names_the_standing_consent() -> None:
-    move = next_move(aligning_state())
+def test_aligning_in_lightweight_mode_continues_once_alignment_is_recorded() -> None:
+    # delivery_target is the recorded fact an alignment confirmation leaves; the gate exposes no state helper.
+    move = next_move(aligning_state(delivery_target="release"))
     assert (move["continue"], move["stop_reason"]) == ("plan", None)
+
+
+def test_aligning_in_lightweight_mode_stops_until_alignment_is_recorded() -> None:
+    move = next_move(aligning_state())
+    assert (move["continue"], move["stop_reason"]) == (None, "user-decision")
+    assert "workflow confirm" in move["move_detail"]
     assert "optin-1" in move["move_detail"]
-    assert "standing consent" in move["move_detail"]
     assert "user's agreement" not in move["move_detail"]
 
 

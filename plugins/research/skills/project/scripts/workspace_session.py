@@ -23,6 +23,7 @@ from workspace_lib import (
     automated_enabled,
     commit_state,
     coordinator_enabled,
+    delivery_rules,
     document_sha256,
     load_json,
     modes_enabled,
@@ -665,13 +666,20 @@ def next_move(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def _aligning_move(state: dict[str, Any]) -> dict[str, Any]:
-    """The ALIGNING advice: the user's agreement, or the standing consent that answers it in lightweight mode."""
+    """The ALIGNING advice: the user's agreement, or what lightweight mode records instead."""
     if project_mode(state) == "lightweight":
+        record = state.get("opt_in")
+        opt_in = record.get("id") if isinstance(record, dict) else None
+        if delivery_rules(state).target is not None:
+            return {
+                "continue": "plan", "stop_reason": None,
+                "move_detail": "lightweight mode: the alignment is recorded; derive the tasks from the agreed design",
+            }
         return {
-            "continue": "plan", "stop_reason": None,
+            "continue": None, "stop_reason": "user-decision",
             "move_detail": (
                 "lightweight mode: record the requirements, planning and alignment confirmations with "
-                f"'workflow confirm' under the standing consent (opt-in {state['opt_in']['id']}), then derive the tasks"
+                f"'workflow confirm' under the standing consent (opt-in {opt_in}), then derive the tasks"
             ),
         }
     return {

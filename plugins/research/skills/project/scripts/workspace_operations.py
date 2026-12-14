@@ -12,7 +12,13 @@ import workspace_durability
 from workspace_documents import append_record, edit_document, follow_up_items
 from workspace_durability import mode_gate_errors, task_finish_findings
 from workspace_evidence import evidence_entries, evidence_findings, selected_evidence_references
-from workspace_gates import gate_findings
+from workspace_gates import (
+    _head_of_root,
+    _task_paths,
+    _worktree_candidates,
+    changed_files,
+    gate_findings,
+)
 from workspace_goldfish import residual_findings
 from workspace_journal import OperationError, snapshot
 from workspace_lib import (
@@ -230,6 +236,21 @@ def _start_findings(state: dict[str, Any], task: dict[str, Any]) -> list[str]:
     return findings
 
 
+def _start_bases(state: dict[str, Any], task: dict[str, Any]) -> list[dict[str, Any]]:
+    """The assignment base: per worktree the task writes in, its HEAD and the paths changed there now."""
+    bases: list[dict[str, Any]] = []
+    for entry in _worktree_candidates(state):
+        repo = Path(entry["path"])
+        if not _task_paths(state, task, repo):
+            continue
+        commit = _head_of_root(repo)
+        if not commit:
+            continue
+        changed = sorted({change.path for change in changed_files(repo, commit)})
+        bases.append({"path": str(repo), "commit": commit, "changed": changed})
+    return sorted(bases, key=lambda item: item["path"])
+
+
 def task_preconditions(
     state: dict[str, Any],
     task: dict[str, Any],
@@ -241,11 +262,16 @@ def task_preconditions(
 ) -> list[str]:
     """Every unmet precondition of `task start` or `task finish`, gathered so one message names them all.
 
-    With a `project_dir`, a finish also lists the gate profile's findings (the early message; the shared commit
-    check in `transition_gate_errors` is the rule that counts).
+    A start also records the assignment base in `task`: one `{path, commit, changed}` entry per worktree it
+    writes in, when the project carries task stamps. With a `project_dir`, a finish also lists the gate
+    profile's findings (the early message; the shared commit check in `transition_gate_errors` is the rule
+    that counts).
     """
     if action == "start":
-        return _start_findings(state, task)
+        findings = _start_findings(state, task)
+        if task_stamps_enabled(state):
+            task["start_bases"] = _start_bases(state, task)
+        return findings
     findings = [*evidence_findings(record_ids, observation_ids), *receipt_findings(task)]
     if project_dir is not None:
         findings.extend(gate_findings(project_dir, state, {**task, "status": "DONE"}))

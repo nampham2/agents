@@ -7,10 +7,8 @@ and counting". The count is derived from `invocations.jsonl` by line position; r
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,10 +16,9 @@ import pytest
 import workspace_gates
 from workspace_context import compact_context, infer_stop_reason, next_hint, start_project
 from workspace_documents import append_record
-from workspace_durability import _pre_existing, _task_base, _untracked_paths, crash_loops, durability_view, durable_move
+from workspace_durability import _task_base, crash_loops, durability_view, durable_move
 from workspace_invocations import INVOCATIONS_FILENAME
 from workspace_lib import WorkspaceError
-from workspace_operations import task_operation
 from workspace_session import _load_state, next_move, validated_project_context
 from workspace_workflows import workflow
 
@@ -30,7 +27,6 @@ from tests.plugins.research.project.test_durability_effects import lines, make_r
 from tests.plugins.research.project.test_finish_checkpoint import _repo_task
 from tests.plugins.research.project.test_lifecycle_commands import request
 from tests.plugins.research.project.test_packets import _set
-from tests.plugins.research.project.test_workspace_gates import GIT_ENV
 
 PAST = "2020-01-01T00:00:00+00:00"
 FUTURE = "2099-01-01T00:00:00+00:00"
@@ -297,19 +293,16 @@ def test_any_one_worker_key_marks_a_resume_as_a_worker_packet(
     assert [line.get("worker_packet") for line in lines(project)] == [True, None]
 
 
-def test_a_pre_existing_untracked_file_is_not_an_outside_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A path already on disk before the assignment started is not attributed to the task."""
-    monkeypatch.setitem(GIT_ENV, "GIT_COMMITTER_DATE", "2020-01-01T00:00:00+00:00")
+def test_a_pre_existing_untracked_file_is_not_an_outside_write(tmp_path: Path) -> None:
+    """A path the recorded base already lists as changed is not attributed to the task."""
     project, repo = _repo_task(tmp_path)
-    # The first start is old, so the old derivation of the base lands on the initial commit.
-    _set(project, "T02", started_at="2021-01-01T00:00:00+00:00")
-    task_operation(project, "block", "T02", expected_revision=_load_state(project)["revision"], reason="waiting")
     stale = repo / "pre-existing.txt"
-    stale.write_text("dirty before the resume\n", encoding="utf-8")
-    os.utime(stale, (0, 0))
-    task_operation(project, "start", "T02", expected_revision=_load_state(project)["revision"])
+    stale.write_text("dirty before the assignment\n", encoding="utf-8")
+    head = workspace_gates._head_of_root(repo)
+    _set(
+        project, "T02",
+        start_bases=[{"path": str(repo), "commit": head, "changed": ["pre-existing.txt"]}],
+    )
     _worker(project, "T02", "completed")
     (repo / "one.txt").write_text("changed\n", encoding="utf-8")
     assert _finish(project, "T02")["changed_tasks"] == [{"id": "T02", "status": "DONE"}]
@@ -328,18 +321,30 @@ def test_a_malformed_assignment_start_is_ignored(tmp_path: Path) -> None:
         assert _task_base(state, task, repo) == fallback
 
 
-def test_a_failed_untracked_listing_degrades_to_no_exclusions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """When Git cannot list untracked paths the check still runs, with no path excluded as pre-existing."""
-    def refuse(*_arguments: Any, **_keywords: Any) -> bytes:
-        raise WorkspaceError("git is unavailable")
+def test_start_bases_skips_an_unwritten_worktree_and_one_without_a_commit(tmp_path: Path) -> None:
+    """Only a worktree the task writes in, with a readable HEAD, gets an entry."""
+    from workspace_operations import _start_bases
 
-    monkeypatch.setattr(workspace_gates, "_git_bytes", refuse)
-    assert _untracked_paths(tmp_path) == set()
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    state: dict[str, Any] = {
+        "working_directory": str(plain),
+        "worktrees": [
+            {"repository": str(plain), "path": str(plain), "kind": "existing", "role": "target", "status": "active"}
+        ],
+    }
+    task: dict[str, Any] = {"id": "T01", "outputs": [{"root": "workspace", "path": "notes.md", "required": True}]}
+    assert _start_bases(state, task) == []
+    task["outputs"] = [{"root": "target", "path": "one.txt", "required": True}]
+    assert _start_bases(state, task) == []
 
 
-def test_a_vanished_untracked_path_is_not_pre_existing(tmp_path: Path) -> None:
-    """A listed path that cannot be stat'ed is judged normally, never silently excluded."""
-    start = datetime(2020, 1, 1, tzinfo=timezone.utc)
-    assert _pre_existing(tmp_path, "gone.txt", start, {"gone.txt"}) is False
+def test_a_recorded_commit_no_longer_in_the_history_falls_back(tmp_path: Path) -> None:
+    """A rewritten history removes the recorded commit: the check falls back to started_at."""
+    project, repo = _repo_task(tmp_path)
+    state = _load_state(project)
+    task = next(item for item in state["tasks"] if item["id"] == "T02")
+    task["started_at"] = "2099-01-01T00:00:00+00:00"
+    task.pop("assignment_started_at", None)
+    task["start_bases"] = [{"path": str(repo), "commit": "0" * 40, "changed": []}]
+    assert _task_base(state, task, repo) == workspace_gates._start_commit(repo, task["started_at"])

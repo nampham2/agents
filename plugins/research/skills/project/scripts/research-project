@@ -12,14 +12,17 @@ here=$(cd -P "$(dirname "$source")" && pwd)
 
 # The project directory is an argument of most commands: the first argument that is a directory
 # holding project.json. A positional path and `--project-dir` both match, and no other argument is
-# such a directory, so the scan needs no command grammar.
+# such a directory, so the scan needs no command grammar. RESEARCH_PROJECT_INSTALLED_COPY is the
+# escape hatch: set and non-empty, it skips the worktree copy and runs the copy beside the launcher.
 project=
-for argument in "$@"; do
-  if [[ -d $argument && -f $argument/project.json ]]; then
-    project=$argument
-    break
-  fi
-done
+if [[ -z ${RESEARCH_PROJECT_INSTALLED_COPY:-} ]]; then
+  for argument in "$@"; do
+    if [[ -d $argument && -f $argument/project.json ]]; then
+      project=$argument
+      break
+    fi
+  done
+fi
 
 # A project's own gate fix is the plugin code its gates run, so the recorded `target` worktree's
 # copy wins when it can run: manage_workspace.py is executable there and python_select.sh is a

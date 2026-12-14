@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 import workspace_dashboard as dash
 import workspace_durability
+import workspace_lib
 from workspace_context import compact_context
 from workspace_durability import waits
 from workspace_lib import WorkspaceError
@@ -301,7 +302,13 @@ def test_a_blocked_then_resumed_task_finishes_without_a_false_outside_write(
     # Between the first start and the resume, so only the resume's own start is after it.
     monkeypatch.setitem(GIT_ENV, "GIT_COMMITTER_DATE", "2022-01-01T00:00:00+00:00")
     git(repo, "commit", "-q", "-m", "another task's commit")
+    # Move the stamp cutoff behind the project: the resume is then a stamped start that records
+    # this assignment's base commit and the paths already changed there.
+    monkeypatch.setattr(workspace_lib, "GATES_ENFORCED_FROM", "2020-01-01T00:00:00+00:00")
     task_operation(project, "start", "T02", expected_revision=_load_state(project)["revision"])
+    recorded = next(item for item in _load_state(project)["tasks"] if item["id"] == "T02")["start_bases"]
+    assert [entry["commit"] for entry in recorded] == [git(repo, "rev-parse", "HEAD")]
+    assert [entry["changed"] for entry in recorded] == [[]]
     _worker(project, "T02", "completed")
     (repo / "one.txt").write_text("changed\n", encoding="utf-8")
     assert _finish(project, "T02")["changed_tasks"] == [{"id": "T02", "status": "DONE"}]

@@ -334,9 +334,23 @@ def input_schema(action: str) -> dict[str, Any]:
     }
 
 
+COMMENT_SPAN = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def _check_entry_body(body: str) -> None:
+    """The shared record-body guard on the Markdown `body` carries.
+
+    An HTML comment is raw HTML, not Markdown: a backtick inside `<!-- ... -->` opens no code span, so the
+    comment spans are removed before the guard. Every other line is guarded as written; user words are
+    never rewritten.
+    """
+    _check_record_body(COMMENT_SPAN.sub("", body))
+
+
 def _entry(text: str, entry_id: str, body: str, *, decision: bool = False) -> str:
     journal_path(Path("."), entry_id)
     body = string_input(body).strip()
+    _check_entry_body(body)
     marker = f"<!-- research-entry: {entry_id} -->"
     if marker in text:
         raise WorkspaceError("entry ID already exists; use the original operation ID for retries")
@@ -344,7 +358,6 @@ def _entry(text: str, entry_id: str, body: str, *, decision: bool = False) -> st
         f"{marker}\n<!-- research-body-sha256: {document_sha256(body)} -->\n"
         f'<a id="{entry_id}"></a>\n### {now_iso()} — {entry_id}\n\n{body}\n'
     )
-    _check_record_body(entry)
     end = _section_span(text, "Decision history")[3] if decision else len(text)
     return text[:end].rstrip() + "\n\n" + entry + text[end:]
 

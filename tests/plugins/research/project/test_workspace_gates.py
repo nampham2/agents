@@ -5369,3 +5369,15 @@ class TestLauncherPrefersTheWorktreeCopy:
         assert result.returncode == 0, result.stderr
         assert f"research-project: using {SKILL_SCRIPTS} (no recorded target worktree)" in result.stderr
         assert "usage:" in result.stdout
+
+    def test_the_installed_copy_escape_hatch_skips_the_worktree_copy(self, tmp_path: Path) -> None:
+        worktree = worktree_plugin(tmp_path)
+        project = launcher_project(tmp_path, [launcher_worktree_entry(worktree)])
+        result = subprocess.run(
+            [str(LAUNCHER), "--help", str(project)], capture_output=True, text=True, check=False,
+            env={**os.environ, "RESEARCH_PROJECT_INSTALLED_COPY": "1"},
+        )
+        assert result.returncode == 0, result.stderr
+        assert "the worktree copy ran" not in result.stdout
+        assert "usage:" in result.stdout
+        assert "research-project: using" not in result.stderr
