@@ -154,8 +154,17 @@ finished before approval and a `no-repository` project are exempt.
 - The configuration the command uses governs, read at two places. pytest searches upward from
   the command's directory for its config, so `addopts` (and the `--cov` and `--cov-config` names
   in them) come from the nearest directory from the command's own up to the repository root that
-  declares pytest configuration: a non-empty pytest table. A member that declares none inherits
-  the root's `addopts`, and a bare `pyproject.toml` declares nothing, so the search goes past it.
+  declares pytest configuration by presence, per file: a present `pytest.ini` or `.pytest.ini`
+  declares by file presence, even when empty or zero-byte, matching pytest's own file selection;
+  `tox.ini` declares when its
+  `[pytest]` section is present, even empty, and `setup.cfg` when its `[tool:pytest]` section is
+  present, even empty; `pytest.toml` and `.pytest.toml` declare when `[pytest]` is present, even
+  empty; and
+  `pyproject.toml` declares when `[tool.pytest]` or `[tool.pytest.ini_options]` is present, even
+  empty, while a `pyproject.toml` with no pytest table is bare and declares nothing. A member that
+  declares none inherits the root's `addopts` wholesale — pytest uses the one selected file's
+  `addopts`, never merged across bases — while an empty present config is the member's own, stops
+  the search, and contributes no `addopts`, so the root's are not added to it.
   coverage reads its config at the command's working directory only, so `fail_under` and the
   default coverage files come from the command's own directory: a member that declares coverage
   configuration but no floor has none, a member with no coverage config has no floor either, and
