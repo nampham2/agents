@@ -2173,6 +2173,118 @@ def writes_target_code(task: object, *, named_roots: "dict[str, str] | None" = N
     )
 
 
+SPANNING_WORKTREE_REMEDY = "split the task into one task per worktree"
+
+
+def _eligible_worktree_entries(state: object) -> "list[dict[str, Any]]":
+    """Recorded worktree entries a task may be gated in, read leniently from a state of any shape.
+
+    An entry is eligible when it records a repository over a path, is not a `none` entry and is not
+    removed. No on-disk check: validation is disk-independent, so the same set serves the validators
+    and the gate's spanning refusal.
+    """
+    entries = state.get("worktrees") if isinstance(state, dict) else None
+    return [
+        entry
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict)
+        and _non_empty_string(entry.get("repository"))
+        and _non_empty_string(entry.get("path"))
+        and entry.get("kind") != "none"
+        and entry.get("status") != "removed"
+    ]
+
+
+def _entry_containing(eligible: "list[dict[str, Any]]", working_directory: object) -> "dict[str, Any] | None":
+    """The first eligible entry whose path contains `working_directory`, if any."""
+    if not _non_empty_string(working_directory):
+        return None
+    target = Path(working_directory)
+    for entry in eligible:
+        try:
+            target.relative_to(entry["path"])
+        except ValueError:
+            continue
+        return entry
+    return None
+
+
+def _worktree_entry_for_root(
+    root: object,
+    eligible: "list[dict[str, Any]]",
+    named_roots: "dict[str, str]",
+    working_directory: object,
+) -> "dict[str, Any] | None":
+    """The one eligible entry a `target` or named-root output resolves to, if any."""
+    if root == "target":
+        containing = _entry_containing(eligible, working_directory)
+        if containing is not None:
+            return containing
+        return next((entry for entry in eligible if entry.get("role") == "target"), None)
+    if not isinstance(root, str):
+        return None
+    path = named_roots.get(root)
+    return next((entry for entry in eligible if entry.get("path") == path), None)
+
+
+def task_worktree_span(state: object, task: object) -> "list[dict[str, Any]]":
+    """The distinct eligible worktree entries `task`'s required code outputs resolve to, in order.
+
+    Only a required output that is code by `_target_code_output` semantics counts, whatever the
+    task's effect kind: a `target` output resolves to the eligible entry containing the working
+    directory, else to the eligible role-`target` entry, and a named-root output to the eligible
+    entry recorded under that name. More than one entry is a span across worktrees.
+    """
+    if not isinstance(task, dict):
+        return []
+    eligible = _eligible_worktree_entries(state)
+    named_roots = recorded_root_paths(state)
+    working_directory = state.get("working_directory") if isinstance(state, dict) else None
+    outputs = task.get("outputs")
+    distinct: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in outputs if isinstance(outputs, list) else []:
+        if not isinstance(item, dict) or item.get("required") is not True:
+            continue
+        if not _target_code_output(item, named_roots=named_roots):
+            continue
+        entry = _worktree_entry_for_root(item.get("root"), eligible, named_roots, working_directory)
+        if entry is None:
+            continue
+        path = entry.get("path")
+        if _non_empty_string(path) and path not in seen:
+            seen.add(path)
+            distinct.append(entry)
+    return distinct
+
+
+def _validate_task_worktree_span(
+    state: dict[str, Any], task: dict[str, Any], label: str, report: ValidationReport
+) -> None:
+    """Refuse a live task whose required code outputs span worktrees; DONE and SKIPPED tasks are exempt."""
+    if task.get("status") in ("DONE", "SKIPPED"):
+        return
+    span = task_worktree_span(state, task)
+    if len(span) > 1:
+        paths = ", ".join(str(entry["path"]) for entry in span)
+        report.errors.append(f"{label}: required code outputs span worktrees {paths}; {SPANNING_WORKTREE_REMEDY}")
+
+
+def _append_task_span_errors(state: object, report: ValidationReport) -> None:
+    """Append a spanning refusal for every task in `state`, read leniently from a state of any shape."""
+    if not isinstance(state, dict):
+        return
+    tasks = state.get("tasks")
+    if not isinstance(tasks, list):
+        return
+    for index, task in enumerate(tasks, start=1):
+        if not isinstance(task, dict):
+            continue
+        task_id = task.get("id")
+        label = f"task {task_id}" if _non_empty_string(task_id) else f"task #{index}"
+        _validate_task_worktree_span(state, task, label, report)
+
+
 def _design_section_text(text: str, title: str) -> "str | None":
     """The body under the first heading that names `title`, up to the next heading of its level or above."""
     headings = list(DESIGN_HEADING.finditer(text))
@@ -3872,6 +3984,76 @@ def validate_v4_state(
                     project_dir / "reviews" / f"review_{cycle:02d}.md", f"reviews/review_{cycle:02d}.md", report
                 )
 
+    return report
+
+
+_validate_v3_state = validate_v3_state
+_validate_v4_state = validate_v4_state
+
+
+def validate_v3_state(
+    state: dict[str, Any],
+    project_dir: Path,
+    *,
+    close: bool = False,
+    check_files: bool = True,
+    already_done: set[str] | None = None,
+    worktree_closure: bool = True,
+) -> ValidationReport:
+    """Validate a v3 candidate. `already_done` names tasks that were DONE before this candidate.
+
+    A missing required output means two different things depending on when the task finished. For a
+    task going DONE now it means the work is not done, and that must fail. For a task that finished
+    long ago it usually means the deliverable was renamed — and failing there makes the project
+    permanently uncommittable, including the dated correction that would explain the rename. So
+    callers holding the previous state pass it; callers without one (the standalone validator, the
+    migration preview) pass nothing and every DONE task is held to the stricter rule, which keeps
+    their reports unchanged.
+
+    Span errors are appended after the validator body runs.
+    """
+    report = _validate_v3_state(
+        state,
+        project_dir,
+        close=close,
+        check_files=check_files,
+        already_done=already_done,
+        worktree_closure=worktree_closure,
+    )
+    _append_task_span_errors(state, report)
+    return report
+
+
+def validate_v4_state(
+    state: dict[str, Any],
+    project_dir: Path,
+    *,
+    close: bool = False,
+    check_files: bool = True,
+    already_done: set[str] | None = None,
+    worktree_closure: bool = True,
+) -> ValidationReport:
+    """Validate a v4 candidate. Mirrors v3 validation but accepts the execution block.
+
+    `already_done` names tasks that were DONE before this candidate. A missing required output means
+    two different things depending on when the task finished. For a task going DONE now it means the
+    work is not done, and that must fail. For a task that finished long ago it usually means the
+    deliverable was renamed — and failing there makes the project permanently uncommittable, including
+    the dated correction that would explain the rename. So callers holding the previous state pass
+    it; callers without one (the standalone validator, the migration preview) pass nothing and every
+    DONE task is held to the stricter rule, which keeps their reports unchanged.
+
+    Span errors are appended after the validator body runs.
+    """
+    report = _validate_v4_state(
+        state,
+        project_dir,
+        close=close,
+        check_files=check_files,
+        already_done=already_done,
+        worktree_closure=worktree_closure,
+    )
+    _append_task_span_errors(state, report)
     return report
 
 

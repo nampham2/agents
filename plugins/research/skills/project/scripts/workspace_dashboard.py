@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import shlex
+import signal
 import sys
 import threading
 import webbrowser
@@ -750,6 +751,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print(f"Cannot listen on port {args.port}: {error}", file=sys.stderr)
         return 2
+    # A parent that ignores SIGINT passes that disposition across exec; reinstall the
+    # default handler so Ctrl-C raises KeyboardInterrupt however we were spawned.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     url = f"http://{HOST}:{server.server_port}"
     print(f"Dashboard: {url}", flush=True)
     if not args.no_browser:

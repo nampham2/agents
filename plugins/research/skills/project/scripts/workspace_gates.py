@@ -36,6 +36,7 @@ from workspace_fields import GATE_NO_REPOSITORY, GATE_REQUIRED_KINDS, GATE_WAIVE
 from workspace_journal import list_input, object_input, schema_input, string_input
 from workspace_lib import (
     GATE_COMMAND_FIELDS,
+    SPANNING_WORKTREE_REMEDY,
     TERMINAL_TASK_STATUSES,
     DirectoryLock,
     ValidationReport,
@@ -47,6 +48,7 @@ from workspace_lib import (
     load_json,
     now_iso,
     recorded_root_paths,
+    task_worktree_span,
 )
 from workspace_optin import STANDING_PREFIX, PreRule
 from workspace_selection import Change, select
@@ -646,13 +648,24 @@ def _holds_outputs(
     return any(_under_path(item.path, wanted) for item in changed)
 
 
+def _refuse_spanning_task(state: dict[str, Any], task: dict[str, Any]) -> None:
+    """Refuse a task whose required code outputs span two recorded worktrees, whatever has changed."""
+    span = task_worktree_span(state, task)
+    if len(span) > 1:
+        paths = ", ".join(str(entry["path"]) for entry in span)
+        raise WorkspaceError(
+            f"gates-ambiguous-worktree: task {task.get('id')} spans worktrees {paths}; {SPANNING_WORKTREE_REMEDY}"
+        )
+
+
 def task_worktree(state: dict[str, Any], task: dict[str, Any], base_commit: str) -> "Path | None":
     """The recorded worktree `task` is gated in; None when no repository worktree is recorded.
 
     One candidate is used whatever its role. Several: drop those whose repository lacks the approved base, keep those
     whose changes touch the task's outputs, and settle what remains on the role `target`. No target entry among them
     is a refusal, raised as a `WorkspaceError` that carries the problem text. So is a recorded target whose directory
-    is missing while another candidate exists: the remaining one is never gated in silently.
+    is missing while another candidate exists: the remaining one is never gated in silently. A task whose required
+    code outputs span two recorded worktrees is refused before any of that: one approval gates one repository.
     """
     found = _worktree_candidates(state)
     missing = _missing_target(state) if found else None
@@ -661,6 +674,7 @@ def task_worktree(state: dict[str, Any], task: dict[str, Any], base_commit: str)
             f"gates-missing-worktree: the recorded target worktree {missing} is missing on disk. "
             "The missing entry is removed first; then restore it or record another target"
         )
+    _refuse_spanning_task(state, task)
     if len(found) < 2:
         return Path(found[0]["path"]) if found else None
     kept = [entry for entry in found if _has_commit(entry["repository"], base_commit)]

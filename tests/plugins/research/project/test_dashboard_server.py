@@ -8,6 +8,7 @@ import json
 import re
 import runpy
 import shutil
+import signal
 import socket
 import threading
 import time
@@ -266,6 +267,17 @@ class FakeServer:
         self.closed = True
 
 
+@pytest.fixture(autouse=True)
+def restore_sigint_disposition() -> Iterator[None]:
+    # main() installs signal.default_int_handler for SIGINT; restore the worker's own
+    # disposition after every test so the install does not leak into later tests.
+    saved = signal.getsignal(signal.SIGINT)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, saved)
+
+
 @pytest.fixture
 def fake_server(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     made: dict[str, Any] = {}
@@ -295,6 +307,28 @@ def test_the_url_is_printed_and_ctrl_c_exits_zero(
     assert fake_server["server"].closed is True
     assert fake_server["port"] == dash.DEFAULT_PORT
     assert fake_server["dashboard"].root == workspace.resolve()
+
+
+def test_main_installs_default_int_handler_even_when_sigint_was_ignored(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded: dict[str, Any] = {}
+
+    class RecordingServer(FakeServer):
+        def serve_forever(self) -> None:
+            recorded["handler"] = signal.getsignal(signal.SIGINT)
+            raise KeyboardInterrupt
+
+    server = RecordingServer()
+    monkeypatch.setattr(dash, "make_server", lambda board, port: server)
+    saved = signal.getsignal(signal.SIGINT)
+    try:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        assert dash.main([str(workspace), "--no-browser"]) == 0
+    finally:
+        signal.signal(signal.SIGINT, saved)
+    assert recorded["handler"] is signal.default_int_handler
+    assert server.closed is True
 
 
 def test_the_browser_opens_unless_told_not_to(fake_server: dict[str, Any], opened: list[str], workspace: Path) -> None:

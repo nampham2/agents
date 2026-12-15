@@ -79,8 +79,10 @@ ids of that file.
 
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
 neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A task whose
-required outputs sit in two worktrees is gated in the `target` one; the other is not gated. A
-`target` worktree may be recorded from a repository subdirectory.
+required code outputs sit in two recorded worktrees is refused with `gates-ambiguous-worktree`,
+naming both worktrees: split the task into one task per worktree, because one approval gates
+one repository and the other worktree is never silently left ungated. A `target` worktree may
+be recorded from a repository subdirectory.
 
 `research-project` runs the plugin copy in the project's recorded `target` worktree when
 `manage_workspace.py` there is readable and `python_select.sh` is present beside it, so a
@@ -96,7 +98,8 @@ copy beside the launcher, for a gate run that must use the installed code.
 `correct`, backfill). The message names the cause: `gates-not-approved`,
 `gate-not-run`, `gate-failed`, `gates-stale`, `gates-source-changed`, `bypass-added`,
 `floor-lowered`, `gate-scope`, `coverage-missing`, `gates-subdirectory`, `gates-no-repository`,
-`gates-snapshot`, `gates-not-code-task`, `gates-missing-worktree` or `gates-no-base`. A change to
+`gates-snapshot`, `gates-not-code-task`, `gates-missing-worktree`, `gates-ambiguous-worktree`
+or `gates-no-base`. A change to
 the tree after a run makes it stale. Floors: diff coverage 90%, complexity 10 per touched function.
 
 - `gates-missing-worktree`: the recorded `target` worktree is missing on disk while another
@@ -104,6 +107,9 @@ the tree after a run makes it stale. Floors: diff coverage 90%, complexity 10 pe
   target.
 - `gates-no-base`: no recorded worktree holds the approved base commit. Approve the gates again in
   the worktree that holds the work.
+- `gates-ambiguous-worktree`: the task's required code outputs sit in two recorded worktrees, or no
+  recorded worktree can be picked and none has role `target`. Split a spanning task into one task
+  per worktree.
 
 `gate-run` refuses a task that is not a code task: no non-prose file under `target` or a recorded
 name. Once a task has started, its outputs and effect are locked, even after it goes back to TODO.
