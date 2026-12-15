@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import shlex
+import signal
 import sys
 import threading
 import webbrowser
@@ -754,6 +755,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"Dashboard: {url}", flush=True)
     if not args.no_browser:
         webbrowser.open(url)
+    # A parent that ignores SIGINT passes that disposition across exec; reinstall the
+    # default handler so Ctrl-C raises KeyboardInterrupt however we were spawned.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
