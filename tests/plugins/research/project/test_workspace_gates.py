@@ -5246,6 +5246,18 @@ def touch(root: Path, relative: str = "app.py") -> None:
     (root / relative).write_text("changed = True\n", encoding="utf-8")
 
 
+SPANNING_OUTPUTS = [
+    {"root": "target", "path": "app.py", "required": True},
+    {"root": "second", "path": "lib.py", "required": True},
+]
+
+
+def spanning_task_plan(effect_kind: str = "local_write") -> dict[str, Any]:
+    task = task_plan("T01", copy.deepcopy(SPANNING_OUTPUTS))
+    task["effect"] = {"kind": effect_kind, "description": "Edit"}
+    return task
+
+
 class TestTaskWorktree:
     def test_no_candidate_gives_none(self, tmp_path: Path) -> None:
         repo = make_repo(tmp_path)
@@ -5377,6 +5389,73 @@ class TestTaskWorktree:
         shutil.rmtree(repo)  # a removed target is not missing
         assert gates.task_worktree(state, task_plan("T01"), base) == clone
 
+    @pytest.mark.parametrize("changed", ["neither", "target", "second", "both"])
+    def test_a_task_spanning_two_worktrees_is_refused_whatever_changed(
+        self, tmp_path: Path, changed: str
+    ) -> None:
+        state, repo, clone, base = two_worktrees(tmp_path / changed, name="second")
+        if changed in ("target", "both"):
+            touch(repo)
+        if changed in ("second", "both"):
+            touch(clone, "lib.py")
+        with pytest.raises(WorkspaceError) as caught:
+            gates.task_worktree(state, spanning_task_plan(), base)
+        text = str(caught.value)
+        assert "gates-ambiguous-worktree" in text, text
+        assert str(repo) in text and str(clone) in text, text
+        assert "split" in text, text
+
+    def test_a_spanning_task_is_refused_even_when_the_second_worktree_lacks_the_base(self, tmp_path: Path) -> None:
+        state, repo, _, _base = two_worktrees(tmp_path, name="second")
+        other = make_repo(tmp_path / "unrelated", {"z.py": "z = 1\n"})
+        state["worktrees"][1] = worktree_entry(other, role="additional", name="second")
+        with pytest.raises(WorkspaceError) as caught:
+            gates.task_worktree(state, spanning_task_plan(), git(repo, "rev-parse", "HEAD"))
+        text = str(caught.value)
+        assert "gates-ambiguous-worktree" in text, text
+        assert str(repo) in text and str(other) in text, text
+        assert "split" in text, text
+
+    def test_an_external_effect_task_spanning_two_worktrees_is_refused(self, tmp_path: Path) -> None:
+        state, repo, clone, base = two_worktrees(tmp_path, name="second")
+        touch(clone, "lib.py")
+        with pytest.raises(WorkspaceError, match="gates-ambiguous-worktree") as caught:
+            gates.task_worktree(state, spanning_task_plan("external"), base)
+        text = str(caught.value)
+        assert str(repo) in text and str(clone) in text and "split" in text, text
+
+    def test_non_spanning_outputs_keep_todays_pick(self, tmp_path: Path) -> None:
+        state, repo, clone, base = two_worktrees(tmp_path / "optional", name="second")
+        touch(repo)
+        touch(clone, "lib.py")
+        optional = task_plan(
+            "T01",
+            [
+                {"root": "target", "path": "app.py", "required": True},
+                {"root": "second", "path": "lib.py", "required": False},
+            ],
+        )
+        assert gates.task_worktree(state, optional, base) == repo
+        prose = task_plan(
+            "T01",
+            [
+                {"root": "target", "path": "app.py", "required": True},
+                {"root": "second", "path": "NOTES.md", "required": True},
+            ],
+        )
+        assert gates.task_worktree(state, prose, base) == repo
+        assert gates.task_worktree(state, task_plan("T01"), base) == repo
+
+    def test_an_output_under_a_removed_named_root_does_not_span(self, tmp_path: Path) -> None:
+        state, repo, _clone, base = two_worktrees(tmp_path, name="second", status="removed")
+        assert gates.task_worktree(state, spanning_task_plan(), base) == repo
+
+    def test_a_removed_target_with_one_eligible_named_entry_gates_in_that_entry(self, tmp_path: Path) -> None:
+        state, repo, clone, base = two_worktrees(tmp_path, name="second")
+        state["worktrees"][0] = worktree_entry(repo, status="removed")
+        touch(clone, "lib.py")
+        assert gates.task_worktree(state, spanning_task_plan(), base) == clone
+
     def test_a_git_failure_reading_the_changes_is_gates_stale(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -5388,6 +5467,258 @@ class TestTaskWorktree:
         monkeypatch.setattr(gates, "changed_files", broken)
         with pytest.raises(WorkspaceError, match=r"gates-stale: the tree cannot be read \(git add failed\)"):
             gates.task_worktree(state, task_plan("T01"), base)
+
+
+class TestSpanningWorktreeValidation:
+    """A live task whose required code outputs span two recorded worktrees is refused by both validators."""
+
+    TARGET_PATH = "/wt/target"
+    SECOND_PATH = "/wt/second"
+
+    @classmethod
+    def build(
+        cls,
+        tmp_path: Path,
+        *,
+        status: str = "TODO",
+        outputs: "list[dict[str, Any]] | None" = None,
+        effect_kind: str = "local_write",
+        second_status: str = "active",
+    ) -> "tuple[Path, dict[str, Any]]":
+        project = make_project(tmp_path)
+        state = raw_state(project)
+        second = worktree_entry(
+            Path(cls.SECOND_PATH),
+            repository="/main-second",
+            path=cls.SECOND_PATH,
+            role="additional",
+            name="second",
+            status=second_status,
+        )
+        if second_status == "removed":
+            second["closure"] = {
+                "decision": "remove",
+                "dirty": [],
+                "observed_at": "2026-01-02T10:00:00+00:00",
+                **USER,
+            }
+        state["worktrees"] = [
+            worktree_entry(Path(cls.TARGET_PATH), repository="/main-target", path=cls.TARGET_PATH, role="target"),
+            second,
+        ]
+        state["working_directory"] = cls.TARGET_PATH
+        task = next(item for item in state["tasks"] if item["id"] == "T01")
+        task["status"] = status
+        task["outputs"] = copy.deepcopy(SPANNING_OUTPUTS) if outputs is None else outputs
+        task["effect"] = {"kind": effect_kind, "description": "Edit"}
+        task["skip_reason"] = "not needed" if status == "SKIPPED" else None
+        task["block_reason"] = "waiting" if status == "BLOCKED" else None
+        if "block_generation" in task:
+            task["block_generation"] = 1
+        if "assignment_counter" in task:
+            task["assignment_counter"] = 1
+        if status == "DONE":
+            task["evidence"] = [{"root": "workspace", "path": "evidence.md", "anchor": None}]
+        state["current_tasks"] = ["T01"] if status == "RUNNING" else []
+        if status == "RUNNING":
+            state["status"] = "EXECUTING"
+        return project, state
+
+    @staticmethod
+    def as_v3(state: dict[str, Any]) -> dict[str, Any]:
+        converted = copy.deepcopy(state)
+        converted["schema_version"] = 3
+        converted.pop("execution", None)
+        converted.pop("gates", None)
+        for task in converted["tasks"]:
+            for field_name in list(task):
+                if field_name not in lib.TASK_FIELDS:
+                    del task[field_name]
+        return converted
+
+    def spanning_errors(self, errors: "list[str]") -> "list[str]":
+        return [
+            error
+            for error in errors
+            if "T01" in error and "split" in error and self.TARGET_PATH in error and self.SECOND_PATH in error
+        ]
+
+    @pytest.mark.parametrize("status", ["TODO", "RUNNING", "BLOCKED"])
+    @pytest.mark.parametrize("version", [3, 4])
+    def test_a_spanning_live_task_is_refused_by_both_validators(
+        self, tmp_path: Path, status: str, version: int
+    ) -> None:
+        project, state = self.build(tmp_path, status=status)
+        if version == 3:
+            errors = validate_v3_state(self.as_v3(state), project, check_files=False).errors
+        else:
+            errors = validate_v4_state(state, project, check_files=False).errors
+        assert self.spanning_errors(errors), errors
+
+    def test_the_migration_entry_calls_v3_without_already_done_and_still_refuses(self, tmp_path: Path) -> None:
+        # `apply_migration` validates its candidate through `validate_v3_state` with no `already_done`
+        # (workspace_lib.py), so a live spanning task must be refused there too, not bypassed.
+        project, state = self.build(tmp_path, status="TODO")
+        errors = validate_v3_state(self.as_v3(state), project, check_files=False, already_done=None).errors
+        assert self.spanning_errors(errors), errors
+
+    @pytest.mark.parametrize("version", [3, 4])
+    def test_an_external_effect_task_spanning_two_worktrees_is_refused(self, tmp_path: Path, version: int) -> None:
+        project, state = self.build(tmp_path, status="TODO", effect_kind="external")
+        if version == 3:
+            errors = validate_v3_state(self.as_v3(state), project, check_files=False).errors
+        else:
+            errors = validate_v4_state(state, project, check_files=False).errors
+        assert self.spanning_errors(errors), errors
+
+    @pytest.mark.parametrize("version", [3, 4])
+    @pytest.mark.parametrize(
+        "outputs",
+        [
+            [
+                {"root": "target", "path": "app.py", "required": True},
+                {"root": "second", "path": "lib.py", "required": False},
+            ],
+            [
+                {"root": "target", "path": "app.py", "required": True},
+                {"root": "second", "path": "NOTES.md", "required": True},
+            ],
+            [{"root": "target", "path": "app.py", "required": True}],
+        ],
+    )
+    def test_non_spanning_outputs_are_not_refused(
+        self, tmp_path: Path, version: int, outputs: "list[dict[str, Any]]"
+    ) -> None:
+        project, state = self.build(tmp_path, status="TODO", outputs=outputs)
+        errors = (
+            validate_v3_state(self.as_v3(state), project, check_files=False).errors
+            if version == 3
+            else validate_v4_state(state, project, check_files=False).errors
+        )
+        assert self.spanning_errors(errors) == [], errors
+
+    @pytest.mark.parametrize("version", [3, 4])
+    def test_an_output_under_a_removed_named_root_does_not_span(self, tmp_path: Path, version: int) -> None:
+        project, state = self.build(tmp_path, status="TODO", second_status="removed")
+        errors = (
+            validate_v3_state(self.as_v3(state), project, check_files=False).errors
+            if version == 3
+            else validate_v4_state(state, project, check_files=False).errors
+        )
+        assert self.spanning_errors(errors) == [], errors
+
+    @pytest.mark.parametrize("version", [3, 4])
+    @pytest.mark.parametrize("status", ["DONE", "SKIPPED"])
+    def test_a_finished_spanning_task_is_not_refused(self, tmp_path: Path, version: int, status: str) -> None:
+        project, state = self.build(tmp_path, status=status)
+        errors = (
+            validate_v3_state(self.as_v3(state), project, check_files=False).errors
+            if version == 3
+            else validate_v4_state(state, project, check_files=False).errors
+        )
+        assert self.spanning_errors(errors) == [], errors
+
+    def test_the_span_helper_tolerates_malformed_state_and_tasks(self, tmp_path: Path) -> None:
+        _project, state = self.build(tmp_path, status="TODO")
+        for malformed in (None, "state", [], {}, {"tasks": "tasks"}, {"tasks": None}):
+            report = lib.ValidationReport()
+            lib._append_task_span_errors(malformed, report)
+            assert report.errors == [], malformed
+        task = state["tasks"][0]
+        mixed = copy.deepcopy(state)
+        mixed["tasks"] = ["bad", task, None, 42]
+        report = lib.ValidationReport()
+        lib._append_task_span_errors(mixed, report)
+        assert self.spanning_errors(report.errors), report.errors
+        assert len(report.errors) == 1, report.errors
+
+    @pytest.mark.parametrize("task_id", [None, "", 123])
+    def test_the_span_helper_labels_a_task_without_a_non_empty_id_by_index(
+        self, tmp_path: Path, task_id: object
+    ) -> None:
+        _project, state = self.build(tmp_path, status="TODO")
+        task = copy.deepcopy(state["tasks"][0])
+        if task_id is None:
+            del task["id"]
+        else:
+            task["id"] = task_id
+        state["tasks"] = [{"id": "T00", "status": "DONE", "outputs": []}, task]
+        report = lib.ValidationReport()
+        lib._append_task_span_errors(state, report)
+        assert report.errors and report.errors[0].startswith("task #2:"), report.errors
+        assert "split" in report.errors[0], report.errors
+
+    def test_the_span_tolerates_malformed_tasks_and_outputs(self, tmp_path: Path) -> None:
+        _project, state = self.build(tmp_path, status="TODO")
+        assert lib.task_worktree_span(state, "bad") == []
+        assert lib.task_worktree_span(state, None) == []
+        task = copy.deepcopy(state["tasks"][0])
+        task["outputs"] = "outputs"
+        assert lib.task_worktree_span(state, task) == []
+        task["outputs"] = [
+            "bad",
+            {"root": "target", "path": "app.py", "required": False},
+            {"root": "target", "path": "app.py"},
+            {"root": "second", "path": "NOTES.md", "required": True},
+        ]
+        assert lib.task_worktree_span(state, task) == []
+        report = lib.ValidationReport()
+        lib._append_task_span_errors({**state, "tasks": [task]}, report)
+        assert report.errors == [], report.errors
+
+    def test_two_outputs_resolving_to_the_same_entry_do_not_span(self, tmp_path: Path) -> None:
+        _project, state = self.build(tmp_path, status="TODO")
+        task = copy.deepcopy(state["tasks"][0])
+        task["outputs"] = [
+            {"root": "target", "path": "app.py", "required": True},
+            {"root": "target", "path": "lib.py", "required": True},
+        ]
+        span = lib.task_worktree_span(state, task)
+        assert [entry["path"] for entry in span] == [self.TARGET_PATH], span
+        report = lib.ValidationReport()
+        lib._append_task_span_errors({**state, "tasks": [task]}, report)
+        assert report.errors == [], report.errors
+
+    def test_a_target_output_falls_back_to_the_role_target_entry(self, tmp_path: Path) -> None:
+        _project, state = self.build(tmp_path, status="TODO")
+        state["working_directory"] = "/elsewhere"
+        task = state["tasks"][0]
+        span = lib.task_worktree_span(state, task)
+        assert [entry["path"] for entry in span] == [self.TARGET_PATH, self.SECOND_PATH], span
+        report = lib.ValidationReport()
+        lib._append_task_span_errors({**state, "tasks": [task]}, report)
+        assert self.spanning_errors(report.errors), report.errors
+
+    def test_the_span_helpers_tolerate_non_string_root_and_working_directory(self, tmp_path: Path) -> None:
+        _project, state = self.build(tmp_path, status="TODO")
+        eligible = lib._eligible_worktree_entries(state)
+        assert lib._worktree_entry_for_root(123, eligible, {}, state["working_directory"]) is None
+        assert lib._worktree_entry_for_root(None, eligible, {}, state["working_directory"]) is None
+        assert lib._entry_containing(eligible, 123) is None
+        assert lib._entry_containing(eligible, None) is None
+        assert lib._entry_containing(eligible, "") is None
+        containing = lib._entry_containing(eligible, state["working_directory"])
+        assert containing is not None and containing["path"] == self.TARGET_PATH, containing
+
+    def test_eligible_entries_tolerate_malformed_worktrees(self, tmp_path: Path) -> None:
+        valid = {"repository": "/main", "path": "/wt", "kind": "existing", "status": "active"}
+        assert lib._eligible_worktree_entries(None) == []
+        assert lib._eligible_worktree_entries({"worktrees": "worktrees"}) == []
+        assert lib._eligible_worktree_entries({"worktrees": None}) == []
+        malformed: "list[Any]" = [
+            "bad",
+            {"path": "/wt"},
+            {"repository": "/main"},
+            {"repository": "", "path": "/wt"},
+            {"repository": "/main", "path": ""},
+            valid,
+        ]
+        assert lib._eligible_worktree_entries({"worktrees": malformed}) == [valid]
+        _project, state = self.build(tmp_path, status="TODO")
+        assert [entry["path"] for entry in lib._eligible_worktree_entries(state)] == [
+            self.TARGET_PATH,
+            self.SECOND_PATH,
+        ]
 
 
 def add_clone(project: Path, repo: Path, *, role: str = "additional") -> Path:
