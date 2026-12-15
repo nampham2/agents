@@ -3027,6 +3027,161 @@ class TestRepoFailUnder:
         )
         assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 100.0
 
+    @pytest.mark.parametrize("member_text", ["", "[pytest]\n", "# comment only\n"])
+    def test_an_empty_member_pytest_ini_is_the_base_and_excludes_the_root_addopts_floor(
+        self, tmp_path: Path, member_text: str
+    ) -> None:
+        """E1: an empty member pytest.ini stops the search, so only the member coverage floor (80) applies."""
+        (tmp_path / "member").mkdir()
+        write_files(
+            tmp_path,
+            {
+                "pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n",
+                ".coveragerc": "[report]\nfail_under = 85\n",
+                "member/pytest.ini": member_text,
+                "member/.coveragerc": "[report]\nfail_under = 80\n",
+            },
+        )
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 80.0
+
+    @pytest.mark.parametrize(
+        "name",
+        ["pyproject.toml", "pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"],
+    )
+    def test_a_missing_member_config_file_does_not_declare(self, tmp_path: Path, name: str) -> None:
+        """G missing cells: no member file, so the root addopts floor (90) applies."""
+        (tmp_path / "member").mkdir()
+        write_files(tmp_path, {"pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n"})
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 90.0
+
+    @pytest.mark.parametrize(
+        ("name", "declares"),
+        [
+            ("pyproject.toml", False),
+            ("pytest.toml", False),
+            (".pytest.toml", False),
+            ("pytest.ini", True),
+            (".pytest.ini", True),
+            ("tox.ini", False),
+            ("setup.cfg", False),
+        ],
+    )
+    def test_a_zero_byte_member_config_file_declares_by_presence_only_for_ini_files(
+        self, tmp_path: Path, name: str, declares: bool
+    ) -> None:
+        """G zero-byte cells: only pytest.ini/.pytest.ini declare by file presence."""
+        (tmp_path / "member").mkdir()
+        write_files(
+            tmp_path,
+            {"pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n", f"member/{name}": ""},
+        )
+        expected = None if declares else 90.0
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == expected
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("pyproject.toml", "[tool.pytest]\n"),
+            ("pyproject.toml", "[tool.pytest.ini_options]\n"),
+            ("pytest.toml", "[pytest]\n"),
+            (".pytest.toml", "[pytest]\n"),
+            ("pytest.ini", "[pytest]\n"),
+            (".pytest.ini", "[pytest]\n"),
+            ("tox.ini", "[pytest]\n"),
+            ("setup.cfg", "[tool:pytest]\n"),
+        ],
+    )
+    def test_an_empty_section_member_config_file_declares(self, tmp_path: Path, name: str, text: str) -> None:
+        """G empty-section cells (plus both pyproject spellings): the member is the base, root floor excluded."""
+        (tmp_path / "member").mkdir()
+        write_files(
+            tmp_path,
+            {"pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n", f"member/{name}": text},
+        )
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) is None
+
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            ("pyproject.toml", "[tool.pytest\n"),
+            ("pytest.toml", "[pytest\n"),
+            (".pytest.toml", "[pytest\n"),
+            ("pytest.ini", "no section header\n"),
+            (".pytest.ini", "no section header\n"),
+            ("tox.ini", "no section header\n"),
+            ("setup.cfg", "no section header\n"),
+        ],
+    )
+    def test_a_member_config_file_that_cannot_be_parsed_fails_closed(
+        self, tmp_path: Path, name: str, text: str
+    ) -> None:
+        """G parse-error cells: presence is never claimed for a file that does not parse."""
+        (tmp_path / "member").mkdir()
+        write_files(tmp_path, {"pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n", f"member/{name}": text})
+        with pytest.raises(ValueError, match="cannot be parsed"):
+            gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"])
+
+    @pytest.mark.parametrize(
+        ("name", "text", "expected"),
+        [
+            ("tox.ini", "[tox]\n", 90.0),
+            ("pyproject.toml", "[tool]\npytest = 2\n", 90.0),
+            ("pyproject.toml", "tool = 3\n", 90.0),
+            ("pyproject.toml", "[tool.pytest]\nini_options = 2\n", None),
+        ],
+    )
+    def test_a_non_pytest_table_member_config_declares_nothing(
+        self, tmp_path: Path, name: str, text: str, expected: "float | None"
+    ) -> None:
+        """A present table in the wrong shape still counts only when the pytest table itself is a table."""
+        (tmp_path / "member").mkdir()
+        write_files(
+            tmp_path,
+            {"pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n", f"member/{name}": text},
+        )
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == expected
+
+    def test_any_declaring_member_file_wins_over_a_bare_pyproject_toml(self, tmp_path: Path) -> None:
+        """M1: bare pyproject.toml plus an empty pytest.ini makes the member the base."""
+        (tmp_path / "member").mkdir()
+        write_files(
+            tmp_path,
+            {
+                "pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n",
+                "member/pyproject.toml": "[project]\nname = 'member'\n",
+                "member/pytest.ini": "",
+            },
+        )
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) is None
+
+    def test_a_parse_error_in_a_later_member_file_fails_closed_at_the_declaring_base(self, tmp_path: Path) -> None:
+        """M2: empty [tool.pytest] declares first, but base addopts reading still parses pytest.ini."""
+        (tmp_path / "member").mkdir()
+        write_files(
+            tmp_path,
+            {
+                "pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n",
+                "member/pyproject.toml": "[tool.pytest]\n",
+                "member/pytest.ini": "no section header\n",
+            },
+        )
+        with pytest.raises(ValueError, match=r"pytest\.ini cannot be parsed"):
+            gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"])
+
+    def test_a_parse_error_in_an_earlier_member_file_fails_before_a_declaring_later_file(self, tmp_path: Path) -> None:
+        """M3: pyproject.toml precedes pytest.ini in PYTEST_CONFIG_FILES, so its parse error surfaces first."""
+        (tmp_path / "member").mkdir()
+        write_files(
+            tmp_path,
+            {
+                "pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n",
+                "member/pyproject.toml": "[tool.pytest\n",
+                "member/pytest.ini": "",
+            },
+        )
+        with pytest.raises(ValueError, match=r"pyproject\.toml cannot be parsed"):
+            gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"])
+
 
 def totals(covered: object, statements: object) -> "dict[str, Any]":
     return {"totals": {"covered_lines": covered, "num_statements": statements, "percent_covered": 50.0}}

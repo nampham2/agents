@@ -2522,12 +2522,39 @@ def _pytest_sections(name: str) -> tuple[str, ...]:
     return ("tool:pytest",) if name.endswith(".cfg") else ("pytest",)
 
 
+def _pytest_file_declares(path: Path) -> bool:
+    """Whether one config file declares pytest configuration by presence, parsing it first so a file that
+    cannot be read or parsed fails closed with ValueError. `pytest.ini` and `.pytest.ini` declare by file
+    presence, even empty; every other file declares when its pytest section or table is present, even empty;
+    a missing file declares nothing."""
+    text = _config_text(path)
+    if text is None:
+        return False
+    try:
+        if path.suffix == ".toml":
+            parsed: Any = tomllib.loads(text)
+            for section in _pytest_sections(path.name):
+                table = parsed
+                for key in section.split("."):
+                    table = table.get(key) if isinstance(table, dict) else None
+                if isinstance(table, dict):
+                    return True
+            return False
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read_string(text)
+    except (ValueError, configparser.Error) as exc:
+        raise ValueError(f"{path} cannot be parsed: {exc}") from exc
+    if path.name in ("pytest.ini", ".pytest.ini"):
+        return True
+    return any(parser.has_section(section) for section in _pytest_sections(path.name))
+
+
 def _declares_pytest(directory: Path) -> bool:
-    """Whether a directory declares pytest configuration of its own: a non-empty pytest table in one of its
-    config files. A bare `pyproject.toml` declares nothing."""
+    """Whether a directory declares pytest configuration of its own, by presence per file
+    (`_pytest_file_declares`): a present `pytest.ini` or `.pytest.ini` even when empty, or a present pytest
+    section or table in any other default file, even empty. A bare `pyproject.toml` declares nothing."""
     for name in PYTEST_CONFIG_FILES:
-        path = directory / name
-        if any(_config_table(path, section) for section in _pytest_sections(name)):
+        if _pytest_file_declares(directory / name):
             return True
     return False
 
@@ -2638,8 +2665,9 @@ def _pytest_base(repo: Path, argv: list[str]) -> Path:
     """The nearest directory from the command's own up to the root that declares pytest configuration.
 
     pytest searches upward from where it runs for its config file, so a member with none inherits the root's
-    `addopts`. A bare `pyproject.toml` declares nothing, so the walk goes past it; when no directory declares
-    anything the root is the base.
+    `addopts`. A present but empty config is the member's own and stops the walk, contributing no `addopts`;
+    a bare `pyproject.toml` declares nothing, so the walk goes past it; when no directory declares anything
+    the root is the base.
     """
     root = repo.resolve()
     directory = _command_directory(repo, argv).resolve()
