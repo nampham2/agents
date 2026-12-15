@@ -158,7 +158,8 @@ finished before approval and a `no-repository` project are exempt.
   declares by file presence, even when empty or zero-byte, matching pytest's own file selection;
   `tox.ini` declares when its
   `[pytest]` section is present, even empty, and `setup.cfg` when its `[tool:pytest]` section is
-  present, even empty; `pytest.toml` and `.pytest.toml` declare when `[pytest]` is present, even empty; and
+  present, even empty; `pytest.toml` and `.pytest.toml` declare when `[pytest]` is present, even
+  empty; and
   `pyproject.toml` declares when `[tool.pytest]` or `[tool.pytest.ini_options]` is present, even
   empty, while a `pyproject.toml` with no pytest table is bare and declares nothing. A member that
   declares none inherits the root's `addopts` wholesale — pytest uses the one selected file's
