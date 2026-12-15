@@ -2685,7 +2685,8 @@ def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
 
     Two bases are read. pytest searches upward for its config, so the `addopts` (and the `--cov` and
     `--cov-config` names in them) come from `_pytest_base`: the nearest directory from the command's own up to
-    the root that declares pytest configuration. coverage reads its config at the command's working directory
+    the root that declares pytest configuration by presence (see the `_pytest_file_declares` picker).
+    coverage reads its config at the command's working directory
     only, so `fail_under` and the default coverage files come from `_command_directory`: a member with no
     coverage config has no floor, while the root command still reads the root floor. The command's own `-c`,
     `-o` and `--cov-config` files stay at its directory. It does not read `PYTEST_ADDOPTS` or

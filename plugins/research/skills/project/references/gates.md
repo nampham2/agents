@@ -156,8 +156,9 @@ finished before approval and a `no-repository` project are exempt.
   in them) come from the nearest directory from the command's own up to the repository root that
   declares pytest configuration by presence, per file: a present `pytest.ini` or `.pytest.ini`
   declares by file presence, even when empty or zero-byte, matching pytest's own file selection;
-  `tox.ini` and `setup.cfg` declare when their `[pytest]` or `[tool:pytest]` section is present,
-  even empty; `pytest.toml` and `.pytest.toml` declare when `[pytest]` is present, even empty; and
+  `tox.ini` declares when its
+  `[pytest]` section is present, even empty, and `setup.cfg` when its `[tool:pytest]` section is
+  present, even empty; `pytest.toml` and `.pytest.toml` declare when `[pytest]` is present, even empty; and
   `pyproject.toml` declares when `[tool.pytest]` or `[tool.pytest.ini_options]` is present, even
   empty, while a `pyproject.toml` with no pytest table is bare and declares nothing. A member that
   declares none inherits the root's `addopts` wholesale — pytest uses the one selected file's

@@ -3044,11 +3044,7 @@ class TestRepoFailUnder:
         )
         assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 80.0
 
-    @pytest.mark.parametrize(
-        "name",
-        ["pyproject.toml", "pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"],
-    )
-    def test_a_missing_member_config_file_does_not_declare(self, tmp_path: Path, name: str) -> None:
+    def test_a_missing_member_config_file_does_not_declare(self, tmp_path: Path) -> None:
         """G missing cells: no member file, so the root addopts floor (90) applies."""
         (tmp_path / "member").mkdir()
         write_files(tmp_path, {"pytest.ini": "[pytest]\naddopts = --cov-fail-under=90\n"})
@@ -3130,10 +3126,10 @@ class TestRepoFailUnder:
             ("pyproject.toml", "[tool.pytest]\nini_options = 2\n", None),
         ],
     )
-    def test_a_non_pytest_table_member_config_declares_nothing(
+    def test_member_config_table_shapes_and_their_floors(
         self, tmp_path: Path, name: str, text: str, expected: "float | None"
     ) -> None:
-        """A present table in the wrong shape still counts only when the pytest table itself is a table."""
+        """Wrong-shape tables declare nothing (root floor 90); a present [tool.pytest] declares but has no floor."""
         (tmp_path / "member").mkdir()
         write_files(
             tmp_path,
