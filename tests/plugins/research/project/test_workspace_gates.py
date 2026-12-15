@@ -2200,8 +2200,9 @@ BRANCHY = "def f(x):\n    y = 0\n    if x:\n        y = 1\n    return y\n"
 BRANCHY_TEST = "from app import f\n\n\ndef test_f():\n    assert f(1) == 1\n"
 LINE_GAP = "def f(x):\n    if x:\n        return 1\n    return 2\n"
 FLOOR_100 = "[tool.coverage.report]\nfail_under = 100\n"
-FLOOR_READ_LABEL = ", floor read at the command's directory and the repository root"
+FLOOR_READ_LABEL = ", floor read at the command's directory"
 FLOOR_READ_ROOT_LABEL = ", floor read at the repository root"
+FLOOR_READ_NESTED_LABEL = ", floor read at the command's directory and member"
 DIRECTORY_APP = "def f(x):\n    if x:\n        return 1\n    return 2\n"
 DIRECTORY_TEST = (
     "import sys\n"
@@ -2803,9 +2804,73 @@ class TestRepoFailUnder:
         assert gates.repo_fail_under(tmp_path, ["pytest"]) == 90.0
         assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 99.0
 
-    def test_the_root_floor_stands_over_a_lower_member_floor(self, tmp_path: Path) -> None:
-        write_member_floors(tmp_path, root=100, member=80)
-        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 100.0
+    def test_a_member_floor_below_the_root_governs_the_members_command(self, tmp_path: Path) -> None:
+        """Member policy is the member owner's choice: a 50 is not raised to the root's 85."""
+        write_member_floors(tmp_path, root=85, member=50)
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 50.0
+
+    def test_a_member_floor_above_the_root_governs_the_members_command(self, tmp_path: Path) -> None:
+        write_member_floors(tmp_path, root=85, member=92)
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 92.0
+
+    def test_the_root_command_reads_the_root_floor_alone(self, tmp_path: Path) -> None:
+        write_member_floors(tmp_path, root=85, member=50)
+        assert gates.repo_fail_under(tmp_path, ["pytest"]) == 85.0
+
+    def test_a_member_with_a_pytest_table_and_no_coverage_table_has_no_floor(self, tmp_path: Path) -> None:
+        """Investment's shape: its own pytest table governs, and it declares no coverage floor."""
+        write_member_floors(tmp_path, root=85, member=50)
+        (tmp_path / "member/.coveragerc").unlink()
+        write_files(
+            tmp_path,
+            {"member/pyproject.toml": "[tool.pytest.ini_options]\ntestpaths = ['tests']\n"},
+        )
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) is None
+
+    def test_a_member_with_nothing_inherits_the_root_addopts_but_not_its_coverage_floor(self, tmp_path: Path) -> None:
+        """pytest searches upward for its config; coverage reads at the command's own directory only."""
+        (tmp_path / "member").mkdir()
+        write_files(
+            tmp_path,
+            {
+                ".coveragerc": "[report]\nfail_under = 85\n",
+                "pytest.ini": "[pytest]\naddopts = --cov=src\n",
+            },
+        )
+        argv = ["pytest", "--directory", "member"]
+        assert gates._cov_named(argv, tmp_path) is True
+        assert gates.repo_fail_under(tmp_path, argv) is None
+
+    def test_a_bare_pyproject_toml_declares_nothing_and_the_root_coverage_floor_is_not_read(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "member").mkdir()
+        write_files(
+            tmp_path,
+            {
+                ".coveragerc": "[report]\nfail_under = 85\n",
+                "member/pyproject.toml": "[project]\nname = 'member'\n",
+            },
+        )
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) is None
+
+    def test_a_nested_command_reads_its_own_coverage_and_the_members_pytest_config(self, tmp_path: Path) -> None:
+        """The command's directory is `member/sub`; the nearest pytest config is `member`; the root is not read."""
+        (tmp_path / "member" / "sub").mkdir(parents=True)
+        write_files(
+            tmp_path,
+            {
+                ".coveragerc": "[report]\nfail_under = 99\n",
+                "member/pytest.ini": "[pytest]\naddopts = --cov-fail-under=94\n",
+                "member/sub/.coveragerc": "[report]\nfail_under = 80\n",
+            },
+        )
+        assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member/sub"]) == 94.0
+
+    def test_a_member_relative_report_key_is_mapped_through_the_commands_prefix(self, tmp_path: Path) -> None:
+        report = {"files": {"src/x.py": {"executed_lines": [1]}}}
+        measured = gates._measured_entries(tmp_path, report, "investment")
+        assert set(measured) == {"src/x.py", "investment/src/x.py"}
 
     def test_an_absolute_directory_reads_the_root(self, tmp_path: Path) -> None:
         write_member_floors(tmp_path, root=90, member=99)
@@ -2846,7 +2911,10 @@ class TestRepoFailUnder:
         (tmp_path / "member" / "ci").mkdir(parents=True)
         write_files(
             tmp_path,
-            {".coveragerc": "[report]\nfail_under = 80\n", "member/ci/c.ini": "[report]\nfail_under = 93\n"},
+            {
+                "member/.coveragerc": "[report]\nfail_under = 80\n",
+                "member/ci/c.ini": "[report]\nfail_under = 93\n",
+            },
         )
         argv = ["pytest", "--directory", "member", "-o", "addopts=--cov-config=ci/c.ini"]
         assert gates.repo_fail_under(tmp_path, argv) == 93.0
@@ -2925,22 +2993,21 @@ class TestRepoFailUnder:
         assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) is None
 
     def test_a_default_cov_config_name_opens_no_missing_file(self, tmp_path: Path) -> None:
-        """`--cov-config=.coveragerc` is no name at all, so a base that holds none is not an error."""
+        """`--cov-config=.coveragerc` is no name at all, so the command's directory default is read."""
         (tmp_path / "member").mkdir()
-        write_files(tmp_path, {".coveragerc": "[report]\nfail_under = 80\n"})
+        write_files(tmp_path, {"member/.coveragerc": "[report]\nfail_under = 80\n"})
         argv = ["pytest", "--directory", "member", "--cov-config=.coveragerc"]
         assert gates.repo_fail_under(tmp_path, argv) == 80.0
 
-    def test_a_cov_config_of_a_root_config_file_is_read(
+    def test_a_cov_config_of_root_addopts_is_opened_at_the_commands_directory(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The root base's own addopts names the file; a COVERAGE_RCFILE in the shell changes nothing."""
-        (tmp_path / "member").mkdir()
-        (tmp_path / "ci").mkdir()
+        """The root addopts names the file, but coverage resolves the name at the command's cwd."""
+        (tmp_path / "member" / "ci").mkdir(parents=True)
         write_files(
             tmp_path,
             {
-                "ci/c.ini": "[report]\nfail_under = 93\n",
+                "member/ci/c.ini": "[report]\nfail_under = 93\n",
                 "stale.ini": "[report]\nfail_under = 99\n",
                 "pytest.ini": "[pytest]\naddopts = --cov-config=ci/c.ini\n",
             },
@@ -2948,8 +3015,8 @@ class TestRepoFailUnder:
         monkeypatch.setenv("COVERAGE_RCFILE", "stale.ini")
         assert gates.repo_fail_under(tmp_path, ["pytest", "--directory", "member"]) == 93.0
 
-    def test_a_root_addopts_floor_is_read_beside_a_members_own_floor(self, tmp_path: Path) -> None:
-        """The root base's `addopts` floors are read too, so the higher of the 2 wins."""
+    def test_a_root_addopts_floor_still_applies_when_the_member_declares_only_coverage(self, tmp_path: Path) -> None:
+        """The member's .coveragerc governs coverage; the inherited root addopts floor is a second floor."""
         (tmp_path / "member").mkdir()
         write_files(
             tmp_path,
@@ -3034,6 +3101,7 @@ class TestFloorFailures:
         [
             (["pytest"], FLOOR_READ_ROOT_LABEL),
             (["pytest", "--directory", "member"], FLOOR_READ_LABEL),
+            (["pytest", "--directory", "member/sub"], FLOOR_READ_NESTED_LABEL),
             (["pytest", "--directory", "/tmp/outside"], FLOOR_READ_ROOT_LABEL),
             (["pytest", "--directory", "../outside"], FLOOR_READ_ROOT_LABEL),
             (["pytest", "--directory", "member/../../outside"], FLOOR_READ_ROOT_LABEL),
@@ -3044,9 +3112,24 @@ class TestFloorFailures:
     ) -> None:
         """A guard that drops the member base must not leave the message claiming a member read."""
         repo, _, scratch = floor_case(tmp_path, {".coveragerc": "[report]\nfail_under = 100\n"}, ["a"])
+        (repo / "member/sub").mkdir(parents=True)
+        write_files(
+            repo,
+            {
+                "member/.coveragerc": "[report]\nfail_under = 100\n",
+                "member/pytest.ini": "[pytest]\naddopts = -q\n",
+                "member/sub/.coveragerc": "[report]\nfail_under = 100\n",
+            },
+        )
         (scratch / "a" / "coverage.json").write_text(json.dumps(totals(1, 2)), encoding="utf-8")
         [message] = gates._floor_failures(repo, [{"id": "a", "kind": "tests", "argv": argv}], [True], scratch)
         assert message.endswith(f"(tests a{label})"), message
+
+    def test_a_malformed_config_fails_closed_without_a_floor_label(self, tmp_path: Path) -> None:
+        """The label read fails first; the floor read then reports the parse error with the command alone."""
+        repo, commands, scratch = floor_case(tmp_path, {"pyproject.toml": "[tool.pytest\n"}, ["a"])
+        [message] = gates._floor_failures(repo, commands, [True], scratch)
+        assert message.startswith("gate-failed: cannot read the coverage floor for tests a: "), message
 
     def test_a_non_tests_command_is_not_judged(self, tmp_path: Path) -> None:
         repo, commands, scratch = floor_case(tmp_path, {".coveragerc": "[report]\nfail_under = 100\n"}, [])

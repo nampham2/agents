@@ -2260,7 +2260,8 @@ def _separator(argv: list[str]) -> int:
 
 
 def _cov_named(argv: list[str], repo: "Path | None") -> bool:
-    """Whether a `--cov` option is already named: in the argv, or, when `repo` is given, in its pytest `addopts`."""
+    """Whether a `--cov` option is already named: in the argv, or, when `repo` is given, in the `addopts` pytest
+    reads -- the pytest base's config files and the command's own `-c`/`-o` sources."""
     if any(item == "--cov" or item.startswith("--cov=") for item in argv):
         return True
     if repo is None:
@@ -2269,7 +2270,7 @@ def _cov_named(argv: list[str], repo: "Path | None") -> bool:
     if "--" in args:
         args = args[: args.index("--")]
     try:
-        groups = _addopts_groups(repo, args, True)
+        groups = _addopts_groups(_pytest_base(repo, argv)) + _named_addopts_groups(_command_directory(repo, argv), args)
     except ValueError:
         # A malformed addopts is reported by the floor read, which turns it into a gate failure.
         return False
@@ -2428,19 +2429,27 @@ PYTEST_TABLE_TOML = ("pytest.toml", ".pytest.toml")
 FLOOR_OPTION = "--cov-fail-under"
 
 
+def _config_text(path: Path, required: bool = False) -> "str | None":
+    """The text of a config file; None when it is missing and not `required`. A file that cannot be read raises
+    ValueError."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if required:
+            raise ValueError(f"{path} does not exist") from None
+        return None
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{path} cannot be read: {exc}") from exc
+
+
 def _config_table(path: Path, section: str, required: bool = False) -> dict[str, Any]:
     """One table of a config file read with the standard library: TOML by suffix (dotted section), else INI.
 
     A missing file is an empty table unless `required`; a file that cannot be read or parsed raises ValueError.
     """
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        if required:
-            raise ValueError(f"{path} does not exist") from None
+    text = _config_text(path, required)
+    if text is None:
         return {}
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"{path} cannot be read: {exc}") from exc
     try:
         if path.suffix == ".toml":
             table: Any = tomllib.loads(text)
@@ -2513,6 +2522,16 @@ def _pytest_sections(name: str) -> tuple[str, ...]:
     return ("tool:pytest",) if name.endswith(".cfg") else ("pytest",)
 
 
+def _declares_pytest(directory: Path) -> bool:
+    """Whether a directory declares pytest configuration of its own: a non-empty pytest table in one of its
+    config files. A bare `pyproject.toml` declares nothing."""
+    for name in PYTEST_CONFIG_FILES:
+        path = directory / name
+        if any(_config_table(path, section) for section in _pytest_sections(name)):
+            return True
+    return False
+
+
 def _cov_config_files(names: list[str]) -> list[str]:
     """The `--cov-config` names that name a file at all: pytest-cov's own default `.coveragerc` is no name."""
     return [name for name in names if name != DEFAULT_COV_CONFIG]
@@ -2544,10 +2563,11 @@ def _coverage_floors(base: Path, named: list[str]) -> list[float]:
     return floors
 
 
-def _file_addopts(base: Path, named: list[str]) -> list[tuple[object, str]]:
-    """The `addopts` values of one base's pytest config files: the default names and the `-c` files it named."""
+def _file_addopts(base: Path, named: list[str], defaults: bool = True) -> list[tuple[object, str]]:
+    """The `addopts` values of one base's pytest config files: the default names, when `defaults`, and `named`."""
+    names = [*((name, False) for name in PYTEST_CONFIG_FILES)] if defaults else []
     sources: list[tuple[object, str]] = []
-    for name, required in [*((name, False) for name in PYTEST_CONFIG_FILES), *((name, True) for name in named)]:
+    for name, required in [*names, *((name, True) for name in named)]:
         path = base / name
         for section in _pytest_sections(path.name):
             raw = _config_table(path, section, required).get(OPTION_KEYS[0])
@@ -2556,62 +2576,91 @@ def _file_addopts(base: Path, named: list[str]) -> list[tuple[object, str]]:
     return sources
 
 
-def _addopts_sources(base: Path, args: list[str], argv_named: bool) -> list[tuple[object, str]]:
-    """Every `addopts` value pytest could read at one base, with where it came from: config files, `-c` files and
-    `-o`. pytest takes `-c` and `-o` before it opens any file; the `addopts` of a file comes too late to pick a
-    file. `-c` and `-o` are the command's own arguments and name the command's own files, so they are read at the
-    primary base alone (`argv_named`); any other base contributes only its own default config files' `addopts`.
+def _addopts_sources(base: Path) -> list[tuple[object, str]]:
+    """Every `addopts` value pytest could read at one base's default config files, with where it came from.
 
     `PYTEST_ADDOPTS` is not read: a recorded command runs with the allowlist of
     `workspace_lib.EVIDENCE_ENVIRONMENT_VARIABLES`, which does not carry it, so pytest in that command never
     sees the variable and the gate must not add a `--cov` scope or a floor from it.
     """
-    selection = args if argv_named else []
-    sources = _file_addopts(base, _option_values(selection, "-c", "--config-file"))
-    for item in _option_values(selection, "-o", "--override-ini"):
+    return _file_addopts(base, [])
+
+
+def _named_addopts_sources(base: Path, args: list[str]) -> list[tuple[object, str]]:
+    """The `addopts` of the files the command itself names with `-c`, and of its `-o` overrides, at its directory."""
+    sources: list[tuple[object, str]] = list(
+        _file_addopts(base, _option_values(args, "-c", "--config-file"), defaults=False)
+    )
+    for item in _option_values(args, "-o", "--override-ini"):
         key, _, value = item.partition("=")
         if key == OPTION_KEYS[0]:
             sources.append((value, f"-o {item}"))
     return sources
 
 
-def _addopts_groups(base: Path, args: list[str], argv_named: bool) -> list[tuple[list[str], str]]:
-    """The arguments of every `addopts` source of one base, with where each came from."""
-    return [(_addopts_tokens(raw, where), where) for raw, where in _addopts_sources(base, args, argv_named)]
+def _addopts_groups(base: Path) -> list[tuple[list[str], str]]:
+    """The arguments of every default `addopts` source of one base, with where each came from."""
+    return [(_addopts_tokens(raw, where), where) for raw, where in _addopts_sources(base)]
+
+
+def _named_addopts_groups(base: Path, args: list[str]) -> list[tuple[list[str], str]]:
+    """The arguments of the command's own `-c`/`-o` addopts sources, at its own directory."""
+    return [(_addopts_tokens(raw, where), where) for raw, where in _named_addopts_sources(base, args)]
 
 
 def _pytest_floors(groups: list[tuple[list[str], str]]) -> list[float]:
     return [floor for tokens, where in groups for floor in _token_floors(tokens, where)]
 
 
-def _cov_config_names(args: list[str], groups: list[tuple[list[str], str]], argv_named: bool) -> list[str]:
-    """The `--cov-config` values of every `addopts` source of one base and, at the command's own directory, of the
-    command line."""
-    sets = [*([args] if argv_named else []), *(tokens for tokens, _ in groups)]
+def _cov_config_names(args: list[str], groups: list[tuple[list[str], str]]) -> list[str]:
+    """The `--cov-config` values of every `addopts` source and of the command line."""
+    sets = [args, *(tokens for tokens, _ in groups)]
     return [name for tokens in sets for name in _option_values(tokens, "", "--cov-config")]
 
 
-def _floor_bases(repo: Path, argv: list[str]) -> list[Path]:
-    """The directories the floor is read at: the command's own directory when it names one, and then the root.
+def _command_directory(repo: Path, argv: list[str]) -> Path:
+    """The directory the command's own argv-named files resolve at: its `--directory` inside the repository,
+    else the root.
 
-    `coverage_prefix` cleans the name, so an absolute or escaping directory names no base of its own and reads the
-    root alone. A name it keeps can still leave the repository once resolved, through an interior `..`: that
-    directory is not this repository's, so it reads the root alone too.
+    `coverage_prefix` cleans the name, so an absolute or escaping directory names none of its own and resolves
+    at the root. A name it keeps can still leave the repository once resolved, through an interior `..`: that
+    directory is not this repository's either.
     """
     prefix = coverage_prefix(argv)
     if not prefix:
-        return [repo]
+        return repo
     root = repo.resolve()
     member = (repo / prefix).resolve()
-    return [member, repo] if member.is_relative_to(root) else [repo]
+    return member if member.is_relative_to(root) else repo
+
+
+def _pytest_base(repo: Path, argv: list[str]) -> Path:
+    """The nearest directory from the command's own up to the root that declares pytest configuration.
+
+    pytest searches upward from where it runs for its config file, so a member with none inherits the root's
+    `addopts`. A bare `pyproject.toml` declares nothing, so the walk goes past it; when no directory declares
+    anything the root is the base.
+    """
+    root = repo.resolve()
+    directory = _command_directory(repo, argv).resolve()
+    while True:
+        if _declares_pytest(directory):
+            return directory
+        if directory == root:
+            return root
+        directory = directory.parent
 
 
 def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
     """The repository's own line-coverage floor: the maximum of every `fail_under` and `--cov-fail-under` found
-    at the directory the approved command runs in and at the repository root, so far as `_floor_bases` reads them.
+    for the command, plus the approved argv's own.
 
-    It reads the coverage tables and pytest `addopts` of every base, and the approved argv, following `-c`, `-o`
-    and `--cov-config` (the last also from every `addopts`). It does not read `PYTEST_ADDOPTS` or
+    Two bases are read. pytest searches upward for its config, so the `addopts` (and the `--cov` and
+    `--cov-config` names in them) come from `_pytest_base`: the nearest directory from the command's own up to
+    the root that declares pytest configuration. coverage reads its config at the command's working directory
+    only, so `fail_under` and the default coverage files come from `_command_directory`: a member with no
+    coverage config has no floor, while the root command still reads the root floor. The command's own `-c`,
+    `-o` and `--cov-config` files stay at its directory. It does not read `PYTEST_ADDOPTS` or
     `COVERAGE_RCFILE`: a recorded command runs with the allowlist of
     `workspace_lib.EVIDENCE_ENVIRONMENT_VARIABLES`, which carries neither, so a value in the caller's shell
     never reaches the command and must not raise or lower the floor judged here.
@@ -2621,12 +2670,12 @@ def repo_fail_under(repo: Path, argv: list[str]) -> "float | None":
     args = argv[_pytest_position(argv) + 1 :]
     if "--" in args:
         args = args[: args.index("--")]
-    bases = _floor_bases(repo, argv)
-    floors: list[float] = []
-    for index, base in enumerate(bases):
-        primary = index == 0
-        groups = _addopts_groups(base, args, primary)
-        floors += [*_coverage_floors(base, _cov_config_names(args, groups, primary)), *_pytest_floors(groups)]
+    command = _command_directory(repo, argv)
+    groups = [*_addopts_groups(_pytest_base(repo, argv)), *_named_addopts_groups(command, args)]
+    floors = [
+        *_coverage_floors(command, _cov_config_names(args, groups)),
+        *_pytest_floors(groups),
+    ]
     floors += _token_floors(args, "argv")
     return max(floors, default=None)
 
@@ -2660,16 +2709,32 @@ def line_floor_failures(report: object, floor: float, label: str, floor_label: "
     ]
 
 
-def _floor_read_label(bases: list[Path]) -> str:
-    """Where the floor was read, for the failure sentence: both bases, or the root alone when no member base applies."""
-    if len(bases) > 1:
-        return "floor read at the command's directory and the repository root"
-    return "floor read at the repository root"
+def _floor_read_label(repo: Path, argv: list[str]) -> str:
+    """Where the floor was read, for the failure sentence: the command's directory and the pytest base, named."""
+    root = repo.resolve()
+    command = _command_directory(repo, argv).resolve()
+    bases: list[Path] = []
+    for base in (command, _pytest_base(repo, argv)):
+        if base not in bases:
+            bases.append(base)
+    names: list[str] = []
+    for base in bases:
+        if base == root:
+            names.append("the repository root")
+        elif base == command:
+            names.append("the command's directory")
+        else:
+            names.append(base.relative_to(root).as_posix())
+    return "floor read at " + " and ".join(names)
 
 
 def _command_floor_failures(repo: Path, command: dict[str, Any], scratch: Path, first: bool) -> list[str]:
     label = f"tests {command['id']}"
-    floor_label = f"{label}, {_floor_read_label(_floor_bases(repo, command['argv']))}"
+    try:
+        read_label = _floor_read_label(repo, command["argv"])
+    except ValueError:
+        read_label = ""
+    floor_label = f"{label}, {read_label}" if read_label else label
     try:
         floor = repo_fail_under(repo, command["argv"])
     except ValueError as exc:
