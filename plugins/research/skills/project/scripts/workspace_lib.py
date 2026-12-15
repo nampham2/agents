@@ -4000,7 +4000,18 @@ def validate_v3_state(
     already_done: set[str] | None = None,
     worktree_closure: bool = True,
 ) -> ValidationReport:
-    """Validate v3, then append the spanning-worktree refusal kept outside the validator body."""
+    """Validate a v3 candidate. `already_done` names tasks that were DONE before this candidate.
+
+    A missing required output means two different things depending on when the task finished. For a
+    task going DONE now it means the work is not done, and that must fail. For a task that finished
+    long ago it usually means the deliverable was renamed — and failing there makes the project
+    permanently uncommittable, including the dated correction that would explain the rename. So
+    callers holding the previous state pass it; callers without one (the standalone validator, the
+    migration preview) pass nothing and every DONE task is held to the stricter rule, which keeps
+    their reports unchanged.
+
+    Span errors are appended after the validator body runs.
+    """
     report = _validate_v3_state(
         state,
         project_dir,
@@ -4022,7 +4033,18 @@ def validate_v4_state(
     already_done: set[str] | None = None,
     worktree_closure: bool = True,
 ) -> ValidationReport:
-    """Validate v4, then append the spanning-worktree refusal kept outside the validator body."""
+    """Validate a v4 candidate. Mirrors v3 validation but accepts the execution block.
+
+    `already_done` names tasks that were DONE before this candidate. A missing required output means
+    two different things depending on when the task finished. For a task going DONE now it means the
+    work is not done, and that must fail. For a task that finished long ago it usually means the
+    deliverable was renamed — and failing there makes the project permanently uncommittable, including
+    the dated correction that would explain the rename. So callers holding the previous state pass
+    it; callers without one (the standalone validator, the migration preview) pass nothing and every
+    DONE task is held to the stricter rule, which keeps their reports unchanged.
+
+    Span errors are appended after the validator body runs.
+    """
     report = _validate_v4_state(
         state,
         project_dir,
