@@ -50,7 +50,7 @@ An alpha version never merges to main.
    the answer:
 
    ```json
-   {"id":"worktree-close","expected_revision":N,"tokens":{"handoff":"<sha>"},
+   {"id":"worktree-close","expected_revision":N,
     "operation":"close","path":"<path>","decision":"keep",
     "confirmation":{"source":"user reply <date>","response":"<quoted>"}}
    ```

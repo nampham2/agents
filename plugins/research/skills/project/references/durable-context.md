@@ -53,22 +53,15 @@ not establish acceptance. Keep earlier cycles. Agreement stays in spec/planning.
 notes, and correction tasks for terminal work; a correction that invalidates acceptance reopens it
 as `pending`.
 
-## Maintain the continuation note while working
+## Checkpoints
 
-Read [handoff-writing.md](handoff-writing.md) before writing continuation fields or a brief.
-
-Keep `handoff.md` short: next action, open decisions, partial work, pointers, agreement, tokens,
-and ownership or uncertain effects. Mark it `Session state: working`,
-`waiting`, `blocked` or `ready for handoff`; labels change neither status nor ownership.
-Refresh after material changes and before waiting, ending a turn or a risky operation; a routine
-transition already in state/evidence needs no narrative. Use
-[`workflow checkpoint`](automation.md) with the last token and continuation fields. Move
-lasting facts to owning records before replacing the note.
+`handoff.md` is written on demand, not on every save: see [session-handoff.md](session-handoff.md)
+for when, with [`workflow checkpoint`](automation.md). Move lasting facts to owning records first.
 
 Write owning records first and check every result: cross-document writes are not atomic. On
 conflict reread and reconcile; on failure pause dependent work and report unsaved essentials.
 Active executor guards require legacy recovery.
 
-For handoff or interruption recovery use [session-handoff.md](session-handoff.md): reconcile records
+For recovery use [session-handoff.md](session-handoff.md): reconcile records
 and ownership before writes, resume agreement and open questions without replaying history, and set
 a ready note to `working`; its label proves no process stopped.

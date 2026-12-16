@@ -15,11 +15,11 @@ In lightweight mode (the prompt opts in, or `options.mode` is `lightweight`) rea
 ## Durable context
 
 Save decisions before dependent work and findings before switching work. Read
-[durable-context.md](references/durable-context.md) on the first save. Refresh `handoff.md` when
-continuation context changes; batch saves. Preserve open questions, source pointers and the line
-between proposals and agreement. Read [automation.md](references/automation.md) and the action's
-reference before use; prefer named commands to hand-written bookkeeping, and supply judgments and
-actual consent.
+[durable-context.md](references/durable-context.md) on the first save. Batch saves; checkpoint only
+on demand ([session-handoff.md](references/session-handoff.md)). Preserve open questions, source
+pointers and the line between proposals and agreement. Read
+[automation.md](references/automation.md) and the action's reference before use; prefer named
+commands to hand-written bookkeeping, and supply judgments and actual consent.
 
 ## Session boundaries
 
@@ -28,7 +28,7 @@ Stop only for a `stop_reason` ([stopping.md](references/stopping.md)): `user-dec
 `authorization`, `blocked`, `context-pressure`, `closure-step` or `closed`; name it in the
 checkpoint. Never end a turn by asking whether to continue. Restart on user request or
 `context-pressure`: checkpoint, supply a resume prompt, stop; the user opens the new session. Read
-[session-handoff.md](references/session-handoff.md) only for handoff or interruption recovery.
+[session-handoff.md](references/session-handoff.md) to checkpoint or recover.
 
 ## Resolve once
 

@@ -174,9 +174,9 @@ SKILL_DIR = REPO_ROOT / "plugins/research/skills/project"
 CHAIN_CEILING = 2441
 CORE = ("SKILL", "commands")
 ALIGNMENT = ("durable-context", "writing-rules", "grill", "planning-review", "memory-operations", "automation",
-             "handoff-writing", "goldfish-review")
+             "goldfish-review")
 RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operations", "automation",
-          "automation-context", "handoff-writing")
+          "automation-context")
 
 # Each scenario is the complete set of documents the routing requires for that piece of work, in the
 # order SKILL.md reaches them. Documents reached only conditionally are classified in CONDITIONAL,
@@ -225,19 +225,22 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # commands.md, automation.md) 2440 to 2441, alignment-repository 7770 to 7790, alignment-plain 7030 to 7050,
 # alignment-and-handoff 8350 to 8370, material-change-after-resume 8970 to 8980 and closure 6250 to 6260, one word
 # under its 0.32.0 size. resume and resume-with-verifier stayed: only commands.md grew there.
+# T04 of 2026-12-16-001: session-handoff.md absorbed handoff-writing.md and handoff-verifiers.md (deleted), so the
+# resume-with-verifier scenario is gone and every ceiling fell to its new measurement: alignment-repository 7790 to
+# 7250, alignment-plain 7050 to 6510, resume 5340 to 4910, alignment-and-handoff 8370 to 7930,
+# material-change-after-resume 8980 to 8550, closure 6260 to 5720.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7790),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 7050),
-    "resume": ((*CORE, *RESUME), 5340),
-    "resume-with-verifier": ((*CORE, *RESUME, "handoff-verifiers"), 5530),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8370),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7250),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 6510),
+    "resume": ((*CORE, *RESUME), 4910),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 7930),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8980),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8550),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
-                 "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6260),
+                 "worktrees", "pull-requests", "goldfish-review"), 5720),
 }
 BASELINE = {
-    "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843, "resume-with-verifier": 6033,
+    "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843,
     "alignment-and-handoff": 8938, "material-change-after-resume": 9863, "closure": 6261,
 }
 
@@ -259,7 +262,6 @@ CONDITIONAL = {
     "goldfish-personas": "only for reviewer subagents; the coordinator hands the file to them",
     "goldfish-review": "only at a gate: a confirmation, the first code task, a release or a merge",
     "grill": "only when a change reopens requirements",
-    "handoff-verifiers": "only when a handoff gives the successor a verifier",
     "legacy-executor": "only for old executor ownership or storage",
     "lightweight": "only when options.mode is lightweight or the prompt that starts the run opts in",
     "maintenance": "only when reopening a closed project",
@@ -277,7 +279,7 @@ CONDITIONAL = {
         "only when review risk, fallback, amendments or options are set or changed, "
         "or a policy 0 to 2 round picks its stages"
     ),
-    "session-handoff": "only for handoff or interruption recovery",
+    "session-handoff": "only to write a checkpoint or recover from a handoff or interruption",
     "stopping": "only when deciding whether the work may stop after a task",
     "tags-and-follow-up": "only when creating a project, changing its tags or closing one that may leave a follow-up",
     "task-workers": "only when delegating to workers",
@@ -341,9 +343,9 @@ def test_every_reference_is_in_a_scenario_or_classified() -> None:
 
 def test_the_drift_check_notices_a_required_read_missing_from_a_scenario() -> None:
     """A scenario without a required reference must be reported, or the check proves nothing."""
-    names = tuple(name for name in SCENARIOS["alignment-repository"][0] if name != "handoff-writing")
+    names = tuple(name for name in SCENARIOS["alignment-repository"][0] if name != "memory-operations")
     reachable = set().union(*(linked_references(name) for name in names)) - set(names)
-    assert "handoff-writing" in reachable - set(CONDITIONAL)
+    assert "memory-operations" in reachable - set(CONDITIONAL)
 
 
 def test_the_alignment_path_stays_below_its_0_32_0_size() -> None:
@@ -390,6 +392,9 @@ class RowChanges(NamedTuple):
 
 # Identity of a base row -> why deleting it is intended. Keys are the list-item rows of the sentence
 # ledger in the design (artifacts/architecture.md section 3.4); any other deleted row fails the test.
+COLLAPSED = (
+    "session-handoff.md collapses the handoff docs into a shorter checkpoint section (T04 of 2026-12-16-001)"
+)
 INTENDED_ROW_CHANGES: dict[str, str] = {
     "header title review identifier (a1": "planning-review.md header: the Goldfish round id, not A1/A2 (m0T2XLkc)",
     "a pr merged without a": "goldfish-review.md item 7 moves to pull-requests.md step 4 (T08)",
@@ -398,6 +403,16 @@ INTENDED_ROW_CHANGES: dict[str, str] = {
     "pi the subagent tool of": "task-workers.md: the pinned package start becomes a capability sentence (T04)",
     "read the repository's agents.md or": "worker-personas.md: the sentence names agent instruction files (T04)",
     "run git commit --allow-empty git": "worktrees.md step 4 moves: no empty commit, push and MR after the first one",
+    "settle launched workers/commands observe completion": COLLAPSED,
+    "save owning records confirmations and": COLLAPSED,
+    "run context <project-dir> --validate inspect": COLLAPSED,
+    "use workflow checkpoint with continuation": COLLAPSED,
+    "date reason session state phase": COLLAPSED,
+    "next action and ordered file/section": COLLAPSED,
+    "open decisions pending confirmation superseded": COLLAPSED,
+    "partial outputs branch/commit and dirty-path": COLLAPSED,
+    "worker/command handles and states authorization/receipt": COLLAPSED,
+    "prior-lesson assessments and pending staging/checks": COLLAPSED,
 }
 
 RULE_START = re.compile(r"^\s*(?:[-*]|\d+\.)\s+")

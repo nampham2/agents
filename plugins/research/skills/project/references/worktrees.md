@@ -15,8 +15,8 @@ words and a reason, and lists the obligations gained and dropped. Ask the user w
 | --- | --- | --- |
 | `research` | refused: it writes nothing to the target; no worktree warning | keep/remove decision |
 | `local` | record the worktree (steps 1-4); no MR: skip 5 and 6 | keep/remove decision |
-| `pr` | draft MR or `no_remote` exemption | keep/remove decision and a diff Goldfish round at closure (a recorded merge excuses it); no merge or release |
-| `merged` | draft MR or `no_remote` exemption | merge record or decision, and the diff round at the merge |
+| `pr` | draft MR or `no_remote` exemption (not for the first target task) | keep/remove decision and a diff Goldfish round at closure (a recorded merge excuses it); no merge or release |
+| `merged` | draft MR or `no_remote` exemption (not for the first target task) | merge record or decision, and the diff round at the merge |
 | `release` | as `merged` | as `merged`, plus a release record or version exemption and the diff round at the release |
 
 The diff round opens on a recorded repository worktree, owed even with no code task.
@@ -36,7 +36,7 @@ reply did not cover a step.
    target repository or linked worktree.
 2. Propose, do not assume. Path: `<repo-parent>/<repo-name>.worktrees/<project-id>`. Branch:
    `<prefix>/<project-id>-<slug>` (prefix: what local branches use, else `project/`; `<slug>`
-   from the title). Keep the user's words.
+   from the title).
 3. Create it with `git -C <repo> worktree add -b <branch> <path> origin/main`, after a fetch; the
    base commit is recorded in step 4. `git status --short --branch` in the main checkout must not
    change.
@@ -49,14 +49,14 @@ reply did not cover a step.
    ```
 
    `workflow <project-dir> worktree -` stores the head as `base_commit` and repoints
-   `working_directory` to the worktree; use absolute paths after. Repeat with
+   `working_directory`; use absolute paths after. Repeat with
    `"role":"additional"` per further repository (no repoint); `"name":"<slug>"` there roots that
    repository's outputs; only that role takes one.
-   `"kind":"existing"` records a target that already is a linked worktree; `"kind":"none"` records
-   a non-repository target once. Fix refusals in the worktree, not the request.
+   `"kind":"existing"` records a target already a linked worktree; `"kind":"none"` records
+   a non-repository target once.
 5. After the first real commit: `git push -u origin <branch>`, then `gh pr create
    --draft` (GitHub) or `glab mr create --draft` (GitLab). Read the host from `git remote get-url
-   origin`; if unknown or not logged in, stop and ask. List the branch's MRs before a retry.
+   origin`; if unknown or logged out, stop and ask. List the branch's MRs before a retry.
 6. Record the MR with `"operation":"pull_request"`, `host` (`github` or `gitlab`), `url` and
    `number`. A repository with no remote records `"exempt":"no_remote"` instead. A project never
    pushed uses target `local`, which needs no MR; only policy 0 and 1 projects still record
@@ -70,11 +70,12 @@ Delivery order: release, merge on the host, record the merge, then close/remove.
 while either is unrecorded.
 
 Every record takes `path` and a quoted `confirmation`; `workflow <project-dir> worktree --schema`
-prints each operation's keys.
+prints the keys.
 
 For targets `pr`, `merged` and `release` (and policy 1), `task start` refuses a task with `target`
-outputs until step 6 is recorded. Target `research` refuses such a task always; target `local` does
-not need step 6. A write under a recorded name owes no MR: that name is not the delivery target.
+outputs until step 6 is recorded, except the first one (after step 4).
+Target `research` refuses such a task always; target `local` does not need step 6. A write under a
+recorded name owes no MR: that name is not the delivery target.
 
 ## Never
 

@@ -524,7 +524,8 @@ legacy layout those two refuse and point to `planning`. For a project created af
 warns when it is missing, lacks a section its `Profiles:` line requires, or lacks an
 `Implementation status` row for a `DONE` code task. It is not required at close.
 
-`handoff.md` is a live continuation note for ongoing work and coordinator replacement. Read
+`handoff.md` is an on-demand continuation note, absent until a checkpoint,
+`finish --start-next` or closure writes it. Read
 and replace it with `read ... handoff` and guarded `edit ... handoff`; validated context exposes its
 presence and content token without loading the body. It works with v3 and v4 without migration and
 is not a closure requirement. Its recorded revision, source tokens, ownership observations and next

@@ -60,6 +60,7 @@ from workspace_durability import (
     WORKER_EVENTS,
     attempts,
     aware_instant,
+    durable_move,
     open_intents,
     silent_minutes,
     task_attempts,
@@ -1946,6 +1947,9 @@ def _build(
         target = prepare_update(state, patch, internal=True) if patch else copy.deepcopy(state)
         target["revision"] += int(patch is not None)
         continuation = request.get("continuation", {})
+        if "continuation" not in request and not document_path(project, "handoff").exists():
+            # A project that never checkpointed can still close: the next step comes from the records.
+            continuation = {"next": durable_move(project, target)["move_detail"]}
         inferred = infer_stop_reason(project, target, continuation)
         if inferred is not None:
             continuation = {**continuation, "stop_reason": inferred}

@@ -790,11 +790,34 @@ RESEARCH_REFUSAL = (
 )
 
 
-def start_findings(state: dict[str, Any]) -> list[str]:
+def _first_commit_window(state: dict[str, Any], task: dict[str, Any] | None, item: dict[str, Any]) -> bool:
+    """True when `task` is the first target task and the worktree is at most one commit past its base.
+
+    No other target-writing task may be RUNNING, BLOCKED or DONE. Unreadable git or a missing
+    `base_commit` closes the window.
+    """
+    if task is None:
+        return False
+    for other in _objects(state.get("tasks")):
+        if (
+            other.get("id") != task.get("id")
+            and _writes_target(other)
+            and other.get("status") in {"RUNNING", "BLOCKED", "DONE"}
+        ):
+            return False
+    base = item.get("base_commit")
+    if not (isinstance(base, str) and base):
+        return False
+    ahead = _git(Path(item["path"]), "rev-list", "--count", f"{base}..HEAD")
+    return ahead is not None and ahead.strip().isdigit() and int(ahead) <= 1
+
+
+def start_findings(state: dict[str, Any], task: dict[str, Any] | None = None) -> list[str]:
     """What stops a task that writes to the target: a research target, or no MR for the target worktree.
 
     An alpha line is optional. Only the caller knows the task writes to the target, so a research project
-    refuses here whether or not a worktree is recorded.
+    refuses here whether or not a worktree is recorded. With `task`, the first target task may start with no
+    MR while the worktree is at most one commit past its base; push and open the draft MR before the next.
     """
     rules = delivery_rules(state)
     if rules.forbids_target_writes:
@@ -806,8 +829,11 @@ def start_findings(state: dict[str, Any]) -> list[str]:
         if item["role"] != "target" or item["kind"] == "none" or item["status"] != "active":
             continue
         if "pull_request" not in item and "pr_exemption" not in item:
+            if _first_commit_window(state, task, item):
+                continue
             findings.append(
-                f"worktree {item['path']} has no merge request; open a draft MR after the user approves it and record "
+                f"worktree {item['path']} has no merge request; commit and push the branch, open a draft MR after "
+                "the user approves it and record "
                 "`workflow <project-dir> worktree` operation pull_request, or record operation pull_request with "
                 "exempt local_only when the user says the project is never pushed (policy 0 and 1 only)"
             )
@@ -901,9 +927,9 @@ def closure_findings(state: dict[str, Any]) -> list[str]:
 def no_merge_request_message(where: str, task_ids: list[str]) -> str:
     """The one sentence that says target tasks are planned before any MR or exemption is recorded."""
     return (
-        f"worktree {where} has no merge request; task(s) {', '.join(task_ids)} write to the target. Open a draft "
-        "MR, or record a pr_exemption (no_remote; local_only only before policy 2); or depend on a task that "
-        "does (effect external, output root external)."
+        f"worktree {where} has no merge request; task(s) {', '.join(task_ids)} write to the target. The first target "
+        "task may start before the MR. Open a draft MR, or record a pr_exemption (no_remote; local_only only before "
+        "policy 2); or depend on a task that does (effect external, output root external)."
     )
 
 

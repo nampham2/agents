@@ -75,7 +75,7 @@ agreement does not itself update assignments or make old evidence applicable.
 Create `<project-dir>/planning.md` during review and update it as the proposal evolves; it is
 required before task planning. Read it with `read <project-dir> planning`
 and write it whole with the guarded `edit ... planning` in [commands.md](commands.md), preserving
-unrelated changes. It must stand without the chat transcript, with these sections
+unrelated changes. It must stand without the chat, with these sections
 (`Template: v1`):
 
 1. Header: title, review identifier (`goldfish_NN`, the Goldfish round id), a status line
@@ -86,13 +86,13 @@ unrelated changes. It must stand without the chat transcript, with these section
 3. Approach and key decisions: the chosen approach and each alternative with its trade-off and the
    requirement it serves.
 4. Work breakdown: milestones with `depends_on`, outputs and their roots, effects and verification
-   per milestone, and the dependency diagram. Name the design profiles
+   per milestone, and the diagram. Name the design profiles
    ([design-document.md](design-document.md)) when any task writes code. A task that writes to the
    target needs what the delivery target demands first ([worktrees.md](worktrees.md)): for `pr`,
-   `merged` and `release` the draft MR or a recorded exemption, or an earlier external task that
-   opens it; for `local` nothing; `research` writes none.
-   Plan merges and production deploys as user steps; the agent hands the command.
-5. Effort per workstream and overall: implementer, reuse, confidence, exclusions, uncertainty.
+   `merged` and `release` the draft MR or a recorded exemption (the first may precede it), or an
+   earlier external task that opens it; for `local` nothing; `research` writes none.
+   Plan merges and production deploys as user steps.
+5. Effort per workstream and overall: implementer, reuse, confidence, exclusions.
 6. Edge cases and recovery: case, expected behavior, owner and verification.
 7. Verification plan: each success criterion mapped to a check; a new code check or regression
    fix also gets a failing-first control.
