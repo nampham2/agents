@@ -453,6 +453,9 @@ def render_checkpoint(
                         "its own heading. Put the Do not list in the do_not field."
                     )
             continuation[key] = value
+    if previous is None and not existing and not continuation.get("next"):
+        # A project that never checkpointed can still close: the next step comes from the records.
+        continuation["next"] = durable_move(project, state)["move_detail"]
     string_input(continuation.get("next"))
     session_label = continuation.get("session", "working")
     if session_label not in ("working", "waiting", "blocked", "ready for handoff"):
