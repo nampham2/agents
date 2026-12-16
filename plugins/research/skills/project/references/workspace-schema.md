@@ -524,10 +524,10 @@ legacy layout those two refuse and point to `planning`. For a project created af
 warns when it is missing, lacks a section its `Profiles:` line requires, or lacks an
 `Implementation status` row for a `DONE` code task. It is not required at close.
 
-`handoff.md` is an on-demand continuation note, absent until a checkpoint,
-`finish --start-next` or closure writes it. Read
+`handoff.md` is an on-demand note that a checkpoint,
+`finish --start-next` or closure writes. Read
 and replace it with `read ... handoff` and guarded `edit ... handoff`; validated context exposes its
-presence and content token without loading the body. It works with v3 and v4 without migration and
+presence and token without loading the body. It works with v3 and v4 without migration and
 is not a closure requirement. Its recorded revision, source tokens, ownership observations and next
 action are agent-authored data, not enforced state or authorization. Saving it neither changes
 `project.json` nor releases executor ownership. Its session-state label is prose, not a lock or a
