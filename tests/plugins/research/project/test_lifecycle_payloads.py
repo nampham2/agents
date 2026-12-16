@@ -397,6 +397,7 @@ INTENDED_ROW_CHANGES: dict[str, str] = {
     "claude code the non-fork agent": "task-workers.md: the pinned host start becomes a capability sentence (T04)",
     "pi the subagent tool of": "task-workers.md: the pinned package start becomes a capability sentence (T04)",
     "read the repository's agents.md or": "worker-personas.md: the sentence names agent instruction files (T04)",
+    "run git commit --allow-empty git": "worktrees.md step 4 moves: no empty commit, push and MR after the first one",
 }
 
 RULE_START = re.compile(r"^\s*(?:[-*]|\d+\.)\s+")

@@ -14,7 +14,7 @@ words and a reason, and lists the obligations gained and dropped. Ask the user w
 | Target | Before a write to the target | At closure |
 | --- | --- | --- |
 | `research` | refused: it writes nothing to the target; no worktree warning | keep/remove decision |
-| `local` | record the worktree (steps 1-3, 5); no MR: skip 4 and 6 | keep/remove decision |
+| `local` | record the worktree (steps 1-4); no MR: skip 5 and 6 | keep/remove decision |
 | `pr` | draft MR or `no_remote` exemption | keep/remove decision and a diff Goldfish round at closure (a recorded merge excuses it); no merge or release |
 | `merged` | draft MR or `no_remote` exemption | merge record or decision, and the diff round at the merge |
 | `release` | as `merged` | as `merged`, plus a release record or version exemption and the diff round at the release |
@@ -38,19 +38,14 @@ reply did not cover a step.
    `<prefix>/<project-id>-<slug>` (prefix: what local branches use, else `project/`; `<slug>`
    from the title). Keep the user's words.
 3. Create it with `git -C <repo> worktree add -b <branch> <path> origin/main`, after a fetch; the
-   base commit is recorded in step 5. `git status --short --branch` in the main checkout must not
+   base commit is recorded in step 4. `git status --short --branch` in the main checkout must not
    change.
-4. Run `git commit --allow-empty`, `git push -u origin <branch>`, then `gh pr create --draft`
-   (GitHub) or `glab mr create --draft` (GitLab). Read the host from `git remote get-url origin`;
-   if it is unknown or the CLI is not logged in, stop and ask. List the branch's MRs before
-   retrying.
-5. Record it:
+4. Record it:
 
    ```json
-   {"id":"worktree-target","expected_revision":N,"tokens":{"handoff":"<sha>"},
+   {"id":"worktree-target","expected_revision":N,
     "operation":"record","role":"target","path":"<path>","branch":"<branch>",
-    "repository":"<repo>","confirmation":{"source":"user reply <date>","response":"<quoted>"},
-    "continuation":{"next":"..."}}
+    "repository":"<repo>","confirmation":{"source":"user reply <date>","response":"<quoted>"}}
    ```
 
    `workflow <project-dir> worktree -` stores the head as `base_commit` and repoints
@@ -59,6 +54,9 @@ reply did not cover a step.
    repository's outputs; only that role takes one.
    `"kind":"existing"` records a target that already is a linked worktree; `"kind":"none"` records
    a non-repository target once. Fix refusals in the worktree, not the request.
+5. After the first real commit: `git push -u origin <branch>`, then `gh pr create
+   --draft` (GitHub) or `glab mr create --draft` (GitLab). Read the host from `git remote get-url
+   origin`; if unknown or not logged in, stop and ask. List the branch's MRs before a retry.
 6. Record the MR with `"operation":"pull_request"`, `host` (`github` or `gitlab`), `url` and
    `number`. A repository with no remote records `"exempt":"no_remote"` instead. A project never
    pushed uses target `local`, which needs no MR; only policy 0 and 1 projects still record

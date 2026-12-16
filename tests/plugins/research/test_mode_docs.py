@@ -279,7 +279,7 @@ PROSE_RULES = {
     ),
     "gh-login": "If gh or glab is not logged in, end the run blocked with the fix command.",
     "seed-push-mr-commit": (
-        "The tool sees no seed commit, push, draft MR, project commit or git fetch. Run each yourself."
+        "The tool sees no first commit, push, draft MR, project commit or git fetch. Run each yourself."
     ),
     "ci-read": (
         "At each task finish record gh pr checks (or glab ci status) with record-evidence, then start the next "

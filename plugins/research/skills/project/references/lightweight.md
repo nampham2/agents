@@ -81,7 +81,7 @@ Lightweight removes these stops.
 
 `cancel` and `maintenance` still carry `confirmation: {"standing": "<opt-in id>"}`.
 
-The tool sees no seed commit, push, draft MR, project commit or `git fetch`. Run each yourself.
+The tool sees no first commit, push, draft MR, project commit or `git fetch`. Run each yourself.
 
 These stops stay:
 

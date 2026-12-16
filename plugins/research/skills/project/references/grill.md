@@ -83,7 +83,7 @@ An empty frontier is not the end. Finish like this:
 3. Ask the user to confirm, and wait. A correction is a settled decision: restate and ask again.
 
 The one alignment message presents, with the requirements and design, the delivery target, the
-proposed worktree path and branch, the empty seed commit, the push, the draft MR and the one
+proposed worktree path and branch, the push after the first commit, the draft MR and the one
 approval to post replies and resolve threads, and the merge method (`squash`, `merge` or `rebase`;
 recommend the repository's recent merge method). One reply confirms all. The agent does not ask
 where a decision already belongs to it. Record it with `workflow confirm` kind `alignment`.
