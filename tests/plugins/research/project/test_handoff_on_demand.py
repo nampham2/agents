@@ -117,7 +117,7 @@ def test_finalize_without_handoff_or_continuation_writes_the_default(project: Pa
     done(project)
     assert not (project / "handoff.md").exists()
     workflow(project, "finalize", request(project, "close", reflection=PLAIN_REFLECTION))
-    assert "DONE" in next_of(project)
+    assert "workflow resume" in next_of(project)
 
 
 def test_cancel_without_handoff_or_continuation_writes_the_default(working: Path) -> None:  # H5

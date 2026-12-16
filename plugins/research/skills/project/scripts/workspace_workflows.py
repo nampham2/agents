@@ -2137,14 +2137,26 @@ def _default_planning_review_id(
     return {**request, "review_id": f"goldfish_{rounds[-1].number:02d}"}
 
 
+NO_SESSION_NEXT = "No session handoff was written. Run workflow resume and trust project.json and the records."
+
+
+def _default_continuation(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """A project that never checkpointed can still close: with no continuation and no handoff.md, the next
+    step is to read the records, since this rule sees the state from before the action."""
+    if "continuation" in request or document_path(project, "handoff").exists():
+        return request
+    return {**request, "continuation": {"next": NO_SESSION_NEXT}}
+
+
 # The per-action rules around the shared build. Each module owns its own table and later tasks fill
 # their entries: this module's, `GOLDFISH_PRE_RULES` and `GATE_PRE_RULES`.
 WORKFLOW_PRE_RULES: dict[str, tuple[PreRule, ...]] = {
     "confirm": (_default_planning_review_id,),
     "settings": (_standing_settings, _opt_in_settings, _lightweight_turn_on),
-    "cancel": (_lightweight_confirmation, _cancel_dangerous),
-    "maintenance": (_lightweight_confirmation,),
-    "finalize": (_finalize_ledger,),
+    "cancel": (_lightweight_confirmation, _cancel_dangerous, _default_continuation),
+    "maintenance": (_lightweight_confirmation, _default_continuation),
+    "finalize": (_finalize_ledger, _default_continuation),
+    "reconcile": (_default_continuation,),
 }
 WORKFLOW_POST_RULES: dict[str, tuple[PostRule, ...]] = {
     "settings": (_opt_in_record, _turn_off_counter),
