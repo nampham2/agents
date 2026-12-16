@@ -228,14 +228,15 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # T04 of 2026-12-16-001: session-handoff.md absorbed handoff-writing.md and handoff-verifiers.md (deleted), so the
 # resume-with-verifier scenario is gone and every ceiling fell to its new measurement: alignment-repository 7790 to
 # 7250, alignment-plain 7050 to 6510, resume 5340 to 4910, alignment-and-handoff 8370 to 7930,
-# material-change-after-resume 8980 to 8550, closure 6260 to 5720.
+# material-change-after-resume 8980 to 8550, closure 6260 to 5720. T05 then added 26 words to grill.md and
+# goldfish-review.md and raised four ceilings by 16 to 30 words.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7250),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 6510),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7270),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 6530),
     "resume": ((*CORE, *RESUME), 4910),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 7930),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 7960),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8550),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8570),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
                  "worktrees", "pull-requests", "goldfish-review"), 5720),
 }

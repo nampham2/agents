@@ -93,8 +93,9 @@ Do not begin work on the strength of the interview or treat "no objection" as co
 
 Compact path: with zero question rounds and low effort, present requirements and design in one
 message and ask one confirmation of both. Record it with `workflow confirm` kind `alignment`, giving
-each document's current token; it writes what two confirmations would. Otherwise confirm
-separately.
+each document's current token; it writes what two confirmations would. A small project
+(low effort, nothing open) may use it; it still needs `Status: agreed` planning and a current
+Goldfish round. Otherwise confirm separately.
 
 Confirmed requirements go to [planning review](planning-review.md), not to task planning or
 implementation. That review can reopen requirement or design decisions: grill the affected
