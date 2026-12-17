@@ -55,8 +55,8 @@ command, or the command already approved under its id, plus a few extra argument
 `-v`, `-vv`, `-x`, `--cov=<directory>` and `--cov-report=...` options that the gate run does not
 forbid, and paths that exist inside the repository (R-GATE6 in [refusals.md](refusals.md)). A path
 is allowed after a `lint`, `types` or `format` command, or after a base that already ends in an
-existing path; after any other base, such as `uv run pytest -q`, it is refused because it would
-select what runs. The refusal names the option or argument that caused it.
+existing path; after any other base, such as a `tests` command like `uv run pytest -q`, it is
+refused because it would select what runs. The refusal names the option or argument that caused it.
 
 Weakening options are refused in the argv, base included: `--exit-zero`, `--exclude`,
 `--extend-exclude`, `--select`, `--ignore`, `--ignore-glob`, `--extend-ignore`,
@@ -76,8 +76,8 @@ agent waives no gate except `no-repository` (R-GATE5). The codes are row ids of 
 
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
 neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A task whose
-required code outputs sit in two recorded worktrees is refused the same way: split it into one task
-per worktree, because one approval gates one repository. A `target` worktree may be recorded from a
+required code outputs sit in two recorded worktrees is refused the same way, naming both worktrees: split it into one task
+per worktree, because one approval gates one repository and the other is never left ungated. A `target` worktree may be recorded from a
 repository subdirectory.
 
 `research-project` runs the plugin copy in the project's recorded `target` worktree when

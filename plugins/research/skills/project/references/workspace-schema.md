@@ -558,7 +558,8 @@ command with no shell and appends what it observed:
 stdout:
 
 ```
-[190 line(s) elided, 10 of 200 shown] ...the first and last lines of output...
+[190 line(s) elided, 10 of 200 shown]
+...the first and last lines of output...
 ```
 
 The block keeps the head as well as the tail of each stream, at most `2 * tail_lines` lines: the
@@ -742,7 +743,7 @@ research-project commit <project-dir> <candidate.json> \
   --expected-revision R
 ```
 
-A candidate may advance several tasks at once (finishing one and starting the next is one commit),
+A candidate may advance several tasks at once (no one-task-per-commit rule; finishing one and starting the next is one commit, so `N` tasks cost about `N + 1` commits, not `2N`),
 provided every status in it is true when written. `--dry-run` runs every check below, takes no lock,
 writes nothing, and leaves the revision alone; the usual rejection it catches is `current_tasks`
 disagreeing with the set of `RUNNING` task ids.

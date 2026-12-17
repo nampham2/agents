@@ -35,7 +35,7 @@ refuse a tag that is still not in that form, a duplicate and a sixth tag. They n
    ```
 
    A title is one line and cannot contain `<!--`; creation strips a trailing newline. `update`
-   refuses a title with any line break, and `research-validate` reports one in a v3 or v4
+   refuses a title with any line break, trailing ones included, and `research-validate` reports one in a v3 or v4
    `project.json`. A bad title that gets into `project.json` by hand makes every state command
    refuse the project, naming the title, and blocks migration of a v1 or v2 project; fix it by hand
    in `project.json` (or the v1 plan heading). `init <root> ... --tag <tag>` takes the same flag.
@@ -58,7 +58,7 @@ starts with `tag refused:` and writes nothing. The causes are:
 - a tag already present, a tag not present, a sixth tag, or removing the last tag;
 - a stored `tags` field that is not a valid list (fix `project.json` by hand).
 
-Projects from before tags stay valid and show as untagged; `tag add` gives one its first tag.
+Projects from before tags stay valid and show as untagged; `tag add` gives one its first tag, and nothing adds tags automatically.
 `update` and `reconcile` refuse a `tags` patch: `tag` is the only way to change them.
 
 ## Reading tags
@@ -154,12 +154,12 @@ line `Follow-up of: <source-id>` and lists each carried item under `Open questio
 the requirements interview reads first. Nothing in the source changes.
 
 The check for an existing follow-up reads `predecessor` and that first line, under a lock in the
-workspace root (`.follow-up-<source-id>.lock`), so two commands for one source cannot both pass.
+workspace root (`.follow-up-<source-id>.lock`), so two commands for one source cannot both pass and nothing is written into the finished project.
 A crashed run can leave that directory: later follow-ups of the source wait `--lock-timeout`
 seconds and then refuse; clear it with `research-project unlock <that directory>`, which removes it
 only when its owner is gone. The check is best effort otherwise: it cannot see a project whose
 `project.json` is unreadable (the command warns with a count), an unreadable briefing or reflection
-is a warning, and an edited briefing may lose the marker. A path with no `project.json` is refused
+is a warning, and an edited briefing no longer carries the marker. A path with no `project.json` is refused
 before any lock is taken.
 
 Two failures can come after the project exists. A failure to release the lock says `the follow-up
