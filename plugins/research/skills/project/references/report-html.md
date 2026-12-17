@@ -148,7 +148,8 @@ State the scale in an SVG comment, then verify each mark:
 ```
 
 Each is checkable without rendering: `5.0 × 18 = 90` and a negative bar starts at `400 − 90 = 310`;
-`2.8 × 18 = 50.4` from `x = 400`; `0.97 × 18 = 17.46 ≈ 17.5` from `400 − 17.5 = 382.5`. Do this for bars,
+`2.8 × 18 = 50.4` from `x = 400`; `0.97 × 18 = 17.46 ≈ 17.5` from `400 − 17.5 = 382.5`. Do this for
+bars,
 ticks and label anchors; it catches a bar whose length does not match its printed value and a bar
 that runs off the `viewBox`.
 

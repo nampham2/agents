@@ -2,7 +2,8 @@
 
 Read this when resume or context reports `effect_intents`, `crash_loop`, `waits`,
 `silent_minutes` or `durability_warnings`, when a lock is busy, before an external or destructive
-effect, or before waiving a Goldfish round. None of these records adds a `project.json` field, so older launchers still read the project.
+effect, or before waiving a Goldfish round. None of these records adds a `project.json` field, so
+older launchers still read the project.
 
 ## Effect intents
 

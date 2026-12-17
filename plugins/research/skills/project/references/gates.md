@@ -76,8 +76,10 @@ agent waives no gate except `no-repository` (R-GATE5). The codes are row ids of 
 
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
 neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A task whose
-required code outputs sit in two recorded worktrees is refused the same way, naming both worktrees: split it into one task
-per worktree, because one approval gates one repository and the other is never left ungated. A `target` worktree may be recorded from a
+required code outputs sit in two recorded worktrees is refused the same way, naming both worktrees:
+split it into one task
+per worktree, because one approval gates one repository and the other is never left ungated. A
+`target` worktree may be recorded from a
 repository subdirectory.
 
 `research-project` runs the plugin copy in the project's recorded `target` worktree when
