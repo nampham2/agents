@@ -17,6 +17,7 @@
   10 percent target was not reached without deleting rules).
 - `goldfish-review.md` and `grill.md` state when risk `low`, `waive` and the single alignment
   confirmation fit a small project; no new gate or mode.
+- The slow gate-scope test (`TestThisRepositoryConfig`) now carries a 120 s timeout.
 
 ### 0.56.0 follow-up herd: guard residuals, the launcher's copy and the redis runbook
 
