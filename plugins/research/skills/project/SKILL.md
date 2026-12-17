@@ -12,25 +12,20 @@ Invoke with `/research:project [problem statement]`, or the host's equivalent na
 In lightweight mode (the prompt opts in, or `options.mode` is `lightweight`) read
 [lightweight.md](references/lightweight.md) first.
 
-## Durable context
+## Durable context, sessions and workspace
 
 Save decisions before dependent work and findings before switching work. Read
-[durable-context.md](references/durable-context.md) on the first save. Refresh `handoff.md` when
-continuation context changes; batch saves. Preserve open questions, source pointers and the line
-between proposals and agreement. Read [automation.md](references/automation.md) and the action's
-reference before use; prefer named commands to hand-written bookkeeping, and supply judgments and
-actual consent.
-
-## Session boundaries
+[durable-context.md](references/durable-context.md) on the first save. Batch saves; checkpoint only
+on demand. Preserve open questions, source pointers and the line between proposals and agreement.
+Read [automation.md](references/automation.md) and the action's reference before use; prefer named
+commands to hand-written bookkeeping, and supply judgments and actual consent.
 
 Continue authorized work after each task: start the `continue` task from `task finish` or `resume`.
 Stop only for a `stop_reason` ([stopping.md](references/stopping.md)): `user-decision`,
 `authorization`, `blocked`, `context-pressure`, `closure-step` or `closed`; name it in the
 checkpoint. Never end a turn by asking whether to continue. Restart on user request or
-`context-pressure`: checkpoint, supply a resume prompt, stop; the user opens the new session. Read
-[session-handoff.md](references/session-handoff.md) only for handoff or interruption recovery.
-
-## Resolve once
+`context-pressure`: checkpoint, supply a resume prompt, stop; the user opens the new session.
+Read [session-handoff.md](references/session-handoff.md) to checkpoint or recover.
 
 Use the launchers beside this `SKILL.md`, else `PATH`. Never search caches, infer the plugin root
 from cwd, or call modules directly.
@@ -50,27 +45,21 @@ research-project start --workspace-root <root> --title "<objective>" --working-d
 
 `--create` needs 1 to 5 `--tag`s ([tags-and-follow-up.md](references/tags-and-follow-up.md)).
 `--project-dir` resumes a supplied path. One look-alike on the same repository resumes; other
-matches list candidates. Check objective and ownership, then run:
-
-```sh
-research-project workflow <project-dir> resume -
-```
-
-Send `{}` or selections. Resolve validation errors and contradictions; follow truncation with
-reads.
-
-`research-project init <root> --title "<title>" --working-directory <target> --tag <tag> --json`
-creates one; it refuses a likely duplicate, so ask the user. Report version-control warnings; never
-initialize or commit repositories implicitly. Read [commands.md](references/commands.md) before the
-first record update.
+matches list candidates. Check objective and ownership, then run
+`research-project workflow <project-dir> resume -`, sending `{}` or selections. Resolve validation
+errors and contradictions; follow truncation with reads.
+`research-project init <root> --title "<title>" --working-directory <target> --tag <tag>
+--json` creates one; it refuses a likely duplicate, so ask the user. Report version-control
+warnings; never initialize or commit repositories implicitly. Read
+[commands.md](references/commands.md) before the first record update.
 
 ## Align requirements and planning
 
 Review [lessons](references/memory-operations.md) before agreement; reassess after direction
 changes; resolve staged lessons at closure. Every project requires [grill](references/grill.md),
-then [planning review](references/planning-review.md), before planning. Clear
-requirements need confirmation even with zero question rounds; the alignment confirmation also
-records the delivery target ([worktrees.md](references/worktrees.md)). Write these sections under
+then [planning review](references/planning-review.md), before planning. Clear requirements need
+confirmation even with zero question rounds; the alignment confirmation also records the delivery
+target ([worktrees.md](references/worktrees.md)). Write these sections under
 `## Current specification`, in order:
 
 ```markdown
@@ -93,12 +82,9 @@ records or material changes.
 
 After agreement, enter `PLANNING`; derive milestones from `planning.md` with success criteria,
 verification, effects, `depends_on` and rooted outputs. A code project's first task is the design
-task ([design-document.md](references/design-document.md)). Plan publication, pushes or commits only
-when requested. Send a stdin patch:
-
-```sh
-research-project update <project-dir> - --expected-revision <revision> --json
-```
+task ([design-document.md](references/design-document.md)). Plan publication, pushes or commits
+only when requested. Send a stdin patch with `research-project update <project-dir> -
+--expected-revision <revision> --json`.
 
 ## Execute and verify
 
@@ -111,7 +97,8 @@ allocates correction tasks for terminal work without copying acceptance or conse
 and roots. Start before writing. Dependencies must be `DONE`, not `SKIPPED`. Destructive/external
 effects need explicit authorization (existing counts) and
 an optional intent ([durability.md](references/durability.md)). A repository target needs a
-recorded worktree, and an MR where the delivery target demands one, before its first write
+recorded worktree first; the first target task may start before the
+MR (one commit and push may precede it), later ones need it where the target demands one
 ([worktrees.md](references/worktrees.md)).
 
 Resolve worker ownership before takeover. If `execution_active` is true, read
@@ -123,17 +110,14 @@ default, so a fresh worker runs each task and `task finish` needs its recorded a
 
 Code task: read [coding-standard.md](references/coding-standard.md) before editing.
 
-Use `workflow ... verify` for batches; single checks may use:
+Use `workflow ... verify` for batches; single checks may use
+`research-project record-evidence <project-dir> --task T01 --json -- <command>`.
 
-```sh
-research-project record-evidence <project-dir> --task T01 --json -- <command>
-```
-
-Use absolute paths and an explicit shell for pipelines. Inspect failures
-with `read ... evidence --entry <record-id>`; never rewrite them as passes. Show a check for new
-code behaviour or a regression fix failing first. Finish with passing record IDs only when success
-criteria are met, not on zero exit alone. Prose goes in `append ... finding --task T01`, not
-evidence. Before review or test deploy, follow [pull-requests.md](references/pull-requests.md).
+Use absolute paths and an explicit shell for pipelines. Inspect failures with `read ... evidence
+--entry <record-id>`; never rewrite them as passes. Show a check for new code behaviour or a
+regression fix failing first. Finish with passing record IDs only when success criteria are met,
+not on zero exit alone. Prose goes in `append ... finding --task T01`, not evidence. Before review
+or test deploy, follow [pull-requests.md](references/pull-requests.md).
 
 ## Review and close
 

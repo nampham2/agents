@@ -227,7 +227,7 @@ def _start_findings(state: dict[str, Any], task: dict[str, Any]) -> list[str]:
     if any(output["root"] == "target" for output in task["outputs"]):
         from workspace_delivery import start_findings
 
-        findings.extend(f"{task['id']} writes to the target: {finding}" for finding in start_findings(state))
+        findings.extend(f"{task['id']} writes to the target: {finding}" for finding in start_findings(state, task))
     return findings
 
 

@@ -416,6 +416,8 @@ REPOSITORY_PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovid
 
 
 class TestThisRepositoryConfig:
+    # Takes about 26 s alone, so it needs more than the 30 s per-test limit allows under parallel load.
+    @pytest.mark.timeout(120)
     def test_a_changed_run_passes_under_the_repositorys_addopts_and_floor(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

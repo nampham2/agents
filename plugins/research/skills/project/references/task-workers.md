@@ -38,9 +38,8 @@ completed worker attempt.
 
 Use [`workflow worker-event`](automation-execution.md) for launch intent (at policy 4 keep the
 returned `attempt_id`), then the observed host handle/outcome in `tasks/<id>.md`. Keep this a
-current recovery note.
-Native workers are not tracked by `execution_active`; never overlap legacy owners or edit a worker's
-assigned files concurrently.
+current recovery note. Native workers are not tracked by `execution_active`; never overlap legacy
+owners or edit a worker's assigned files concurrently.
 
 ## Worker instructions
 

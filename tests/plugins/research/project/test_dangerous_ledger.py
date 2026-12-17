@@ -228,8 +228,12 @@ def test_the_schema_names_the_four_keys(normal: Path) -> None:
 
 def test_the_tables_register_the_ledger() -> None:
     assert wf.ACTION_BUILDERS["dangerous"] is wf._dangerous
-    assert wf.WORKFLOW_PRE_RULES["cancel"] == (wf._lightweight_confirmation, wf._cancel_dangerous)
-    assert wf.WORKFLOW_PRE_RULES["finalize"] == (wf._finalize_ledger,)
+    assert wf.WORKFLOW_PRE_RULES["cancel"] == (
+        wf._lightweight_confirmation,
+        wf._cancel_dangerous,
+        wf._default_continuation,
+    )
+    assert wf.WORKFLOW_PRE_RULES["finalize"] == (wf._finalize_ledger, wf._default_continuation)
     assert wf.WORKFLOW_POST_RULES["finalize"] == (wf._finalize_result,)
     assert "dangerous_actions" in fields.CONTINUATION_FIELDS
     assert context.CONTINUATION_HEADINGS["dangerous_actions"] == "Dangerous actions"

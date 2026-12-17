@@ -419,7 +419,7 @@ class TestMergeRequestGate:
         )
         assert any("no merge request" in item and "T01" in item for item in reconciled["warnings"])
 
-    def test_a_target_task_plans_without_an_mr_and_start_refuses(
+    def test_a_target_task_plans_without_an_mr_and_only_the_first_starts(
         self, tmp_path: Path, repository: Path, linked: Path, gated: None
     ) -> None:
         """41UExQh4: no MR can exist before planning, so planning warns; start still refuses."""
@@ -432,11 +432,15 @@ class TestMergeRequestGate:
         record(project, linked)
         warnings: list[str] = []
         update_project_data(
-            project, {"tasks": [self.writer()]}, expected_revision=load_state(project)["revision"], warnings=warnings
+            project,
+            {"tasks": [self.writer(), self.writer("T02")]},
+            expected_revision=load_state(project)["revision"],
+            warnings=warnings,
         )
         assert any("no merge request" in warning and "T01" in warning for warning in warnings), warnings
+        task_operation(project, "start", "T01", expected_revision=load_state(project)["revision"])
         with pytest.raises(WorkspaceError, match=r"no merge request"):
-            task_operation(project, "start", "T01", expected_revision=load_state(project)["revision"])
+            task_operation(project, "start", "T02", expected_revision=load_state(project)["revision"])
 
     def test_a_target_task_without_an_mr_warns_at_every_planning_site(
         self, tmp_path: Path, repository: Path, linked: Path, gated: None

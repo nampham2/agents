@@ -66,14 +66,13 @@ Continuation fields are strings: `next` (required on first checkpoint), `questio
 `partial`, `ownership`, `effects`, `lessons`, `do_not`, `session`. Only supplied fields change;
 empty text resolves a prior field. Session labels: `working`, `waiting`, `blocked`, `ready for
 handoff`; all but `working` need `stop_reason` ([stopping.md](stopping.md)). Claim readiness only
-after validation. Before supplying continuation, read
-[handoff-writing.md](handoff-writing.md). Put verifier status in `next`/`partial`, sourced
+after validation; see [session-handoff.md](session-handoff.md). Put
+verifier status in `next`/`partial`, sourced
 observations in `ownership`/`effects`, prohibitions in `do_not`; headings in values are refused.
 Existing free-form handoffs require `import_legacy: true`; their text is preserved.
 
-Requirements confirmation does not approve planning; only `alignment` records both.
-A planning confirmation never authorizes effects or accepts delivery
-review. A later edit makes it stale (`edit`/`round`
-return `stale_confirmations`); the gate refuses until reconfirmed.
+Requirements confirmation does not approve planning; only `alignment` records both. A planning
+confirmation never authorizes effects or accepts delivery review. A later edit makes it stale
+(`edit`/`round` return `stale_confirmations`); the gate refuses until reconfirmed.
 
 Reports are opt-in; missing sections stay unwritten. Citations check file/anchor integrity only.

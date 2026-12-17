@@ -27,5 +27,5 @@ edit stales the round.
    `accepted-residual` (needs `confirmation`) if it reports one. A `commit` round is pinned:
    fixed Blockers or Majors need an `artifact`.
 7. No fresh agent: `operation: waive` with `reason` and `confirmation`; waive or close first;
-   editorial edits add `reuses` ([durability.md](durability.md)).
+   editorial edits add `reuses` ([durability.md](durability.md)). Risk `low` keeps one reviewer.
 8. Lightweight rules: [lightweight.md](lightweight.md).

@@ -30,11 +30,10 @@ record the merge, then close/remove. Other targets follow the table in worktrees
    `squash`, `merge` or `rebase`. This is a prose rule: no tool gate checks it.
 4. After a yes, merge on the host; a legacy `local_only` worktree merges in the main checkout, with
    the commit main then points to as `evidence`. Record `"operation":"merge"` with
-   `"merge_state":"merged"`, `method`, `evidence` (merge commit or URL), `merged_head` (the
-   reviewed branch head, full hex), `merged_commit` (host merge commit) and the user's words. A PR
-   merged without a diff round: open one at the PR head (`commit`) first. Fix commits after the
-   reviewed round go in `fix_commits`: full hex, each fixing a finding of that round, none left
-   out.
+   `"merge_state":"merged"`, `method`, `evidence` (merge commit or URL), `merged_head` (the reviewed
+   branch head, full hex), `merged_commit` (host merge commit) and the user's words. A PR merged
+   without a diff round: open one at the PR head (`commit`) first. Fix commits after the reviewed
+   round go in `fix_commits`: full hex, each fixing a finding of that round, none left out.
 5. After a no, record `"merge_state":"declined"` with the user's words; the worktree stays.
 
 An alpha version never merges to main.
@@ -45,12 +44,11 @@ An alpha version never merges to main.
 2. Run `workflow ... readiness`; record each worktree's `missing` delivery records. Show
    `git status --short --branch`; ask whether to commit (only when asked), keep or remove.
 3. The diff Goldfish round before the first closure and every remove follows the target table in
-   worktrees.md. A declined local merge needs none, and with its branch gone the latest passed
-   round stands. Record
-   the answer:
+   worktrees.md. A declined local merge needs none, and with its branch gone the latest passed round
+   stands. Record the answer:
 
    ```json
-   {"id":"worktree-close","expected_revision":N,"tokens":{"handoff":"<sha>"},
+   {"id":"worktree-close","expected_revision":N,
     "operation":"close","path":"<path>","decision":"keep",
     "confirmation":{"source":"user reply <date>","response":"<quoted>"}}
    ```

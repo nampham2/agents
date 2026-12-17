@@ -921,12 +921,13 @@ class TestGates:
         def revision() -> int:
             return load_state(project)["revision"]
 
+        task_operation(project, "start", "T01", expected_revision=revision())
         with pytest.raises(WorkspaceError, match=r"no merge request") as refusal:
-            task_operation(project, "start", "T01", expected_revision=revision())
+            task_operation(project, "start", "T02", expected_revision=revision())
         assert "alpha" not in str(refusal.value)
         op(project, linked, "pull_request", host="github", url=URL, number=7)
-        started = task_operation(project, "start", "T01", expected_revision=revision())
-        assert started["status"] == "EXECUTING"
+        state = load_state(project)
+        assert start_findings(state, state["tasks"][1]) == []
 
     def test_a_task_with_no_target_output_starts_without_them(
         self, tmp_path: Path, repository: Path, linked: Path, gated: None
@@ -937,7 +938,7 @@ class TestGates:
     def test_start_next_is_held_to_the_same_rule(
         self, tmp_path: Path, repository: Path, linked: Path, gated: None
     ) -> None:
-        project = self.planned_project(tmp_path, repository, linked, first_writes=False)
+        project = self.planned_project(tmp_path, repository, linked)
         task_operation(project, "start", "T01", expected_revision=load_state(project)["revision"])
         result = workflow(project, "verify", {"id": "check", "checks": [{"task": "T01", "argv": ["true"]}]})
         record_id = result["attempts"][0]["result"]["record_id"]

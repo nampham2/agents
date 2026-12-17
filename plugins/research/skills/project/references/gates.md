@@ -54,10 +54,9 @@ Under standing consent, the agent approves a command only when its argv is a `ga
 command, or the command already approved under its id, plus a few extra arguments: `-q`, `-qq`,
 `-v`, `-vv`, `-x`, `--cov=<directory>` and `--cov-report=...` options that the gate run does not
 forbid, and paths that exist inside the repository (R-GATE6 in [refusals.md](refusals.md)). A path
-is allowed after a `lint`, `types` or `format` command, where it adds to what runs, or after a base
-that already ends in an existing path. After any other base, a `tests` command such as
-`uv run pytest -q`, it is refused, because it would select what runs. The refusal names the option
-or argument that caused it.
+is allowed after a `lint`, `types` or `format` command, or after a base that already ends in an
+existing path; after any other base, such as a `tests` command like `uv run pytest -q`, it is
+refused because it would select what runs. The refusal names the option or argument that caused it.
 
 Weakening options are refused in the argv, base included: `--exit-zero`, `--exclude`,
 `--extend-exclude`, `--select`, `--ignore`, `--ignore-glob`, `--extend-ignore`,
@@ -67,22 +66,21 @@ Weakening options are refused in the argv, base included: `--exit-zero`, `--excl
 of them, which argparse would expand (`--ignor`, `--deselec`, `--exit-z`), is refused too; `--cov`
 and `--cov-report` are not. Short options are screened by prefix: any argument that is not a `--`
 option and starts with `-k`, `-m`, `-p`, `-c` or `-o` is refused, `-kexpr` included. So an honest
-base that holds one of them, such as `mypy -p pkg`, `pytest -m "not slow"` or
-`pytest -p no:cacheprovider` from CI, is refused under standing consent: approve it with the user's
-words.
+base that holds one of them, such as `mypy -p pkg`, `pytest -m "not slow"` or `pytest -p
+no:cacheprovider` from CI, is refused under standing consent: approve it with the user's words.
 
-A `remove` under standing consent is refused unless the same call approves a replacement of the
-same kind that passes the same check (R-GATE8); removing a command otherwise needs the user's
-words. This check guards only an agent that does not edit the repository: one that does can still
-edit the tool it runs. The agent waives no gate except `no-repository` (R-GATE5). The codes are row
-ids of that file.
+A `remove` under standing consent is refused unless the same call approves a replacement of the same
+kind that passes the same check (R-GATE8); otherwise it needs the user's words. This check guards
+only an agent that does not edit the repository: one that does can still edit the tool it runs. The
+agent waives no gate except `no-repository` (R-GATE5). The codes are row ids of refusals.md.
 
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
 neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A task whose
-required code outputs sit in two recorded worktrees is refused with `gates-ambiguous-worktree`,
-naming both worktrees: split the task into one task per worktree, because one approval gates
-one repository and the other worktree is never silently left ungated. A `target` worktree may
-be recorded from a repository subdirectory.
+required code outputs sit in two recorded worktrees is refused the same way, naming both worktrees:
+split it into one task
+per worktree, because one approval gates one repository and the other is never left ungated. A
+`target` worktree may be recorded from a
+repository subdirectory.
 
 `research-project` runs the plugin copy in the project's recorded `target` worktree when
 `manage_workspace.py` there is readable and `python_select.sh` is present beside it, so a
@@ -108,8 +106,7 @@ the tree after a run makes it stale. Floors: diff coverage 90%, complexity 10 pe
 - `gates-no-base`: no recorded worktree holds the approved base commit. Approve the gates again in
   the worktree that holds the work.
 - `gates-ambiguous-worktree`: the task's required code outputs sit in two recorded worktrees, or no
-  recorded worktree can be picked and none has role `target`. Split a spanning task into one task
-  per worktree.
+  recorded worktree can be picked and none has role `target`. Split a spanning task per worktree.
 
 `gate-run` refuses a task that is not a code task: no non-prose file under `target` or a recorded
 name. Once a task has started, its outputs and effect are locked, even after it goes back to TODO.
@@ -157,25 +154,23 @@ finished before approval and a `no-repository` project are exempt.
   An approved `--cov-fail-under=N` can raise the floor and never lowers it. This is stricter than
   pytest and coverage, which read one file and let a command-line value win. A floor that cannot be
   read, or is not a number from 0 to 100, fails the run.
-- The configuration the command uses governs, read at two places. pytest searches upward from
-  the command's directory for its config, so `addopts` (and the `--cov` and `--cov-config` names
-  in them) come from the nearest directory from the command's own up to the repository root that
+- The configuration the command uses governs, read at two places. pytest searches upward from the
+  command's directory for its config, so `addopts` (and the `--cov` and `--cov-config` names in
+  them) come from the nearest directory from the command's own up to the repository root that
   declares pytest configuration by presence, per file: a present `pytest.ini` or `.pytest.ini`
   declares by file presence, even when empty or zero-byte, matching pytest's own file selection;
-  `tox.ini` declares when its
-  `[pytest]` section is present, even empty, and `setup.cfg` when its `[tool:pytest]` section is
-  present, even empty; `pytest.toml` and `.pytest.toml` declare when `[pytest]` is present, even
-  empty; and
-  `pyproject.toml` declares when `[tool.pytest]` or `[tool.pytest.ini_options]` is present, even
-  empty, while a `pyproject.toml` with no pytest table is bare and declares nothing. A member that
-  declares none inherits the root's `addopts` wholesale — pytest uses the one selected file's
-  `addopts`, never merged across bases — while an empty present config is the member's own, stops
-  the search, and contributes no `addopts`, so the root's are not added to it.
-  coverage reads its config at the command's working directory only, so `fail_under` and the
-  default coverage files come from the command's own directory: a member that declares coverage
-  configuration but no floor has none, a member with no coverage config has no floor either, and
-  the root command still reads the root floor. The maximum over both reads wins. Files named by
-  `-c`, `-o` or `--cov-config` stay resolved at the command's own directory.
+  `tox.ini` declares when its `[pytest]` section is present, even empty, and `setup.cfg` when its
+  `[tool:pytest]` section is present, even empty; `pytest.toml` and `.pytest.toml` declare when
+  `[pytest]` is present, even empty; and `pyproject.toml` declares when `[tool.pytest]` or
+  `[tool.pytest.ini_options]` is present, even empty, while a `pyproject.toml` with no pytest table
+  is bare and declares nothing. A member that declares none inherits the root's `addopts` wholesale
+  — pytest uses the one selected file's `addopts`, never merged across bases — while an empty
+  present config is the member's own, stops the search, and contributes no `addopts`, so the root's
+  are not added to it. coverage reads its config at the command's working directory only, so
+  `fail_under` and the default coverage files come from the command's own directory: a member that
+  declares coverage configuration but no floor has none, a member with no coverage config has no
+  floor either, and the root command still reads the root floor. The maximum over both reads wins.
+  Files named by `-c`, `-o` or `--cov-config` stay resolved at the command's own directory.
 - Where the floor is read from. At the command's directory: `fail_under` of `.coveragerc`,
   `.coveragerc.toml`, `setup.cfg`, `tox.ini` and `pyproject.toml`, and every file named by
   `--cov-config`. At the pytest base: `addopts` of `pyproject.toml`, `pytest.toml`, `.pytest.toml`,
@@ -186,15 +181,14 @@ finished before approval and a `no-repository` project are exempt.
   recorded command's environment carries neither, so a value in the caller's shell never reaches
   the command. An absolute `--directory`, or one that escapes the repository, including through an
   interior `..`, names no directory of its own: that command reads at the root.
-- Section spelling follows the role of the coverage file. A file coverage is told to use is its
-  own and takes both spellings: `.coveragerc`, `.coveragerc.toml` and a `--cov-config` file, even
-  one named `pyproject.toml`, `setup.cfg` or `tox.ini`. They take
-  `[report]` or `[coverage:report]`, and a TOML file `[report]` or `[tool.coverage.report]`. A file
-  coverage only probes (`pyproject.toml`, `setup.cfg`, `tox.ini`) takes the prefixed table alone.
-  For pytest, `pyproject.toml` and any other TOML file named by `-c` take `[tool.pytest]` and
-  `[tool.pytest.ini_options]`; `pytest.toml` and `.pytest.toml` take `[pytest]`; any `.cfg` file
-  takes `[tool:pytest]`; other files take `[pytest]`. A named file that is missing or unreadable
-  fails the run.
+- Section spelling follows the role of the coverage file. A file coverage is told to use is its own
+  and takes both spellings: `.coveragerc`, `.coveragerc.toml` and a `--cov-config` file, even one
+  named `pyproject.toml`, `setup.cfg` or `tox.ini`. They take `[report]` or `[coverage:report]`, and
+  a TOML file `[report]` or `[tool.coverage.report]`. A file coverage only probes (`pyproject.toml`,
+  `setup.cfg`, `tox.ini`) takes the prefixed table alone. For pytest, `pyproject.toml` and any other
+  TOML file named by `-c` take `[tool.pytest]` and `[tool.pytest.ini_options]`; `pytest.toml` and
+  `.pytest.toml` take `[pytest]`; any `.cfg` file takes `[tool:pytest]`; other files take
+  `[pytest]`. A named file that is missing or unreadable fails the run.
 - Where the *report's* keys are rooted, and where they are not. A command that names its project
   with `--directory <dir>` or `-C <dir>` writes its coverage keys from that directory, so the gate
   prefixes the first `tests` command's report keys with it before comparing them with the change

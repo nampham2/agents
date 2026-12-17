@@ -20,8 +20,7 @@ unknowns. For non-code projects use deliverables, dependencies and failure cases
 and algorithm design belongs to the design document.
 
 Lead with one Mermaid dependency diagram of the work breakdown, labeled with real names and paths,
-then prose. Walk the user through success and failure scenarios. Update diagrams with
-the plan.
+then prose. Walk the user through success and failure scenarios. Update diagrams with the plan.
 
 For low effort with nothing open, lists may replace the diagram, and the proposal may use the
 combined `alignment` confirmation in [grill.md](grill.md). Medium and high effort keep full
@@ -30,9 +29,8 @@ coverage and separate confirmations.
 ## Make effort reviewable
 
 Rate effort per workstream and overall as low, medium or high before creating tasks.
-Never estimate in hours, days or other time units. Name external waits as
-dependencies. At policy 3+, propose the review risk with its reasons
-([review-risk.md](review-risk.md)).
+Never estimate in hours, days or other time units. Name external waits as dependencies. At policy
+3+, propose the review risk with its reasons ([review-risk.md](review-risk.md)).
 
 - Low: one module or file family, existing patterns, no new interface, migration or external
   system, one or two tasks, no open unknowns.
@@ -43,12 +41,11 @@ dependencies. At policy 3+, propose the review risk with its reasons
 
 Overall is the highest workstream level unless justified.
 
-If an unknown blocks a level or choice, name it and propose the smallest investigation or
-disposable prototype that would resolve it, within existing authorization, and feed the result
-back. A blocking decision found later, including by the design task,
-reopens this review through [execution-changes.md](execution-changes.md); never settle it inside a
-task. Residual uncertainty needs shared acceptance and a validation or contingency
-approach.
+If an unknown blocks a level or choice, name it and propose the smallest investigation or disposable
+prototype that would resolve it, within existing authorization, and feed the result back. A blocking
+decision found later, including by the design task, reopens this review through
+[execution-changes.md](execution-changes.md); never settle it inside a task. Residual uncertainty
+needs shared acceptance and a validation or contingency approach.
 
 ## Iterate to agreement
 
@@ -73,10 +70,9 @@ agreement does not itself update assignments or make old evidence applicable.
 ## Produce the planning document
 
 Create `<project-dir>/planning.md` during review and update it as the proposal evolves; it is
-required before task planning. Read it with `read <project-dir> planning`
-and write it whole with the guarded `edit ... planning` in [commands.md](commands.md), preserving
-unrelated changes. It must stand without the chat transcript, with these sections
-(`Template: v1`):
+required before task planning. Read it with `read <project-dir> planning` and write it whole with
+the guarded `edit ... planning` in [commands.md](commands.md), preserving unrelated changes. It must
+stand without the chat, with these sections (`Template: v1`):
 
 1. Header: title, review identifier (`goldfish_NN`, the Goldfish round id), a status line
    `Status: draft` or `Status: agreed` near the top in any Markdown emphasis (validation reads the
@@ -86,13 +82,13 @@ unrelated changes. It must stand without the chat transcript, with these section
 3. Approach and key decisions: the chosen approach and each alternative with its trade-off and the
    requirement it serves.
 4. Work breakdown: milestones with `depends_on`, outputs and their roots, effects and verification
-   per milestone, and the dependency diagram. Name the design profiles
+   per milestone, and the diagram. Name the design profiles
    ([design-document.md](design-document.md)) when any task writes code. A task that writes to the
    target needs what the delivery target demands first ([worktrees.md](worktrees.md)): for `pr`,
-   `merged` and `release` the draft MR or a recorded exemption, or an earlier external task that
-   opens it; for `local` nothing; `research` writes none.
-   Plan merges and production deploys as user steps; the agent hands the command.
-5. Effort per workstream and overall: implementer, reuse, confidence, exclusions, uncertainty.
+   `merged` and `release` the draft MR or a recorded exemption (the first may precede it), or an
+   earlier external task that opens it; for `local` nothing; `research` writes none.
+   Plan merges and production deploys as user steps.
+5. Effort per workstream and overall: implementer, reuse, confidence, exclusions.
 6. Edge cases and recovery: case, expected behavior, owner and verification.
 7. Verification plan: each success criterion mapped to a check; a new code check or regression
    fix also gets a failing-first control.
@@ -129,11 +125,10 @@ Preserve history, never invent confirmation.
 
 On resume, read the linked planning document and reuse agreement that still covers the proposal; a
 missing or draft document is not a completed gate. A project with no recorded agreement completes
-alignment before new planning or implementation. Pause affected work beyond
-`ALIGNING`. Validation warns when a `PLANNING`, `EXECUTING` or `REVIEW` project lacks an agreed
-planning document; a project created on or after the gate cutoff cannot leave `ALIGNING` until its
-spec, agreed planning document and both confirmations are recorded. Neither proves agreement. The
-gate is separate from the delivery `review` state; never mark that accepted or fabricate
-review files.
+alignment before new planning or implementation. Pause affected work beyond `ALIGNING`. Validation
+warns when a `PLANNING`, `EXECUTING` or `REVIEW` project lacks an agreed planning document; a
+project created on or after the gate cutoff cannot leave `ALIGNING` until its spec, agreed planning
+document and both confirmations are recorded. Neither proves agreement. The gate is separate from
+the delivery `review` state; never mark that accepted or fabricate review files.
 
 Agreement grants no destructive or external-action authorization.

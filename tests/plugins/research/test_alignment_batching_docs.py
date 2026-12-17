@@ -21,7 +21,7 @@ def test_grill_batches_every_question_in_one_alignment_message() -> None:
     text = flat("grill.md")
     assert (
         "The one alignment message presents, with the requirements and design, the delivery "
-        "target, the proposed worktree path and branch, the empty seed commit, the push, the "
+        "target, the proposed worktree path and branch, the push after the first commit, the "
         "draft MR and the one approval to post replies and resolve threads, and the merge method"
     ) in text
     assert "squash, merge or rebase" in text

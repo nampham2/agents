@@ -160,23 +160,29 @@ def test_default_instruction_payload_budget() -> None:
     (still below 2442), 2710 to 2780 and 2950 to 3010; the procedure lives in lightweight.md, which
     no scenario loads. At 0.48.0 commands.md gained the recorded-name root (4 words): SKILL.md +
     commands.md measures 1497 words, inside the 1500 ceiling, so no ceiling here moved.
+    In sprint 2026-12-16-001 the project skill was trimmed (SKILL.md 156 to 139 lines,
+    report-execution.md folded into report-design.md) and every ceiling fell to its new
+    measurement: 930 to 910, 1500 to 1490, 2441 to 2430, 2780 to 2770 and 3020 to 3010. The final
+    review then restored two rules to SKILL.md (the first target task may start before the MR: 11
+    words), so the ceilings rose to the new measurement: SKILL.md 910 to 921, SKILL.md + commands.md
+    1490 to 1500, chain 2430 to 2439 (still below 2442), 2770 to 2775 and 3010 to 3014.
     """
-    check_budget("SKILL.md", counted(["SKILL"]), 930)
+    check_budget("SKILL.md", counted(["SKILL"]), 921)
     check_budget("SKILL.md + commands.md", counted(CORE), 1500)
     chain = (*CORE, "automation")
     check_budget("chain", counted(chain), CHAIN_CEILING)
     assert CHAIN_CEILING < 2442
-    ceilings = {"automation-context": 2780, "automation-execution": 3020}
+    ceilings = {"automation-context": 2775, "automation-execution": 3014}
     for reference, ceiling in ceilings.items():
         check_budget(f"chain + {reference}.md", counted((*chain, reference)), ceiling)
 
 SKILL_DIR = REPO_ROOT / "plugins/research/skills/project"
-CHAIN_CEILING = 2441
+CHAIN_CEILING = 2439
 CORE = ("SKILL", "commands")
 ALIGNMENT = ("durable-context", "writing-rules", "grill", "planning-review", "memory-operations", "automation",
-             "handoff-writing", "goldfish-review")
+             "goldfish-review")
 RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operations", "automation",
-          "automation-context", "handoff-writing")
+          "automation-context")
 
 # Each scenario is the complete set of documents the routing requires for that piece of work, in the
 # order SKILL.md reaches them. Documents reached only conditionally are classified in CONDITIONAL,
@@ -225,19 +231,28 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # commands.md, automation.md) 2440 to 2441, alignment-repository 7770 to 7790, alignment-plain 7030 to 7050,
 # alignment-and-handoff 8350 to 8370, material-change-after-resume 8970 to 8980 and closure 6250 to 6260, one word
 # under its 0.32.0 size. resume and resume-with-verifier stayed: only commands.md grew there.
+# T04 of 2026-12-16-001: session-handoff.md absorbed handoff-writing.md and handoff-verifiers.md (deleted), so the
+# resume-with-verifier scenario is gone and every ceiling fell to its new measurement: alignment-repository 7790 to
+# 7250, alignment-plain 7050 to 6510, resume 5340 to 4910, alignment-and-handoff 8370 to 7930,
+# material-change-after-resume 8980 to 8550, closure 6260 to 5720. T05 then added 26 words to grill.md and
+# goldfish-review.md and raised four ceilings by 16 to 30 words. The final review restored to
+# session-handoff.md the rules the fold had dropped (version control, snapshot, closure notice, brief
+# expiry, alignment return, pre-yield check; about 310 words, rules not prose, so the allowance is
+# deliberate) and to worktrees.md and SKILL.md the first-commit window. Each ceiling is now the
+# measurement: alignment-repository 7260 to 7294, alignment-plain 6520 to 6526, resume 4900 to 5116,
+# alignment-and-handoff 7940 to 8187, material-change-after-resume 8550 to 8776, closure 5710 to 5752.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7790),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 7050),
-    "resume": ((*CORE, *RESUME), 5340),
-    "resume-with-verifier": ((*CORE, *RESUME, "handoff-verifiers"), 5530),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8370),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7294),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 6526),
+    "resume": ((*CORE, *RESUME), 5116),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8187),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8980),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8776),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
-                 "handoff-writing", "worktrees", "pull-requests", "goldfish-review"), 6260),
+                 "worktrees", "pull-requests", "goldfish-review"), 5752),
 }
 BASELINE = {
-    "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843, "resume-with-verifier": 6033,
+    "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843,
     "alignment-and-handoff": 8938, "material-change-after-resume": 9863, "closure": 6261,
 }
 
@@ -259,7 +274,6 @@ CONDITIONAL = {
     "goldfish-personas": "only for reviewer subagents; the coordinator hands the file to them",
     "goldfish-review": "only at a gate: a confirmation, the first code task, a release or a merge",
     "grill": "only when a change reopens requirements",
-    "handoff-verifiers": "only when a handoff gives the successor a verifier",
     "legacy-executor": "only for old executor ownership or storage",
     "lightweight": "only when options.mode is lightweight or the prompt that starts the run opts in",
     "maintenance": "only when reopening a closed project",
@@ -271,13 +285,12 @@ CONDITIONAL = {
     "records-layout": "only for the workspace records layout, doctor and migrate --layout",
     "refusals": "only when a coordinator or automated-mode refusal needs its next step",
     "report-design": "only when a report is requested",
-    "report-execution": "only when an execution report is requested",
     "report-html": "only when an HTML report is requested",
     "review-risk": (
         "only when review risk, fallback, amendments or options are set or changed, "
         "or a policy 0 to 2 round picks its stages"
     ),
-    "session-handoff": "only for handoff or interruption recovery",
+    "session-handoff": "only to write a checkpoint or recover from a handoff or interruption",
     "stopping": "only when deciding whether the work may stop after a task",
     "tags-and-follow-up": "only when creating a project, changing its tags or closing one that may leave a follow-up",
     "task-workers": "only when delegating to workers",
@@ -341,9 +354,9 @@ def test_every_reference_is_in_a_scenario_or_classified() -> None:
 
 def test_the_drift_check_notices_a_required_read_missing_from_a_scenario() -> None:
     """A scenario without a required reference must be reported, or the check proves nothing."""
-    names = tuple(name for name in SCENARIOS["alignment-repository"][0] if name != "handoff-writing")
+    names = tuple(name for name in SCENARIOS["alignment-repository"][0] if name != "memory-operations")
     reachable = set().union(*(linked_references(name) for name in names)) - set(names)
-    assert "handoff-writing" in reachable - set(CONDITIONAL)
+    assert "memory-operations" in reachable - set(CONDITIONAL)
 
 
 def test_the_alignment_path_stays_below_its_0_32_0_size() -> None:
@@ -397,6 +410,37 @@ INTENDED_ROW_CHANGES: dict[str, str] = {
     "claude code the non-fork agent": "task-workers.md: the pinned host start becomes a capability sentence (T04)",
     "pi the subagent tool of": "task-workers.md: the pinned package start becomes a capability sentence (T04)",
     "read the repository's agents.md or": "worker-personas.md: the sentence names agent instruction files (T04)",
+    "run git commit --allow-empty git": "worktrees.md step 4 moves: no empty commit, push and MR after the first one",
+    "settle launched workers/commands observe completion": (
+        "session-handoff.md Prepare and yield step 2 restates the settle-workers rule in fewer words"
+    ),
+    "save owning records confirmations and": (
+        "session-handoff.md Prepare and yield step 3 keeps the save-first rule without the list of receipts"
+    ),
+    "run context <project-dir> --validate inspect": (
+        "session-handoff.md step 4 keeps validation and the handoff_banner rule; target checks live in resume"
+    ),
+    "use workflow checkpoint with continuation": (
+        "session-handoff.md How and step 5 merge the checkpoint call and the ready-for-handoff rule"
+    ),
+    "date reason session state phase": (
+        "session-handoff.md continuation-note list is now one sentence listing the same fields"
+    ),
+    "next action and ordered file/section": (
+        "session-handoff.md: the next-action pointer is in the note sentence and the Claims rule for next"
+    ),
+    "open decisions pending confirmation superseded": (
+        "session-handoff.md: open decisions and reconciliation are in the note sentence"
+    ),
+    "partial outputs branch/commit and dirty-path": (
+        "session-handoff.md: partial outputs and ownership are in the note sentence"
+    ),
+    "worker/command handles and states authorization/receipt": (
+        "session-handoff.md: handles, authorization and uncertain effects are in the note sentence"
+    ),
+    "prior-lesson assessments and pending staging/checks": (
+        "session-handoff.md: prior-lesson assessments restored in the note sentence"
+    ),
 }
 
 RULE_START = re.compile(r"^\s*(?:[-*]|\d+\.)\s+")

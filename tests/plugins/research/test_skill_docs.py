@@ -511,4 +511,4 @@ class ReviewIdAndWorktreeBaseWordingTests(unittest.TestCase):
     def test_the_worktree_is_created_from_origin_main_and_its_base_recorded(self) -> None:
         text = self.flat("worktrees.md")
         self.assertIn("worktree add -b <branch> <path> origin/main", text)
-        self.assertIn("after a fetch; the base commit is recorded in step 5", text)
+        self.assertIn("after a fetch; the base commit is recorded in step 4", text)
