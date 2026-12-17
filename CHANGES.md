@@ -15,6 +15,8 @@
 - `SKILL.md` goes from 156 to 139 lines and `report-execution.md` is folded into
   `report-design.md`; reference prose is tightened (references 4,796 to 4,642 lines by `wc -l`; the
   10 percent target was not reached without deleting rules).
+- Compatibility: an older plugin copy still refuses the first target task until the MR is recorded,
+  and worktree records no longer refresh `handoff.md`.
 - `goldfish-review.md` and `grill.md` state when risk `low`, `waive` and the single alignment
   confirmation fit a small project; no new gate or mode.
 - The slow gate-scope test (`TestThisRepositoryConfig`) now carries a 120 s timeout.

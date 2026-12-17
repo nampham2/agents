@@ -6,7 +6,6 @@ a missing file is legal at resume, in the dashboard, to read and to edit.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,7 @@ from workspace_documents import document_snapshot, edit_document
 from workspace_lib import WorkspaceError, allocate_project
 from workspace_operations import task_operation
 from workspace_session import _load_state, validated_project_context
-from workspace_workflows import workflow
+from workspace_workflows import NO_SESSION_NEXT, workflow
 
 from tests.plugins.research.project.test_finalize_staging import PLAIN_REFLECTION
 from tests.plugins.research.project.test_finish_checkpoint import evidence, finish
@@ -101,7 +100,9 @@ def test_the_dashboard_row_and_page_need_no_handoff(working: Path) -> None:  # H
     assert row["has_handoff"] is False and row["next"] == ""
     assert row["needs_you_reason"] != "waiting"
     before = dash.fingerprint(working.parent)
-    assert dash.fingerprint(working.parent) == before
+    assert len(before) == 64 and int(before, 16) >= 0
+    edit_document(working, "handoff", expected_sha256="missing", body="# Handoff\n\nNotes.\n")
+    assert dash.fingerprint(working.parent) != before
     page = dash.PAGE.read_text(encoding="utf-8")
     assert '(p.has_handoff ? ["handoff.md"] : [])' in page
     assert page.count('"handoff.md"') == 1
@@ -117,13 +118,23 @@ def test_finalize_without_handoff_or_continuation_writes_the_default(project: Pa
     done(project)
     assert not (project / "handoff.md").exists()
     workflow(project, "finalize", request(project, "close", reflection=PLAIN_REFLECTION))
-    assert "workflow resume" in next_of(project)
+    assert next_of(project) == NO_SESSION_NEXT
 
 
 def test_cancel_without_handoff_or_continuation_writes_the_default(working: Path) -> None:  # H5
     workflow(working, "cancel", request(working, "stop", reason="no longer needed"))
     assert _load_state(working)["status"] == "CANCELLED"
-    assert next_of(working)
+    assert next_of(working) == NO_SESSION_NEXT
+
+
+def test_closure_after_cancel_keeps_the_default(working: Path) -> None:  # H5
+    workflow(working, "cancel", request(working, "stop", reason="no longer needed"))
+    first = handoff_text(working)
+    assert NO_SESSION_NEXT in first
+    assert NO_SESSION_NEXT == (
+        "No session handoff was written. Run workflow resume and trust project.json and the records."
+    )
+    assert next_of(working) == NO_SESSION_NEXT and handoff_text(working) == first
 
 
 def test_maintenance_without_handoff_or_continuation_writes_the_default(project: Path) -> None:  # H5
@@ -131,13 +142,13 @@ def test_maintenance_without_handoff_or_continuation_writes_the_default(project:
     workflow(project, "finalize", request(project, "close", reflection=PLAIN_REFLECTION))
     (project / "handoff.md").unlink()
     workflow(project, "maintenance", request(project, "again", reason="one more look"))
-    assert next_of(project)
+    assert next_of(project) == NO_SESSION_NEXT
 
 
 def test_reconcile_without_handoff_or_continuation_writes_the_default(working: Path) -> None:  # H5
     payload = request(working, "rec", patch={"title": "Renamed"}, decision="Rename the project")
     workflow(working, "reconcile", payload)
-    assert next_of(working)
+    assert next_of(working) == NO_SESSION_NEXT
 
 
 def test_a_given_continuation_or_existing_handoff_still_wins(working: Path) -> None:  # H5
@@ -185,7 +196,8 @@ def test_a_free_text_handoff_needs_import_legacy_to_checkpoint(working: Path) ->
     payload = request(working, "cp", continuation={"next": "Go", "import_legacy": True})
     workflow(working, "checkpoint", payload)
     assert "Free text note." in handoff_text(working)
-    assert json.loads(json.dumps(checkpoint_data(working) is not None))
+    saved = checkpoint_data(working)
+    assert saved is not None and saved["continuation"]["next"] == "Go"
 
 
 def test_the_checkpoint_doc_replaces_the_two_handoff_docs() -> None:

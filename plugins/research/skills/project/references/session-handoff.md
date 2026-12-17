@@ -21,7 +21,21 @@ Use [`workflow checkpoint`](automation.md) with the handoff token and continuati
 list is in automation.md); it returns a resume prompt. A free-text note needs `import_legacy:
 true`. Keep the note short (about 600 words), link owning records instead of copying them, and
 treat derived tokens as hints, not proof of freshness. A companion brief names the handoff path
-and token, and carries a `Valid until` instant or an invalidation condition.
+and token, and carries a `Valid until` instant or an invalidation condition; on expiry or a
+changed token discard it and reload the handoff. On closing, replace the brief with a closure
+notice; do not copy task counts or mutable remote claims.
+
+The note never omits unresolved ownership or essential constraints, and holds: date, reason,
+session state, phase, revision, spec/design tokens, agreement/review ID; next action with file
+pointers; open decisions, pending confirmation, superseded direction, unfinished reconciliation;
+partial outputs, branch/commit, dirty-path ownership; worker/command handles and states,
+authorization and receipt pointers, uncertain effects (or none); prior-lesson assessments and
+pending staging/checks (or none/unavailable).
+
+Before replacing a handoff or brief, preserve consequential superseded claims and corrections in
+owning records with sources. With no recoverable history, keep a dated snapshot of the old note
+and report any preservation failure. Never assume version control, and never initialize a
+repository or commit to one for this.
 
 ## Claims
 
@@ -33,6 +47,9 @@ and token, and carries a `Valid until` instant or an invalidation condition.
   Replace it with the result, time and pointer once checked.
 - Put prohibitions, or a statement of none, in `do_not`: each with its reason, the observable
   condition that shows a violation, and what lifts it. A passing check grants no permission.
+- Before yielding, check each claim for provenance or `UNVERIFIED`, each verifier for branch
+  evidence or an explicit gap, and each prohibition for an observable guard. `rg -n 'UNVERIFIED'
+  <paths>` finds pending re-checks; zero hits do not prove the claims true.
 - Start `next` with `workflow <absolute-project-dir> resume -` and `{}` on stdin, then list the
   external re-checks the action needs.
 
@@ -69,11 +86,14 @@ The user opens the replacement session; if they continue here, recheck the check
 
 ## Resume
 
-Start with [`workflow resume`](automation-context.md), following pagination; with no note, read
+Check a brief's expiry and token first. Start with [`workflow resume`](automation-context.md),
+following pagination; with no note, read
 `project.json` and the records. Inspect freshness, target changes and ownership even when tokens
 match, and re-check consequential external claims; `UNVERIFIED` claims block dependent work.
 For a stale or unreadable note, reconcile from records, decisions and evidence, and repair it.
 
-Complete pending [change reconciliation](execution-changes.md) before affected execution.
-Resolve native and legacy ownership before conflicting writes; no receipt is not proof of no
-effect. Report discrepancies and the next action, mark the note `working`, and continue.
+Complete pending [change reconciliation](execution-changes.md) before affected execution. Missing
+or draft agreement returns to its alignment step; resume interrupted interviews. Resolve native
+and legacy ownership before conflicting writes; a new conversation does not terminate old
+commands, and no receipt is not proof of no effect. Report discrepancies and the next action,
+mark the note `working`, and continue.

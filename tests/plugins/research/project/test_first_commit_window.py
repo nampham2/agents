@@ -100,16 +100,48 @@ def test_f2_a_second_target_task_before_the_pr_is_refused(
 ) -> None:
     project = make_plan(tmp_path, repository, linked, [writer("T01"), writer("T02"), writer("T03")])
     start(project, "T01")
-    with pytest.raises(WorkspaceError, match="no merge request"):
+    with pytest.raises(WorkspaceError, match="has no merge request; commit and push the branch"):
         start(project, "T02")
     commit(linked, "first.txt")
-    task_ids = {t["id"]: t for t in load_state(project)["tasks"]}
-    assert task_ids["T02"]["status"] != "RUNNING"
+    with pytest.raises(WorkspaceError, match="has no merge request; commit and push the branch"):
+        start(project, "T02")
     state = load_state(project)
+    assert {t["id"]: t["status"] for t in state["tasks"]}["T02"] != "RUNNING"
     state["tasks"][0]["status"] = "DONE"
-    assert start_findings(state, state["tasks"][1])
+    assert "no merge request" in start_findings(state, state["tasks"][1])[0]
     state["tasks"][0]["status"] = "BLOCKED"
-    assert start_findings(state, state["tasks"][1])
+    assert "no merge request" in start_findings(state, state["tasks"][1])[0]
+
+
+def test_f2b_a_blocked_first_task_restarts_inside_the_window(
+    tmp_path: Path, repository: Path, linked: Path, gated: None
+) -> None:
+    project = make_plan(tmp_path, repository, linked, [writer("T01"), writer("T02")])
+    start(project, "T01")
+    commit(linked, "one.txt")
+    task_operation(project, "block", "T01", expected_revision=revision(project), reason="push failed")
+    state = load_state(project)
+    assert {t["id"]: t["status"] for t in state["tasks"]}["T01"] == "BLOCKED"
+    assert start_findings(state, state["tasks"][0]) == []
+    start(project, "T01")
+    task_operation(project, "block", "T01", expected_revision=revision(project), reason="push failed again")
+    commit(linked, "two.txt")
+    state = load_state(project)
+    findings = start_findings(state, state["tasks"][0])
+    assert findings and "commit and push the branch" in findings[0]
+    with pytest.raises(WorkspaceError, match="commit and push the branch"):
+        start(project, "T01")
+
+
+def test_f2c_a_non_target_first_task_leaves_the_window_open(
+    tmp_path: Path, repository: Path, linked: Path, gated: None
+) -> None:
+    project = make_plan(tmp_path, repository, linked, [writer("T01", root="workspace"), writer("T02")])
+    start(project, "T01")
+    state = load_state(project)
+    assert start_findings(state, state["tasks"][1]) == []
+    start(project, "T02")
+    assert {t["id"]: t["status"] for t in load_state(project)["tasks"]}["T02"] == "RUNNING"
 
 
 def test_f3_the_commit_bound(tmp_path: Path, repository: Path, linked: Path, gated: None) -> None:
@@ -129,8 +161,16 @@ def test_f4_a_failed_push_leaves_the_window_shut_for_the_next_task(
     project = chain(tmp_path, repository, linked)
     start(project, "T01")
     commit(linked, "first.txt")
-    with pytest.raises(WorkspaceError, match=r"no merge request.*push"):
+    # The push fails: no MR is recorded and the branch stays one commit ahead, so T01 may still be
+    # restarted, but T02 may not start.
+    with pytest.raises(WorkspaceError, match=r"T02 writes to the target: .*no merge request"):
         finish_next(project, "T01", "T02")
+    state = load_state(project)
+    statuses = {t["id"]: t["status"] for t in state["tasks"]}
+    assert statuses["T02"] != "RUNNING"
+    assert start_findings(state, state["tasks"][0]) == []
+    commit(linked, "second.txt")
+    assert start_findings(state, state["tasks"][0])
 
 
 def test_f5_a_missing_pr_still_blocks_closure_and_removal(

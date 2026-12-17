@@ -36,7 +36,7 @@ reply did not cover a step.
    target repository or linked worktree.
 2. Propose, do not assume. Path: `<repo-parent>/<repo-name>.worktrees/<project-id>`. Branch:
    `<prefix>/<project-id>-<slug>` (prefix: what local branches use, else `project/`; `<slug>`
-   from the title).
+   from the title). Keep the user's words.
 3. Create it with `git -C <repo> worktree add -b <branch> <path> origin/main`, after a fetch; the
    base commit is recorded in step 4. `git status --short --branch` in the main checkout must not
    change.
@@ -53,6 +53,8 @@ reply did not cover a step.
    repository (no repoint); `"name":"<slug>"` there roots that repository's outputs; only that role
    takes one. `"kind":"existing"` records a target already a linked worktree; `"kind":"none"`
    records a non-repository target once.
+   The first target task's `task start` falls between steps 4 and 5. One commit may precede the
+   MR; a second target task waits for step 6.
 5. After the first real commit: `git push -u origin <branch>`, then `gh pr create
    --draft` (GitHub) or `glab mr create --draft` (GitLab). Read the host from `git remote get-url
    origin`; if unknown or logged out, stop and ask. List the branch's MRs before a retry.

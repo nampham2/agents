@@ -35,9 +35,11 @@ change a short identifier such as C1 for task notes and the handoff to reference
 as pending, not approved. If executor ownership prevents saving, resolve it first and retain unsaved
 essentials in the user-facing response; do not bypass guards or act on unsaved scope changes.
 
-Update `handoff.md` immediately with the pending change, affected work that must not resume yet,
-known activity and the next reconciliation step. Do not leave its old next action looking current
-while reconciling the change. A `waiting` or `blocked` session label does not pause tasks.
+Do not refresh `handoff.md` per step; checkpoint if stopping
+([session-handoff.md](session-handoff.md)). A checkpoint taken mid-reconciliation names the
+pending change, affected work that must not resume yet, known activity and the next reconciliation
+step, so its old next action does not look current. A `waiting` or `blocked` session label does
+not pause tasks.
 
 ## Assess the impact and agreement
 
@@ -114,7 +116,7 @@ agent assessment; a valid workspace cannot prove that the new direction has been
 Issue workers updated assignments, constraints and revision; never let a stale assignment resume
 merely because its process or host handle is available.
 
-Refresh the handoff after the owning records and plan are saved. Include the change identifier,
+Checkpoint if stopping, after the owning records and plan are saved. Include the change identifier,
 new direction and superseded direction, affected task dispositions, preserved partial work,
 obsolete evidence and new checks needed, agreement/authorization still pending, worker states,
 current revision/source tokens and the exact next action. Link the impact map instead of copying

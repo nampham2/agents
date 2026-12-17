@@ -96,8 +96,9 @@ allocates correction tasks for terminal work without copying acceptance or conse
 `task <project-dir> start T01 --expected-revision <revision>` returns the assignment, dependencies
 and roots. Start before writing. Dependencies must be `DONE`, not `SKIPPED`. Destructive/external
 effects need explicit authorization (existing counts) and
-an optional intent ([durability.md](references/durability.md)). A repository target needs a recorded
-worktree, and an MR where the delivery target demands one, before its first write
+an optional intent ([durability.md](references/durability.md)). A repository target needs a
+recorded worktree first; the first target task may start before the
+MR (one commit and push may precede it), later ones need it where the target demands one
 ([worktrees.md](references/worktrees.md)).
 
 Resolve worker ownership before takeover. If `execution_active` is true, read

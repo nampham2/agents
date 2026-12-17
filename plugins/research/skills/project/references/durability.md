@@ -50,9 +50,9 @@ At 3, resume stops with `stop_reason: blocked` and names each looping task with 
 packets, failed calls and status writers (`update`, `reconcile`, `cancel`, `maintenance`) do not
 count as resumes or as progress.
 
-A long task that compacts three times without recording anything stops too. To recover, record real
-progress (a finding or evidence), or check the task is not looping and run `task block` then `task
-start`; either resets the count.
+A long task that compacts three times without recording anything stops too; that is expected. To
+recover, record real progress (a finding or evidence), or check the task is not looping and run
+`task block` then `task start`; either resets the count.
 
 ## Locks
 
