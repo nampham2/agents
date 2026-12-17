@@ -2,6 +2,22 @@
 
 ## Releases
 
+### 0.60.0 trimmed project skill: first-commit worktree flow and on-demand handoff
+
+- `2026-12-16-001` worktree setup no longer makes an empty placeholder commit; the push and the
+  draft MR follow the first real commit. `start_findings` lets the first target task start before
+  the MR when at most one commit is ahead of `base_commit`; later target tasks still need the
+  recorded MR, and closure and removal are unchanged.
+- `handoff.md` is written on demand (checkpoint, `finish --start-next`, closure); a missing file is
+  legal everywhere. `finalize`, `cancel`, `maintenance` and `reconcile` get a default next step
+  through a pre-rule, and the dashboard hides the copy button when the file is absent.
+  `handoff-writing.md` and `handoff-verifiers.md` are folded into `session-handoff.md`.
+- `SKILL.md` goes from 156 to 139 lines and `report-execution.md` is folded into
+  `report-design.md`; reference prose is tightened (references 4,796 to 4,642 lines by `wc -l`; the
+  10 percent target was not reached without deleting rules).
+- `goldfish-review.md` and `grill.md` state when risk `low`, `waive` and the single alignment
+  confirmation fit a small project; no new gate or mode.
+
 ### 0.56.0 follow-up herd: guard residuals, the launcher's copy and the redis runbook
 
 - uNyHNs4i: `_entry`'s final record body passes the shared record-body check; the `review_id` hint
