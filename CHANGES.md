@@ -12,9 +12,9 @@
   legal everywhere. `finalize`, `cancel`, `maintenance` and `reconcile` get a default next step
   through a pre-rule, and the dashboard hides the copy button when the file is absent.
   `handoff-writing.md` and `handoff-verifiers.md` are folded into `session-handoff.md`.
-- `SKILL.md` goes from 156 to 139 lines and `report-execution.md` is folded into
-  `report-design.md`; reference prose is tightened (references 4,796 to 4,642 lines by `wc -l`; the
-  10 percent target was not reached without deleting rules).
+- `SKILL.md` goes from 156 to 140 lines and `report-execution.md` is folded into
+  `report-design.md`; reference prose is tightened (references 4,796 to 4,666 lines by `wc -l`,
+  2.7 percent; the 10 percent target was not reached without deleting rules).
 - Compatibility: an older plugin copy still refuses the first target task until the MR is recorded,
   and worktree records no longer refresh `handoff.md`.
 - `goldfish-review.md` and `grill.md` state when risk `low`, `waive` and the single alignment
