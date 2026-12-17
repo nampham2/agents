@@ -1269,7 +1269,7 @@ def _decide(
             expected = "'project'" if wants_project else "a task ID"
             raise WorkspaceError(f"kind {kind} takes {expected} as subject")
         given = request.get("options", list(pair))
-        if not isinstance(given, list) or len(given) != 2 or set(given) != set(pair):
+        if not _is_gate_pair(given, pair):
             raise WorkspaceError(f"kind {kind} takes the options {pair[0]} and {pair[1]}; a gate reads no other choice")
         options = list(pair)
     else:
@@ -1408,6 +1408,14 @@ def _decision_subject(state: dict[str, Any], request: dict[str, Any]) -> "tuple[
     return subject, tasks
 
 
+def _is_gate_pair(given: Any, pair: tuple[str, ...]) -> bool:
+    """True when `given` is a list of exactly the gate's two option strings, in any order."""
+    return (
+        isinstance(given, list) and len(given) == 2 and all(isinstance(item, str) for item in given)
+        and set(given) == set(pair)
+    )
+
+
 def _decision_options(kind: str, subject: Any, request: dict[str, Any]) -> list[str]:
     """The options of a decision: the closed pair of a gate kind, else 2 to 8 distinct one-line strings."""
     pair = DECISION_CHOICES.get(kind)
@@ -1423,7 +1431,7 @@ def _decision_options(kind: str, subject: Any, request: dict[str, Any]) -> list[
         expected = "'project'" if kind == "project-close" else "a task ID"
         raise WorkspaceError(f"kind {kind} takes {expected} as subject")
     given = request.get("options", list(pair))
-    if not isinstance(given, list) or len(given) != 2 or set(given) != set(pair):
+    if not _is_gate_pair(given, pair):
         raise WorkspaceError(f"kind {kind} takes the options {pair[0]} and {pair[1]}; a gate reads no other choice")
     return list(pair)
 

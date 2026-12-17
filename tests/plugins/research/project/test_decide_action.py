@@ -538,6 +538,7 @@ def test_the_confirmation_caps_apply_to_decide_only(auto: Path) -> None:
             "kind project-close takes 'project' as subject",
         ),
         ({"options": "skip"}, "kind task-change takes the options skip and keep"),
+        ({"options": [{"id": "skip"}, {"id": "keep"}]}, "kind task-change takes the options skip and keep"),
         ({"kind": "x", "options": ["a"], "choice": "a", "assessor": ABSENT}, "options must be a list of 2 to 8"),
         ({"kind": "x", "options": ["a", "a"], "choice": "a", "assessor": ABSENT}, "options must be a list of 2 to 8"),
         ({"kind": "x", "options": ["a", "b" * 81], "choice": "a", "assessor": ABSENT}, "options must be a list"),

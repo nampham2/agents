@@ -2,6 +2,12 @@
 
 ## Releases
 
+### 0.60.1 decide: non-string options give a refusal, not a crash
+
+- `workflow decide` with a gate kind (`task-change`, `replan`, `task-accept`, `project-close`) and
+  an `options` list that holds objects instead of strings raised a `TypeError`. It now refuses with
+  the usual "takes the options X and Y" error.
+
 ### 0.60.0 trimmed project skill: first-commit worktree flow and on-demand handoff
 
 - `2026-12-16-001` worktree setup no longer makes an empty placeholder commit; the push and the
