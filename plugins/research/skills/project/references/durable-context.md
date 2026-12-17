@@ -46,12 +46,11 @@ only for old ownership. Cleanup must keep cited outputs, evidence, receipts and 
 ### Delivery-review checkpoints
 
 A Goldfish round ([goldfish-review.md](goldfish-review.md)) is not delivery review. Use delivery
-review only when the user, acceptance criteria or repository workflow require it, via
-[`workflow review`](automation.md) with reviewer, scope/version, findings, outcome and
-evidence; it allocates `reviews/review_NN.md` and aligns review state. A file or passing tests do
-not establish acceptance. Keep earlier cycles. Agreement stays in spec/planning. Fixes use task
-notes, and correction tasks for terminal work; a correction that invalidates acceptance reopens it
-as `pending`.
+review only when the user, acceptance criteria or repository workflow require it, via [`workflow
+review`](automation.md) with reviewer, scope/version, findings, outcome and evidence; it allocates
+`reviews/review_NN.md` and aligns review state. A file or passing tests do not establish acceptance.
+Keep earlier cycles. Agreement stays in spec/planning. Fixes use task notes, and correction tasks
+for terminal work; a correction that invalidates acceptance reopens it as `pending`.
 
 ## Checkpoints
 

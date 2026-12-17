@@ -160,18 +160,21 @@ def test_default_instruction_payload_budget() -> None:
     (still below 2442), 2710 to 2780 and 2950 to 3010; the procedure lives in lightweight.md, which
     no scenario loads. At 0.48.0 commands.md gained the recorded-name root (4 words): SKILL.md +
     commands.md measures 1497 words, inside the 1500 ceiling, so no ceiling here moved.
+    In sprint 2026-12-16-001 the project skill was trimmed (SKILL.md 156 to 139 lines,
+    report-execution.md folded into report-design.md) and every ceiling fell to its new
+    measurement: 930 to 910, 1500 to 1490, 2441 to 2430, 2780 to 2770 and 3020 to 3010.
     """
-    check_budget("SKILL.md", counted(["SKILL"]), 930)
-    check_budget("SKILL.md + commands.md", counted(CORE), 1500)
+    check_budget("SKILL.md", counted(["SKILL"]), 910)
+    check_budget("SKILL.md + commands.md", counted(CORE), 1490)
     chain = (*CORE, "automation")
     check_budget("chain", counted(chain), CHAIN_CEILING)
     assert CHAIN_CEILING < 2442
-    ceilings = {"automation-context": 2780, "automation-execution": 3020}
+    ceilings = {"automation-context": 2770, "automation-execution": 3010}
     for reference, ceiling in ceilings.items():
         check_budget(f"chain + {reference}.md", counted((*chain, reference)), ceiling)
 
 SKILL_DIR = REPO_ROOT / "plugins/research/skills/project"
-CHAIN_CEILING = 2441
+CHAIN_CEILING = 2430
 CORE = ("SKILL", "commands")
 ALIGNMENT = ("durable-context", "writing-rules", "grill", "planning-review", "memory-operations", "automation",
              "goldfish-review")
@@ -231,14 +234,14 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # material-change-after-resume 8980 to 8550, closure 6260 to 5720. T05 then added 26 words to grill.md and
 # goldfish-review.md and raised four ceilings by 16 to 30 words.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7270),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 6530),
-    "resume": ((*CORE, *RESUME), 4910),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 7960),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7260),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 6520),
+    "resume": ((*CORE, *RESUME), 4900),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 7940),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8570),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8550),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
-                 "worktrees", "pull-requests", "goldfish-review"), 5720),
+                 "worktrees", "pull-requests", "goldfish-review"), 5710),
 }
 BASELINE = {
     "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843,
@@ -274,7 +277,6 @@ CONDITIONAL = {
     "records-layout": "only for the workspace records layout, doctor and migrate --layout",
     "refusals": "only when a coordinator or automated-mode refusal needs its next step",
     "report-design": "only when a report is requested",
-    "report-execution": "only when an execution report is requested",
     "report-html": "only when an HTML report is requested",
     "review-risk": (
         "only when review risk, fallback, amendments or options are set or changed, "

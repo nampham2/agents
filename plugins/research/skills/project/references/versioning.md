@@ -4,9 +4,8 @@ Read this before proposing a base, recording an alpha line, moving a base or rec
 `workflow <project-dir> worktree` records each step.
 
 A repository project with target `release` (or policy 1) closes with a release record or an
-exemption (see Close); other targets owe neither. An alpha line is
-optional: record one only for a build that differs from the release (test deploy, plugin refresh,
-experiment).
+exemption (see Close); other targets owe neither. An alpha line is optional: record one only for a
+build that differs from the release (test deploy, plugin refresh, experiment).
 
 ## Pick a base
 

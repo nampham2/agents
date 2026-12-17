@@ -54,12 +54,11 @@ Where a gate needs the user's words, send `{"standing": "<opt-in id>"}` and no `
 The tool checks that lightweight is on and the opt-in is unchanged. It stores `source`
 `standing:<id>`. Never write a `standing:` source yourself: the tool refuses it. A standing
 confirmation in `settings` cannot change options: turning lightweight on needs a new `opt_in_text`.
-Under standing consent you approve a gate command only when it is a `gate-discover` command, or
-the command already approved under its id, plus safe extra arguments (R-GATE6; weakening
-options are refused), and you waive no gate except `no-repository` (R-GATE5). This check
-guards only an agent that does not edit the repository.
-`local_only` exemptions cannot occur at policy 7. The tool refuses a new `local_only` exemption at
-policy 2 and above.
+Under standing consent you approve a gate command only when it is a `gate-discover` command, or the
+command already approved under its id, plus safe extra arguments (R-GATE6; weakening options are
+refused), and you waive no gate except `no-repository` (R-GATE5). This check guards only an agent
+that does not edit the repository. `local_only` exemptions cannot occur at policy 7. The tool
+refuses a new `local_only` exemption at policy 2 and above.
 
 ## Before the project
 

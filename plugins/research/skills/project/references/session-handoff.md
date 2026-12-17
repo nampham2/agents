@@ -48,10 +48,9 @@ the authorization both exist.
 ## Prepare and yield
 
 1. Finish a small in-flight operation or preserve partial outputs and the next step.
-2. Settle launched workers and commands: observe completion, or stop and confirm termination,
-   before transferring write scope. Check `execution_active`; a missing handle or stale heartbeat
-   does not prove termination. Active legacy ownership needs
-   [legacy-executor.md](legacy-executor.md).
+2. Settle launched workers and commands: observe completion, or stop and confirm termination, before
+   transferring write scope. Check `execution_active`; a missing handle or stale heartbeat does not
+   prove termination. Active legacy ownership needs [legacy-executor.md](legacy-executor.md).
 3. Save owning records and evidence first. During alignment save drafts and open questions;
    invent no agreement. Preserve consequential superseded claims in owning records.
 4. Run `context <project-dir> --validate`; resolve errors or name the blocker. A `handoff_banner`

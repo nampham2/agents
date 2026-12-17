@@ -4,9 +4,9 @@ The required requirements-alignment procedure, run before planning review and re
 review reopens a requirement.
 
 Interview the user until the goal is shared rather than assumed, then move on to planning review.
-The subject need not be code, and vagueness is no reason to postpone. If the thing can already be
-specified precisely, use zero question rounds, summarize it and obtain explicit confirmation. Do
-not skip alignment or manufacture questions.
+The subject need not be code, and vagueness is no reason to postpone. If it can already be specified
+precisely, use zero question rounds, summarize it and obtain explicit confirmation. Do not skip
+alignment or manufacture questions.
 
 ## Precedence and trust
 
@@ -21,9 +21,9 @@ not skip alignment or manufacture questions.
 
 ## The design tree
 
-Model the subject as a tree of decisions. The
-**frontier** is every decision whose prerequisites are settled: the questions you can ask without
-guessing an unheard answer. A **round** is one frontier, asked in full.
+Model the subject as a tree of decisions. The **frontier** is every decision whose prerequisites are
+settled: the questions you can ask without guessing an unheard answer. A **round** is one frontier,
+asked in full.
 
 A question that depends on another open question belongs to a later round. When an answer
 invalidates a sibling question already asked, say so and reopen that branch next round.
@@ -40,8 +40,7 @@ their source, so a wrong one can be corrected. Do not block a round on one unres
 questions downstream of it wait.
 
 Some questions are **ungrillable**: the user needs something to react to ("how should this feel?").
-Name the question, propose the smallest
-throwaway thing that would answer it, and move on.
+Name the question, propose the smallest throwaway thing that would answer it, and move on.
 
 ## Asking a round
 
@@ -66,12 +65,12 @@ For open-ended questions, ask in plain text:
 ➡️ <your recommended answer>
 ```
 
-Number questions and keep the recommendation out of the question
-body. When it argues against the question as worded, say so. Ask one question at a time only if the
-user asks for that rhythm, then keep it for the session.
+Number questions and keep the recommendation out of the question body. When it argues against the
+question as worded, say so. Ask one question at a time only if the user asks for that rhythm, then
+keep it for the session.
 
-Rounds end when the tree is walked, with no cap. A very long session usually means the scope is
-too large: say so, propose splitting it, and grill the pieces.
+Rounds end when the tree is walked, with no cap. A very long session usually means the scope is too
+large: say so, propose splitting it, and grill the pieces.
 
 ## Reaching consensus
 
@@ -106,15 +105,14 @@ planning agreement gate.
 
 Save each answered round and the remaining questions per [durable-context.md](durable-context.md)
 before waiting for a reply, recording partial answers as partial. On resume, reconcile the
-continuation note with the current specification and recent decisions before repeating any
-question.
+continuation note with the current specification and recent decisions before repeating any question.
 
 - Read the specification and `briefing.md` if present. A briefing records requirements, verified
   facts with sources, corrected assumptions and missing background; use its supported facts and
   start from its `## Open questions for grill`. A fact the interview contradicts is corrected out
   loud and recorded as a dated decision in `spec.md`; the briefing is not yours to rewrite.
 - Write the consensus into `spec.md` under `## Current specification` as exactly these seven `###`
-  sections; `research-validate` warns for each missing one, so the names are a contract:
+  sections (`research-validate` warns for each missing one):
 
   ```markdown
   ### Objective and audience

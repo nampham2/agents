@@ -24,9 +24,8 @@ May.
 - Run `gate-run`, `verify` and the acceptance checks through `record-evidence`. Mark a task
   `DONE` after acceptance or, in lightweight, after recording a `task-accept` decision, which no
   gate checks.
-- For a target with a merge request, commit and push at the end of each code task.
-  Record the CI read as `record-evidence` of `gh pr checks`, because `workflow wait` needs a
-  `BLOCKED` task.
+- For a target with a merge request, commit and push at the end of each code task. Record the CI
+  read as `record-evidence` of `gh pr checks`, because `workflow wait` needs a `BLOCKED` task.
 - At each `task finish`, record `gh pr checks` (or `glab ci status`) with `record-evidence`. Then
   start the next ready task; do not wait for CI. Only the merge waits for green CI. A red run adds
   a fix task.

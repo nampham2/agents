@@ -1,7 +1,7 @@
 # Tags and follow-up projects
 
-Read this when you create a project, change its tags or close it. Every new project has 1 to 5 tags.
-The dashboard shows them and filters by them.
+Read this when you create a project, change its tags or close it. Every new project has 1 to 5
+tags; the dashboard shows and filters by them.
 
 ## What a tag is
 
@@ -34,13 +34,13 @@ refuse a tag that is still not in that form, a duplicate and a sixth tag. They n
      --working-directory <target> --tag <tag> --tag <tag>
    ```
 
-   A title is one line and cannot contain `<!--`. Creation strips the title first, so a trailing
-   newline is dropped. `update` refuses a title with any line break, trailing ones included, and
-   `research-validate` reports one in a v3 or v4 `project.json`. A bad title that gets into
-   `project.json` by hand makes every state command refuse the project, naming the title, and
-   blocks migration of a v1 or v2 project. Fix it in `project.json` (or the v1 plan heading) by
-   hand. `init <root> ... --tag <tag>` takes the same flag. With 0 tags, more than 5, a duplicate
-   or a bad tag the command prints `init created nothing` and writes nothing.
+   A title is one line and cannot contain `<!--`; creation strips a trailing newline. `update`
+   refuses a title with any line break, and `research-validate` reports one in a v3 or v4
+   `project.json`. A bad title that gets into `project.json` by hand makes every state command
+   refuse the project, naming the title, and blocks migration of a v1 or v2 project; fix it by hand
+   in `project.json` (or the v1 plan heading). `init <root> ... --tag <tag>` takes the same flag.
+   With 0 tags, more than 5, a duplicate or a bad tag the command prints `init created nothing`
+   and writes nothing.
 
 ## Change tags later
 
@@ -58,9 +58,8 @@ starts with `tag refused:` and writes nothing. The causes are:
 - a tag already present, a tag not present, a sixth tag, or removing the last tag;
 - a stored `tags` field that is not a valid list (fix `project.json` by hand).
 
-Projects from before tags have none. They stay valid and show as untagged; `tag add` gives them
-their first tag. Nothing adds tags to them automatically. `update` and `reconcile` refuse a `tags`
-patch: `tag` is the only way to change them.
+Projects from before tags stay valid and show as untagged; `tag add` gives one its first tag.
+`update` and `reconcile` refuse a `tags` patch: `tag` is the only way to change them.
 
 ## Reading tags
 
@@ -76,11 +75,10 @@ user agrees or declines. You never start work in it: it stays in `ALIGNING` unti
 
 Write a `## Follow-up` section in the reflection: one bullet for each piece of work, risk or open
 question that the project leaves behind, and why it matters. Do not list work that is done. A bullet
-starts with `-`, `*`, `+`, or a number followed by `.` or `)`, at the start of the line. It may
-wrap onto the next line, and an indented line or a nested bullet joins the bullet above. A marker
-alone at the start of a line is skipped. A section with text and no bullet gives a warning, and a
-section with no bullets gives no items. The section is never stored as a lesson, whatever its title
-says.
+starts with `-`, `*`, `+`, or a number followed by `.` or `)`, at the start of the line. It may wrap
+onto the next line, and an indented line or a nested bullet joins the bullet above. A marker alone
+at the start of a line is skipped. A section with text and no bullet gives a warning, and a section
+with no bullets gives no items. The section is never stored as a lesson, whatever its title says.
 
 Bullets inside a fenced block are not items. A fence may start up to three spaces in, or be
 indented under a bullet to that bullet's text. These cases are limits:
@@ -155,15 +153,14 @@ agreement word for word in a fenced block in the decision history. `briefing.md`
 line `Follow-up of: <source-id>` and lists each carried item under `Open questions for grill`, which
 the requirements interview reads first. Nothing in the source changes.
 
-The check for an existing follow-up reads `predecessor` and that first line. It runs under a lock
-for this source that lives in the workspace root (`.follow-up-<source-id>.lock`), so two commands
-for one source cannot both pass and nothing is written into the finished project. A crashed run can
-leave that directory: it makes later follow-ups of that source wait for `--lock-timeout` seconds and
-then refuse; clear it with `research-project unlock <that directory>`, which removes it only when
-its owner is gone. The check is best effort otherwise: it cannot see a project whose `project.json`
-is unreadable (the command warns with a count), a briefing or a reflection it cannot read is a
-warning, and a briefing someone edited no longer carries the marker. A path that holds no
-`project.json` is refused before any lock is taken.
+The check for an existing follow-up reads `predecessor` and that first line, under a lock in the
+workspace root (`.follow-up-<source-id>.lock`), so two commands for one source cannot both pass.
+A crashed run can leave that directory: later follow-ups of the source wait `--lock-timeout`
+seconds and then refuse; clear it with `research-project unlock <that directory>`, which removes it
+only when its owner is gone. The check is best effort otherwise: it cannot see a project whose
+`project.json` is unreadable (the command warns with a count), an unreadable briefing or reflection
+is a warning, and an edited briefing may lose the marker. A path with no `project.json` is refused
+before any lock is taken.
 
 Two failures can come after the project exists. A failure to release the lock says `the follow-up
 project <path> was created, but then: ...` and repeats the warnings. A failed index rebuild keeps

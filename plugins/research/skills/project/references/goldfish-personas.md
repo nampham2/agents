@@ -2,9 +2,8 @@
 Adapted from the reviewer personas of the Elephant-Goldfish Model plugin,
 https://github.com/google/elephant-goldfish-model, Copyright 2026 Google LLC, licensed under the
 Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Changed: five personas rewritten
-for this plugin's targets (spec, planning, design, diff), a shared output format with severities
-and evidence rules, and no dependency on the EGM skills, document standards or file layout.
--->
+for this plugin's targets (spec, planning, design, diff), a shared output format with severities and
+evidence rules, and no dependency on the EGM skills, document standards or file layout. -->
 
 # Goldfish reviewer prompts
 

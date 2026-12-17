@@ -49,11 +49,10 @@ reply did not cover a step.
    ```
 
    `workflow <project-dir> worktree -` stores the head as `base_commit` and repoints
-   `working_directory`; use absolute paths after. Repeat with
-   `"role":"additional"` per further repository (no repoint); `"name":"<slug>"` there roots that
-   repository's outputs; only that role takes one.
-   `"kind":"existing"` records a target already a linked worktree; `"kind":"none"` records
-   a non-repository target once.
+   `working_directory`; use absolute paths after. Repeat with `"role":"additional"` per further
+   repository (no repoint); `"name":"<slug>"` there roots that repository's outputs; only that role
+   takes one. `"kind":"existing"` records a target already a linked worktree; `"kind":"none"`
+   records a non-repository target once.
 5. After the first real commit: `git push -u origin <branch>`, then `gh pr create
    --draft` (GitHub) or `glab mr create --draft` (GitLab). Read the host from `git remote get-url
    origin`; if unknown or logged out, stop and ask. List the branch's MRs before a retry.
@@ -61,8 +60,7 @@ reply did not cover a step.
    `number`. A repository with no remote records `"exempt":"no_remote"` instead. A project never
    pushed uses target `local`, which needs no MR; only policy 0 and 1 projects still record
    `"exempt":"local_only"` (with the user's words), and a legacy `local_only` entry stays valid;
-   replaces_exemption replaces it.
-   A non-repository target needs neither.
+   replaces_exemption replaces it. A non-repository target needs neither.
 7. Record an alpha line only for a test or experiment build, and the version decision before
    closing ([versioning.md](versioning.md)).
 

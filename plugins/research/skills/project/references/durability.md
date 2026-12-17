@@ -2,13 +2,12 @@
 
 Read this when resume or context reports `effect_intents`, `crash_loop`, `waits`,
 `silent_minutes` or `durability_warnings`, when a lock is busy, before an external or destructive
-effect, or before waiving a Goldfish round. None of these records adds a `project.json` field, so
-older launchers still read the project.
+effect, or before waiving a Goldfish round. None of these records adds a `project.json` field.
 
 ## Effect intents
 
-Record an intent just before an external or destructive effect. If the session dies in between, the
-next session then knows the effect may have run:
+Record an intent just before an external or destructive effect, so a session that dies in between
+leaves a record that the effect may have run:
 
 ```json
 {"id":"t05-push-intent","expected_revision":N,"task":"T05","operation":"intent",
@@ -24,15 +23,15 @@ Send it to `workflow <project-dir> effect -`. Afterwards, clear it with `resolve
 
 `outcome` is `done`, `not-done` or `unknown`. Intents are optional; nothing enforces them.
 
-`resolve` is the normal path. A receipt clears an intent only when its `value` equals the key, so
-this works only when you chose a key that is already a valid receipt value, such as
-`commit:<sha>` or the URL you expect. A key like the example above is cleared only by `resolve`. An
-intent whose key equals an existing receipt value on the task is refused.
+`resolve` is the normal path. A receipt clears an intent only when its `value` equals the key (a
+key that is already a valid receipt value, such as `commit:<sha>` or the expected URL); a key like
+the example above is cleared only by `resolve`. An intent whose key equals an existing receipt value
+on the task is refused.
 
-When resume lists an unresolved intent (and `move_detail` says `effect may have happened`), check
-the destination before retrying: the effect may have happened. Then resolve with what you found.
-Intents work only on tasks with an external or destructive effect. A second intent with the same
-open key, or a resolve without an intent, is refused.
+When resume lists an unresolved intent (`move_detail` says `effect may have happened`), check the
+destination before retrying, then resolve with what you found. Intents work only on tasks with an
+external or destructive effect. A second intent with the same open key, or a resolve without an
+intent, is refused.
 
 Use the handoff `effects` field for the narrative ("pushed; PR not yet opened"). Use an intent for
 the one command whose outcome a crash would leave unknown.
@@ -50,9 +49,9 @@ At 3, resume stops with `stop_reason: blocked` and names each looping task with 
 packets, failed calls and status writers (`update`, `reconcile`, `cancel`, `maintenance`) do not
 count as resumes or as progress.
 
-A long task that compacts three times without recording anything stops too; that is expected. To
-recover, record real progress (a finding or evidence), or check that the task is not looping and run
-`task block` then `task start`. Either one resets the count.
+A long task that compacts three times without recording anything stops too. To recover, record real
+progress (a finding or evidence), or check the task is not looping and run `task block` then `task
+start`; either resets the count.
 
 ## Locks
 
@@ -91,7 +90,7 @@ Manual cases need a person to check:
 ## Silent workers
 
 Each `unresolved_workers` entry shows `silent_minutes` once its latest event is more than 30
-minutes old. Workers write no records, so the silence measures your observations: record a
+minutes old. Workers write no records, so silence measures your observations: record a
 `worker-event` with `event: observed` while a worker runs, and check the host before treating a
 silent worker as gone. At policy 4 a held attempt is listed with its `attempt_id` and a
 `reason` (`failed` or `no terminal event`); record `stopped` once the host confirms it is gone.
@@ -117,10 +116,9 @@ A damaged `research-worker` line (not JSON, a missing field, an unknown event, a
 `counter` without `attempt_id`, a counter that is not an integer, or cut short) is skipped with a
 warning that names its line and cause, and `resume` lists the task first as `damaged notes`. Every
 worker event for that task, `stopped` included, refuses until you repair the line in the notes by
-hand: no command edits worker lines, and a skipped line could hide the attempt it names. A task
-record whose `block_generation` or `assignment_counter` is not an integer is repaired by hand in
-`project.json` the same way; the tools refuse to stamp from it. Example: `intent`, then
-`launched`, then `failed`, then `stopped`, then a new `intent`.
+hand (no command edits worker lines). A task record whose `block_generation` or `assignment_counter`
+is not an integer is repaired by hand in `project.json` the same way. Example sequence: `intent`,
+`launched`, `failed`, `stopped`, then a new `intent`.
 
 ## Waits
 
@@ -155,5 +153,4 @@ The default stays a fresh round.
 ## What the counts rely on
 
 Crash loops and waits are read from `invocations.jsonl`, which the launcher appends after each
-command. A failed append is silent, so a missing line can hide a wait or miss a resume. Treat the
-counts as a safety net, not as proof.
+command. A failed append is silent and can hide a wait or miss a resume: a safety net, not proof.

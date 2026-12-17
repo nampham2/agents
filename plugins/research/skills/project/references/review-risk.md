@@ -4,9 +4,8 @@ Policy 3+ projects only, except the stage rules for policies 0 to 2 below. `work
 settings` is the one writer of `review_risk`, `review_fallback` and `options`. It needs the user's
 `confirmation` (`source`, `response` quoting their words) and records one dated decision line. In
 lightweight mode the standing form `{"standing": "<opt-in id>"}` replaces the words, for turning
-lightweight on only ([lightweight.md](lightweight.md)).
-`null` unsets a field; `options` merge per key. Change a value only on the user's words, in any
-status but `DONE` and `CANCELLED`.
+lightweight on only ([lightweight.md](lightweight.md)). `null` unsets a field; `options` merge per
+key. Change a value only on the user's words, in any status but `DONE` and `CANCELLED`.
 
 ## Review risk
 
