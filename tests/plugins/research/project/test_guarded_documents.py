@@ -40,7 +40,7 @@ def token(project: Path, name: str) -> str:
     return journal.snapshot(journal.document_path(project, name))[1]
 
 
-def request(project: Path, identity: str, tokens: dict[str, Any], **fields: Any) -> dict[str, Any]:
+def request(project: Path, identity: str, tokens: dict[str, Any] | str, **fields: Any) -> dict[str, Any]:
     return {"id": identity, "expected_revision": _load_state(project)["revision"], "tokens": tokens, **fields}
 
 
@@ -258,3 +258,73 @@ def test_a_replay_notes_its_documents_on_the_invocation_line(project: Path) -> N
         if raw.strip()
     ]
     assert line["replayed_documents"] == ["spec"]
+
+
+# --- the session token handle (T12, card g4WPiSSO) ------------------------------------------------
+
+
+def handle(project: Path) -> str:
+    """Record the current tokens under a handle, as a context call does."""
+    from workspace_session import document_tokens, record_token_handle
+
+    return record_token_handle(project, document_tokens(project))
+
+
+def test_a_token_handle_expands_to_the_current_tokens(project: Path) -> None:
+    """A request may name a handle instead of a per-document token map."""
+    text = "# Spec\n\nWritten through a handle.\n"
+    identity = handle(project)
+    result = journal.run_operation(
+        project, "test", request(project, "handle-ok", identity), builder({"spec": text})
+    )
+    assert result["saved"] == ["spec"]
+    assert (project / "spec.md").read_text(encoding="utf-8") == text
+
+
+def test_a_token_handle_is_invalidated_when_a_named_document_changes(project: Path) -> None:
+    """After an edit the handle is stale: the refusal names the document and one refresh command."""
+    identity = handle(project)
+    write(project, "spec", "# Spec\n\nEdited after the handle was recorded.\n")
+    with pytest.raises(journal.OperationError) as refused:
+        journal.run_operation(
+            project, "test", request(project, "handle-stale", identity), builder({"spec": "# Spec\n\nNew.\n"})
+        )
+    message = str(refused.value)
+    assert "spec" in message and "changed" in message
+    assert message.count("research-project context") == 1
+
+
+def test_a_handle_is_scoped_to_the_session_that_recorded_it(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("PI_SESSION_ID", "session-a")
+    identity = handle(project)
+    monkeypatch.setenv("PI_SESSION_ID", "session-b")
+    with pytest.raises(journal.OperationError, match="another session"):
+        journal.run_operation(
+            project, "test", request(project, "handle-foreign", identity), builder({"spec": "# Spec\n\nX.\n"})
+        )
+
+
+@pytest.mark.parametrize("identity", ["not-a-handle", "th-000000000000"])
+def test_an_unusable_handle_is_refused(project: Path, identity: str) -> None:
+    """A malformed name and a well-formed one that names nothing give the same refusal."""
+    with pytest.raises(journal.OperationError, match="token handle"):
+        journal.run_operation(
+            project, "test", request(project, "handle-missing", identity), builder({"spec": "# Spec\n\nX.\n"})
+        )
+
+
+def test_a_handle_is_recorded_once_per_token_map(project: Path) -> None:
+    assert handle(project) == handle(project)
+
+
+def test_a_damaged_handle_record_is_refused(project: Path) -> None:
+    from workspace_session import resolve_token_handle, token_handle_path
+
+    path = token_handle_path(project, "th-000000000001")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lib.atomic_write_json(path, {"handle": "th-000000000001", "tokens": []})
+    with pytest.raises(lib.WorkspaceError, match="token handle"):
+        resolve_token_handle(project, "th-000000000001")

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable
@@ -19,10 +21,13 @@ from workspace_lib import (
     MODE_PROJECT_FIELDS,
     SETTINGS_FIELDS,
     TASK_DURABLE_FIELDS,
+    WorkspaceConflict,
     WorkspaceError,
+    atomic_write_json,
     automated_enabled,
     commit_state,
     coordinator_enabled,
+    delivery_rules,
     document_sha256,
     load_json,
     modes_enabled,
@@ -57,6 +62,13 @@ def _load_state(project_dir: Path) -> dict[str, Any]:
 # The documents a guarded write names in its `tokens` field. Their tokens are whole-document SHA-256
 # values, so a write guard needs no external hashing command to be answered.
 TOKEN_DOCUMENTS = ("spec", "planning", "architecture", "reflection", "handoff", "memory-staging")
+# The policy that hands out a token handle, and the store of the handles it recorded: one JSON file per
+# handle under the project's `.operations/`, beside the journals and never read as one (its name is not
+# an operation ID). A handle names hashes already in the project, so it is not a secret; it lives for
+# the session that recorded it and stops resolving the moment one of its documents changes.
+TOKEN_HANDLE_POLICY = 8
+TOKEN_HANDLE_NAME = re.compile(r"^th-[0-9a-f]{12}$")
+TOKEN_HANDLE_DIR = ".operations/handles"
 
 
 def document_token_path(project_dir: Path, name: str) -> Path:
@@ -87,6 +99,80 @@ def document_tokens(project_dir: Path) -> dict[str, str]:
     for path in sorted((project_dir / "tasks").glob("*.md")):
         tokens[f"tasks/{path.stem}"] = document_sha256(read_text(path, preserve_newlines=True))
     return tokens
+
+
+def _session_identity() -> dict[str, str] | None:
+    """The agent session this process runs in, from the host adapter, or None outside a host."""
+    from workspace_context import session_observation  # function-local: it imports this module
+
+    return session_observation()
+
+
+def _session_key(observation: dict[str, str] | None) -> str:
+    return "local" if observation is None else f"{observation['host']}:{observation['id']}"
+
+
+def token_handle_path(project_dir: Path, handle: str) -> Path:
+    """Resolve a handle name inside the project's handle store; a name is never a path."""
+    if not isinstance(handle, str) or TOKEN_HANDLE_NAME.fullmatch(handle) is None:
+        raise WorkspaceError(
+            f"unknown token handle {handle!r}; run 'research-project context {project_dir}' for a fresh one"
+        )
+    return project_dir / TOKEN_HANDLE_DIR / f"{handle}.json"
+
+
+def record_token_handle(project_dir: Path, tokens: dict[str, str]) -> str:
+    """Record the current tokens under a session-scoped handle and return the handle.
+
+    The handle is derived from the session and the token map, so reading the same documents twice
+    reuses one file and any changed document yields a different handle. It names hashes already in
+    the project; it never replaces the write guard's own before-hash comparison.
+    """
+    observation = _session_identity()
+    digest = hashlib.sha256(
+        json.dumps({"session": _session_key(observation), "tokens": tokens}, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    handle = "th-" + digest[:12]
+    path = token_handle_path(project_dir, handle)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(
+            path, {"handle": handle, "session": observation, "tokens": tokens, "recorded": now_iso()}
+        )
+    return handle
+
+
+def resolve_token_handle(project_dir: Path, handle: str) -> dict[str, str]:
+    """Expand a recorded handle to the tokens it names; refuse once a named document changed.
+
+    The handle is a convenience at the guarded-write entry, not a guard of its own: the journal
+    still compares each document's before-hash with the document.
+    """
+    path = token_handle_path(project_dir, handle)
+    record = load_json(path) if path.exists() else None
+    if not isinstance(record, dict) or not isinstance(record.get("tokens"), dict):
+        raise WorkspaceError(
+            f"unknown token handle {handle!r}; run 'research-project context {project_dir}' for a fresh one"
+        )
+    recorded_session = record.get("session")
+    observation = _session_identity()
+    if (
+        isinstance(recorded_session, dict)
+        and observation is not None
+        and _session_key(recorded_session) != _session_key(observation)
+    ):
+        raise WorkspaceConflict(
+            f"token handle {handle!r} belongs to another session; "
+            f"run 'research-project context {project_dir}' in this session"
+        )
+    current = document_tokens(project_dir)
+    for name, token in record["tokens"].items():
+        if current.get(name, "missing") != token:
+            raise WorkspaceConflict(
+                f"token handle {handle!r} is stale: {name} changed since it was recorded; "
+                f"run 'research-project context {project_dir}' for fresh tokens and a new handle"
+            )
+    return record["tokens"]
 
 
 def _worker_context(
@@ -231,6 +317,7 @@ def _resume_context(project_dir: Path, state: dict[str, Any], *, limit: int) -> 
     ]
     spec_path = project_dir / "spec.md"
     spec = _current_spec(read_text(spec_path) if spec_path.exists() else "")
+    tokens = document_tokens(project_dir)
     result: dict[str, Any] = {
         "project": state["project"],
         "title": state["title"][:200],
@@ -239,7 +326,7 @@ def _resume_context(project_dir: Path, state: dict[str, Any], *, limit: int) -> 
         "schema_version": state["schema_version"],
         "working_directory": state["working_directory"],
         # The one producer of the map: the view projects it unchanged, adding no token and dropping none.
-        "tokens": document_tokens(project_dir),
+        "tokens": tokens,
         "task_counts": dict(Counter(t["status"] for t in tasks)),
         "tasks": summaries,
         "omitted_active_tasks": max(0, len(active) - limit),
@@ -256,6 +343,8 @@ def _resume_context(project_dir: Path, state: dict[str, Any], *, limit: int) -> 
     candidates = _context_memory_candidates(project_dir, state, spec)
     if candidates is not None:
         result["memory_candidates"] = candidates
+    if delivery_rules(state).policy >= TOKEN_HANDLE_POLICY:
+        result["token_handle"] = record_token_handle(project_dir, tokens)
     hint = _closure_hint(state)
     if hint is not None:
         result["closure_hint"] = hint

@@ -14,6 +14,8 @@ attested-finish note; a `FAILED` one never finishes the task.
 actual host observations. Resume surfaces the latest unresolved observation per handle; neither an
 intent record nor a missing handle proves no worker exists.
 
+At policy 8, coordinator mode records `intent` at start and `completed` at finish.
+
 Policy 4 needs `attempt_id` after `intent` ([durability.md](durability.md)). An assessor of an
 automated decision (policy 6) records no worker event; the finish gate is in [modes.md](modes.md).
 

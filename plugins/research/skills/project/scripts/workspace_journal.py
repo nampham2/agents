@@ -24,7 +24,7 @@ from workspace_lib import (
     planning_path,
     read_text,
 )
-from workspace_session import _load_state, prepare_update, retitle_documents
+from workspace_session import _load_state, prepare_update, resolve_token_handle, retitle_documents
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -416,6 +416,19 @@ def _unchanged_documents(project: Path, journal: dict[str, Any]) -> bool:
     return True
 
 
+def _expand_token_handle(project: Path, request: dict[str, Any]) -> dict[str, Any]:
+    """Expand a `tokens` value that names a recorded handle to the tokens it names.
+
+    A mapping passes through unchanged. The handle resolves only while every document it names
+    still holds its recorded hash, so an edit invalidates it before its tokens reach the guard;
+    the journal's own before-hash comparison then runs unchanged.
+    """
+    tokens = request.get("tokens")
+    if not isinstance(tokens, str):
+        return request
+    return {**request, "tokens": resolve_token_handle(project, tokens)}
+
+
 def _prepare_operation(
     project: Path,
     action: str,
@@ -428,6 +441,7 @@ def _prepare_operation(
     after_guards: AfterGuards | None,
 ) -> dict[str, Any]:
     """Preflight a new operation, run its post-guard hook, and journal it before any document is written."""
+    request = _expand_token_handle(project, request)
     state = _load_state(project)
     ensure_writable(state)
     expected = request.get("expected_revision")

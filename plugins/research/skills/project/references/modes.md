@@ -14,8 +14,8 @@ task. A fresh worker executes every task except the exempt ones, the design task
 corrections included ([task-workers.md](task-workers.md)).
 
 Each task: `task start`; `context --worker --task Tn` ([task-workers.md](task-workers.md));
-`worker-event` `intent` ([automation-execution.md](automation-execution.md)); start the worker;
-record `completed`; run the acceptance checks; the replan step; `task finish`.
+start the worker; run the acceptance checks; the replan step; `task finish`. Policy 8 records
+the worker events; below it, use `worker-event`.
 
 `task finish` refuses a non-exempt task unless its notes hold, for the current assignment, a
 worker attempt whose latest event is `completed` and no attempt still open (latest event neither
@@ -57,7 +57,7 @@ Ask one prompt: whether to turn the mode on, and for standing words on two thing
 
 Record the answer with `workflow settings`: `options` `{"automated": true}` or `false` and a
 `confirmation` quoting the reply. A decline stores `automated: false` and ends the offer;
-`options: null` re-arms it. The user can turn it on later or off at any time. A task created after
+`options: null` re-arms it. The user can turn it on or off at any time. A task created after
 the opt-in, a replacement too, stops for authorization if it is an external or destructive task.
 
 ## What still stops for the user

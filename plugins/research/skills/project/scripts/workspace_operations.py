@@ -870,6 +870,90 @@ def _group_by_output(message: str) -> str:
     return "\n".join(lines)
 
 
+# The policy that lets the tool write a task's worker events itself (T12, card g4WPiSSO): it knows the
+# dispatch and the finish, so the coordinator no longer records them by hand. Below it the manual
+# `worker-event` calls stay required, which is why the gate and the docs still name them.
+TOOL_WORKER_EVENT_POLICY = 8
+TOOL_WORKER_HANDLE = "tool"
+
+
+def _tool_events_enabled(state: dict[str, Any]) -> bool:
+    """Whether this project has the tool-written worker events: policy 8 in coordinator mode."""
+    return delivery_rules(state).policy >= TOOL_WORKER_EVENT_POLICY and coordinator_enabled(state)
+
+
+def _open_worker_attempts(project_dir: Path, state: dict[str, Any], task_id: str) -> list[dict[str, Any]]:
+    """The task's worker attempts whose latest event is not terminal, in file order."""
+    _, found, _ = workspace_durability.task_attempts(project_dir, state, task_id)
+    return [line for line in found.values() if line["event"] not in workspace_durability.HELD_FREE_EVENTS]
+
+
+def _tool_worker_request(
+    project_dir: Path, state: dict[str, Any], task: dict[str, Any], event: str, operation_id: str,
+    attempt_id: str | None = None,
+) -> dict[str, Any]:
+    """The `worker-event` request for one event the tool records, in the shape its schema validates."""
+    outputs = [
+        f"{item.get('root')}:{item.get('path')}" for item in task.get("outputs", []) if isinstance(item, dict)
+    ]
+    notes = f"tasks/{task['id']}"
+    return {
+        "id": operation_id,
+        "expected_revision": state["revision"],
+        "tokens": {notes: document_tokens(project_dir).get(notes, "missing")},
+        "task": task["id"],
+        "handle": TOOL_WORKER_HANDLE,
+        "event": event,
+        "scope": "; ".join(outputs)[:300] or f"task {task['id']}",
+        "observation": f"task {task['id']} {event} recorded by the tool",
+        "assignment_revision": state["revision"],
+        **({"attempt_id": attempt_id} if attempt_id is not None else {}),
+    }
+
+
+def _run_worker_event(project_dir: Path, request: dict[str, Any]) -> dict[str, Any]:
+    from workspace_workflows import workflow  # function-local: it imports this module
+
+    return workflow(project_dir, "worker-event", request)
+
+
+def record_dispatch_event(project_dir: Path, task_id: str, result: dict[str, Any]) -> None:
+    """At policy 8, record the worker `intent` that a task start dispatches.
+
+    The task is already started, so a refused event write must not turn the start into an error: it
+    is saved on the result, and the finish gate still names what is missing.
+    """
+    state = _load_state(project_dir)
+    if not _tool_events_enabled(state) or _open_worker_attempts(project_dir, state, task_id):
+        return
+    task = _task(state, task_id)
+    request = _tool_worker_request(
+        project_dir, state, task, "intent", f"tool-intent-{task_id.lower()}-{task['assignment_counter']}"
+    )
+    try:
+        outcome = _run_worker_event(project_dir, request)
+    except WorkspaceError as error:
+        result["worker_event_error"] = str(error)
+        return
+    result["worker_event"] = {"event": "intent", "attempt_id": outcome.get("attempt_id")}
+
+
+def record_finish_event(project_dir: Path, task_id: str) -> None:
+    """At policy 8, record `completed` on the open attempt before the finish gate reads it."""
+    state = _load_state(project_dir)
+    if not _tool_events_enabled(state):
+        return
+    open_attempts = _open_worker_attempts(project_dir, state, task_id)
+    if not open_attempts:
+        return
+    attempt_id = open_attempts[-1]["attempt_id"]
+    request = _tool_worker_request(
+        project_dir, state, _task(state, task_id), "completed",
+        f"tool-completed-{task_id.lower()}-{attempt_id.lower()}", attempt_id,
+    )
+    _run_worker_event(project_dir, request)
+
+
 def finish_and_checkpoint(
     project_dir: Path,
     task_id: str,
@@ -891,6 +975,7 @@ def finish_and_checkpoint(
     revision, so the revision in the result still fits the next `task start`.
     """
     project_dir = project_dir.resolve()
+    record_finish_event(project_dir, task_id)
     try:
         result = task_operation(
             project_dir, "finish", task_id, expected_revision=expected_revision,
