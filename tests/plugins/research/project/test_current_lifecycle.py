@@ -41,7 +41,7 @@ TASK = {
 }
 
 
-# The lifecycle owes a design round before its code task runs and a diff round before the worktree closes.
+# At policy 8 the default path owes no design round (only the diff round before the worktree closes).
 CODE_TASK = {
     **TASK, "effect": {"kind": "local_write", "description": "write the module"},
     "outputs": [{"root": "target", "path": "src/app.py", "required": True}],
@@ -123,20 +123,6 @@ def state_of(project: Path) -> dict[str, Any]:
 
 # Coordinator mode (policy 6) finishes a task only on a completed worker attempt and with a replan statement.
 REPLAN = ("--replan", "none", "--replan-reason", "the remaining plan still fits")
-
-
-def worker_completed(cli: Cli, project: Path, task_id: str) -> None:
-    """Record a fresh worker's intent and its completion through the launcher, as a coordinator does."""
-    attempt: dict[str, Any] = {}
-    for event in ("intent", "completed"):
-        notes = project / "tasks" / f"{task_id}.md"
-        completed = cli.ok("workflow", project, "worker-event", "-", stdin=json.dumps({
-            "id": f"worker-{task_id.lower()}-{event}", "expected_revision": state_of(project)["revision"],
-            "tokens": {f"tasks/{task_id}": snapshot(notes)[1]}, "task": task_id, "handle": "worker-1",
-            "event": event, "scope": "the task's write scope", "observation": f"the worker reported {event}",
-            "assignment_revision": state_of(project)["revision"], **attempt,
-        }))
-        attempt = {"attempt_id": json.loads(completed.stdout)["attempt_id"]} if event == "intent" else attempt
 
 
 def review(cli: Cli, project: Path, target: str, identity: str, **fields: Any) -> None:
@@ -251,12 +237,10 @@ def run_lifecycle(
 
     (project / "artifacts").mkdir(exist_ok=True)
     (project / "artifacts" / "architecture.md").write_text(DESIGN, encoding="utf-8")
-    start = ("task", project, "start", "T01")
-    unreviewed = step("start-without-design-round", cli.run(
-        *start, "--expected-revision", state_of(project)["revision"]), refused=True)
-    assert "goldfish gate 'design'" in unreviewed.stderr and state_of(project)["tasks"][0]["status"] == "TODO"
-    review(cli, project, "design", "design-1")
-    step("start", cli.run(*start, "--expected-revision", state_of(project)["revision"]), refused=False)
+    # Policy 8: the design round is off the default path, and the tool writes the worker intent at start.
+    started = json.loads(step("start", cli.run(
+        "task", project, "start", "T01", "--expected-revision", state_of(project)["revision"]), refused=False).stdout)
+    assert started["worker_event"]["event"] == "intent"
     (worktree / "src").mkdir()
     (worktree / "src" / "app.py").write_text("print('ok')\n", encoding="utf-8")
 
@@ -274,7 +258,7 @@ def run_lifecycle(
     passing = json.loads(step("passing-check", cli.run(
         "record-evidence", project, "--task", "T01", "--json", "--", sys.executable, "-c", "pass"),
         refused=False).stdout)
-    worker_completed(cli, project, "T01")
+    # Policy 8: the tool writes the worker `completed` event at finish, so no worker-event call is needed.
     step("finish", cli.run("task", project, "finish", "T01", "--evidence", passing["record_id"], *REPLAN,
                            "--expected-revision", state_of(project)["revision"]), refused=False)
 
@@ -306,7 +290,7 @@ def run_lifecycle(
 def test_a_current_project_runs_from_init_to_a_validated_close(tmp_path: Path, surface: str) -> None:
     steps = run_lifecycle(tmp_path, Cli(surface))
     assert [name for name, refused in steps if refused] == [
-        "plan-before-alignment", "confirm-without-round", "plan-with-stale-agreement", "start-without-design-round",
+        "plan-before-alignment", "confirm-without-round", "plan-with-stale-agreement",
         "failing-check", "update-done-on-failed-record", "close-with-undecided-worktree", "keep-without-diff-round",
     ]
 
@@ -315,7 +299,7 @@ def test_a_current_project_runs_from_init_to_a_validated_close(tmp_path: Path, s
 def test_both_launcher_surfaces_agree_step_for_step(tmp_path: Path) -> None:
     outcomes = [run_lifecycle(tmp_path / label, Cli(surface)) for label, surface in zip("ab", SURFACES, strict=True)]
     assert outcomes[0] == outcomes[1]
-    assert len(outcomes[0]) == 26, "a shortened run would agree trivially"
+    assert len(outcomes[0]) == 25, "a shortened run would agree trivially"
 
 
 @pytest.mark.usefixtures("production_constants")
@@ -323,14 +307,14 @@ def test_a_reviewable_pr_completes_at_closure_with_the_merge_deferred(tmp_path: 
     """Target pr: a host pull request, a closure diff round, and no merge, release or alpha record owed."""
     steps = run_lifecycle(tmp_path, InProcessCli(), target="pr", real_pull_request=True)
     assert [name for name, refused in steps if refused] == [
-        "plan-before-alignment", "confirm-without-round", "plan-with-stale-agreement", "start-without-design-round",
+        "plan-before-alignment", "confirm-without-round", "plan-with-stale-agreement",
         "failing-check", "update-done-on-failed-record", "close-with-undecided-worktree", "keep-without-diff-round",
     ]
-    assert len(steps) == 25
+    assert len(steps) == 24
     project = next(path for path in (tmp_path / "workspace").iterdir() if (path / "project.json").is_file())
     state = state_of(project)
     kept = state["worktrees"][0]
-    assert state["status"] == "DONE" and state["delivery_target"] == "pr" and state["policy_version"] == 7
+    assert state["status"] == "DONE" and state["delivery_target"] == "pr" and state["policy_version"] == 8
     assert "pull_request" in kept and "merge" not in kept and "version_line" not in kept
 
 
@@ -397,7 +381,6 @@ def run_research(tmp_path: Path, cli: Cli) -> dict[str, Any]:
     assert started["worktree"]["warnings"] == [], "a research project gets no worktree warning"
     passing = json.loads(cli.ok(
         "record-evidence", project, "--task", "T01", "--json", "--", sys.executable, "-c", "pass").stdout)
-    worker_completed(cli, project, "T01")
     cli.ok("task", project, "finish", "T01", "--evidence", passing["record_id"], *REPLAN,
            "--expected-revision", state_of(project)["revision"])
     (project / "reflection.md").write_text(REFLECTION, encoding="utf-8")

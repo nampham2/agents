@@ -152,7 +152,7 @@ def alignment(project: Path) -> dict[str, Any]:
 def test_a_small_implementation_closes_under_the_lighter_rules(tmp_path: Path) -> None:
     seen = run_light(tmp_path, InProcessCli())
     state = seen["state"]
-    assert state["status"] == "DONE" and state["policy_version"] == 7 and state["review_risk"] == "low"
+    assert state["status"] == "DONE" and state["policy_version"] == 8 and state["review_risk"] == "low"
     assert state["review_fallback"] == STANDING
     assert seen["design_outcome"] == "accepted", "a fixed Major at low risk does not force a re-audit"
     assert seen["amendments"] and seen["amendments"][0]["kind"] == "editorial"

@@ -583,14 +583,14 @@ def needs_merge(entry: object) -> bool:
 # the durable task fields (policy 4), the packet reference fields (policy 5), the mode options `coordinator`
 # and `automated` (policy 6), and `mode` in place of `automated` (policy 7). The test suite moves it to None
 # because it also moves the date cutoffs, so its projects would otherwise need a delivery target to leave ALIGNING.
-NEW_PROJECT_POLICY: "int | None" = 7
+NEW_PROJECT_POLICY: "int | None" = 8
 # Whether a new project starts with the gate profile on: `allocate_project` writes `gates` as enabled, with no
 # approved commands, so a code task cannot finish until commands are approved or waived. Read from the environment
 # at import (any value but `0` is true) so a suite that creates projects through a subprocess can opt out as well
 # as one that monkeypatches the constant in process.
 NEW_PROJECT_GATES = os.environ.get("RESEARCH_NEW_PROJECT_GATES") != "0"
 DELIVERY_TARGETS = ("research", "local", "pr", "merged", "release")
-POLICY_VERSIONS = (0, 1, 2, 3, 4, 5, 6, 7)
+POLICY_VERSIONS = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 # The values of `options.mode`, the one string option (policy 7).
 MODES = ("normal", "lightweight")
 DEFAULT_OPTIONS: "dict[str, bool | str]" = {
