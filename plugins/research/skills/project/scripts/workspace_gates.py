@@ -20,17 +20,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Iterator
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
 import workspace_observe as observe
-from workspace_checks import verify
 from workspace_documents import append_record
 from workspace_fields import GATE_NO_REPOSITORY, GATE_REQUIRED_KINDS, GATE_WAIVER_KINDS
 from workspace_journal import list_input, object_input, schema_input, string_input
@@ -47,6 +48,7 @@ from workspace_lib import (
     is_code_task,
     load_json,
     now_iso,
+    record_evidence_result,
     recorded_root_paths,
     task_worktree_span,
 )
@@ -2259,6 +2261,182 @@ def commands_sha256(commands: list[dict[str, Any]]) -> str:
     return hashlib.sha256(json.dumps(commands, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+# The cache of passing full runs, under `.operations/`: one entry per key, the key a hash of the tree, the
+# approved command set and the tool version. It holds no output of its own, only the name and hash of a record
+# already in `observability/`, so a cached result is always a record the project can re-read and validate.
+GATE_CACHE = "gates-cache.json"
+
+
+def _tool_version() -> str:
+    """The version of the running plugin, from its manifest; a stable identity for the gate code."""
+    from workspace_invocations import plugin_version  # function-local: keeps this module's imports flat
+
+    return plugin_version()
+
+
+def _cache_key(tree: str, commands: list[dict[str, Any]]) -> str:
+    """The cache key: the tree, the approved command set and the tool version, hashed together."""
+    parts = [tree, commands_sha256(commands), _tool_version()]
+    return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
+
+
+def _load_cache(project: Path) -> dict[str, Any]:
+    """The stored cache entries; a missing or unreadable file is an empty cache."""
+    try:
+        data = json.loads((project / ".operations" / GATE_CACHE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _cache_entry(project: Path, key: str) -> "dict[str, Any] | None":
+    entry = _load_cache(project).get(key)
+    return entry if isinstance(entry, dict) else None
+
+
+def _store_cache(
+    project: Path,
+    commands: list[dict[str, Any]],
+    tree: str,
+    task_id: str,
+    run: str,
+    digest: str,
+    failures: list[str],
+    scope: str,
+) -> None:
+    """Store a passing full run under its key; a failure, or a run that was not full, writes nothing."""
+    if failures or scope != "full":
+        return
+    key = _cache_key(tree, commands)
+    with DirectoryLock(project / ".operations" / "gates-cache.lock"):
+        cache = _load_cache(project)
+        cache[key] = {
+            "task": task_id,
+            "run": run,
+            "record": f"{OBSERVABILITY}/{task_id}.json",
+            "record_sha256": digest,
+        }
+        atomic_write_json(project / ".operations" / GATE_CACHE, cache)
+
+
+def _journal_attempts(project: Path, run: str) -> list[dict[str, Any]]:
+    """The attempts of a run journal, in command order; empty when it cannot be read."""
+    try:
+        journal = json.loads((project / ".operations" / f"{run}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    attempts = journal.get("attempts") if isinstance(journal, dict) else None
+    return [item for item in attempts if isinstance(item, dict)] if isinstance(attempts, list) else []
+
+
+def _record_from_entry(project: Path, entry: dict[str, Any]) -> "dict[str, Any] | None":
+    """The record a cache entry names, read only when its bytes still hash to the stored digest."""
+    name, expected = entry.get("record"), entry.get("record_sha256")
+    if not isinstance(name, str) or not isinstance(expected, str):
+        return None
+    try:
+        data = (project / name).read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(data).hexdigest() != expected:
+        return None
+    try:
+        record = json.loads(data)
+    except ValueError:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _record_matches(record: dict[str, Any], gates: dict[str, Any], tree: str) -> bool:
+    """Whether a cached record is a passing full run of this tree and approval."""
+    if observe.validate_record(record) or record_scope(record) != "full" or record.get("head_tree") != tree:
+        return False
+    if record.get("failures"):
+        return False
+    return (
+        record.get("commands_sha256") == commands_sha256(gates["commands"])
+        and record.get("base_commit") == gates["base_commit"]
+    )
+
+
+def _backed_attempts(
+    project: Path, record: dict[str, Any], commands: list[dict[str, Any]]
+) -> "list[dict[str, Any]] | None":
+    """The run journal's attempts when they still back a passing record, else None."""
+    attempts = _journal_attempts(project, str(record.get("run")))
+    if len(attempts) != len(commands) or any(
+        not _gate_outcome(command, attempt)[0] for command, attempt in zip(commands, attempts, strict=True)
+    ):
+        return None
+    return attempts
+
+
+def _cached_result(
+    task_id: str,
+    record: dict[str, Any],
+    entry: dict[str, Any],
+    commands: list[dict[str, Any]],
+    attempts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """The run result rebuilt from a cached record and its journal, marked `cached`."""
+    return {
+        "task": task_id,
+        "run": record["run"],
+        "scope": "full",
+        "passed": True,
+        "cached": True,
+        "failures": [],
+        "gates": [{"id": command["id"], "kind": command["kind"], "passed": True} for command in commands],
+        "evidence": [item["result"]["record_id"] for item in attempts if item.get("status") == "recorded"],
+        "tests": record["tests"],
+        "diff_coverage": record["diff_coverage"],
+        "complexity": record["complexity"],
+        "scan": record["scan"],
+        "head_tree": record["head_tree"],
+        "record": entry["record"],
+        "record_sha256": entry["record_sha256"],
+        "exit_code": 0,
+        "output": _ordered_output(commands, attempts),
+    }
+
+
+def _cached_run(
+    project: Path,
+    gates: dict[str, Any],
+    task_id: str,
+    repo: Path,
+    scope: "str | None",
+    commands: list[dict[str, Any]],
+    plan: _ScopePlan,
+) -> "dict[str, Any] | None":
+    """The result of an earlier passing full run of the same task, tree, command set and tool version.
+
+    Only a run asked for as `full` looks in the cache, and only when every command would run full: a
+    `changed` run keeps its selected tests and its own record. An entry belongs to the task that made
+    it: the record's complexity is graded over that task's write scope, so another task never reuses it.
+    """
+    if scope != "full" or any(plan.scopes[command["id"]] != "full" for command in commands):
+        return None
+    tree = head_tree(repo, gates["base_commit"])
+    entry = _cache_entry(project, _cache_key(tree, commands))
+    if entry is None or entry.get("task") != task_id:
+        return None
+    record = _record_from_entry(project, entry)
+    if record is None or not _record_matches(record, gates, tree):
+        return None
+    attempts = _backed_attempts(project, record, commands)
+    if attempts is None:
+        return None
+    append_record(
+        project,
+        "finding",
+        f"head_tree={tree} run={record['run']} record_sha256={entry['record_sha256']}",
+        task_id=task_id,
+        entry_id=record["run"],
+    )
+    return _cached_result(task_id, record, entry, commands, attempts)
+
+
 def _pytest_position(argv: list[str]) -> int:
     for position, item in enumerate(argv):
         if os.path.basename(item) in ("pytest", "py.test") or (
@@ -3037,6 +3215,116 @@ def _gate_checks(
     return checks
 
 
+def _attempt_code(attempt: dict[str, Any]) -> "int | None":
+    """The exit code of a recorded attempt, else None."""
+    result = attempt.get("result")
+    return result.get("exit_code") if attempt.get("status") == "recorded" and isinstance(result, dict) else None
+
+
+def _first_failure(attempts: list[dict[str, Any]]) -> int:
+    """The exit status of the run: the first non-zero in command order, or 0. A command that never
+    launched has no exit code, so it counts as 1."""
+    for attempt in attempts:
+        code = _attempt_code(attempt)
+        if code:
+            return code
+        if code is None:
+            return 1
+    return 0
+
+
+def _ordered_output(
+    commands: list[dict[str, Any]], attempts: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Each command's captured output, in command order however the commands finished."""
+    return [
+        {"id": command["id"], "exit_code": _attempt_code(attempt), "lines": attempt.get("lines", [])}
+        for command, attempt in zip(commands, attempts, strict=True)
+    ]
+
+
+def _parallel_attempt(
+    project: Path,
+    path: Path,
+    journal: dict[str, Any],
+    write_lock: threading.Lock,
+    attempt: dict[str, Any],
+    check: dict[str, Any],
+    coverage_lock: "Path | None",
+) -> dict[str, Any]:
+    """Run one command in this thread, journaling it as `verify` would; return its attempt.
+
+    A tests command takes `coverage_lock` first: pytest-cov writes one `.coverage` data file in the
+    repository, so two at once corrupt it. Its JSON report is still its own file in its scratch directory.
+    """
+
+    def save(observation: "dict[str, Any] | None" = None, **fields: Any) -> None:
+        with write_lock:
+            if observation is not None:
+                attempt.update(observation)
+            attempt.update(fields)
+            atomic_write_json(path, journal)
+
+    lock = DirectoryLock(coverage_lock, timeout=TESTS_TIMEOUT + 60) if coverage_lock else nullcontext()
+    try:
+        with lock:
+            record_evidence_result(
+                project,
+                check.get("task"),
+                check["argv"],
+                timeout=check.get("timeout", 300),
+                cwd=Path(check["cwd"]) if "cwd" in check else None,
+                observe=save,
+            )
+    except WorkspaceError as error:
+        save(error=str(error), status="rejected" if attempt["status"] == "not_started" else attempt["status"])
+    else:
+        save(status="recorded")
+    return attempt
+
+
+def _parallel_checks(
+    project: Path, run: str, commands: list[dict[str, Any]], checks: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Run every command at once, each in its own thread and process, and journal them in command order.
+
+    Each command has its own scratch directory, so its coverage report is its own file, merged by
+    `_measure_tests` only after all of them finish; the tests commands alone take turns, since
+    pytest-cov writes one `.coverage` data file in the repository. The returned attempts are in command
+    order, not completion order, so the verdict never depends on timing.
+    """
+    path = project / ".operations" / f"{run}.json"
+    journal: dict[str, Any] = {
+        "kind": "checks",
+        "id": run,
+        "signature": commands_sha256(commands),
+        "complete": False,
+        "attempts": [{"index": index, "status": "not_started"} for index in range(len(checks))],
+    }
+    atomic_write_json(path, journal)
+    write_lock = threading.Lock()
+    coverage_lock = project / ".operations" / "gates-coverage.lock"
+    with ThreadPoolExecutor(max_workers=max(len(checks), 1)) as pool:
+        futures = [
+            pool.submit(
+                _parallel_attempt,
+                project,
+                path,
+                journal,
+                write_lock,
+                journal["attempts"][index],
+                check,
+                coverage_lock if command["kind"] == "tests" else None,
+            )
+            for index, (command, check) in enumerate(zip(commands, checks, strict=True))
+        ]
+        attempts = [future.result() for future in futures]
+    journal["attempts"] = attempts
+    journal["complete"] = True
+    atomic_write_json(path, journal)
+    return attempts
+
+
 def _record_scope(commands: list[dict[str, Any]], plan: _ScopePlan) -> "tuple[str, list[str]]":
     """The scope of the whole run (`changed` when any command ran `changed`) and the tests it selected."""
     chosen = {
@@ -3072,9 +3360,12 @@ def _run_locked(
     try:
         attempts: list[dict[str, Any]] = []
         plan = _plan_scopes(state, gates, task_id, repo, commands, scope)
+        cached = _cached_run(project, gates, task_id, repo, scope, commands, plan)
+        if cached is not None:
+            return cached
         if commands:
             checks = _gate_checks(commands, plan, scratch, task_id, repo)
-            attempts = verify(project, {"id": run, "checks": checks, "continue_on_failure": True})["attempts"]
+            attempts = _parallel_checks(project, run, commands, checks)
         else:
             atomic_write_json(
                 project / ".operations" / f"{run}.json", {"kind": "scan", "id": run, "complete": True, "attempts": []}
@@ -3165,13 +3456,16 @@ def _run_locked(
         task_id=task_id,
         entry_id=run,
     )
+    _store_cache(project, commands, tree, task_id, run, digest, failures, ran_scope)
     return _with_selection(
         {
             "task": task_id,
             "run": run,
             "scope": ran_scope,
             "passed": not failures,
+            "exit_code": _first_failure(attempts),
             "failures": failures,
+            "output": _ordered_output(commands, attempts),
             "gates": [
                 {"id": command["id"], "kind": command["kind"], "passed": outcomes[index]}
                 for index, command in enumerate(commands)
@@ -3214,8 +3508,10 @@ def _run_status_error(task: dict[str, Any], scope: "str | None") -> "str | None"
 def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float = 5.0) -> dict[str, Any]:
     """`gate-run`: run the approved gates for a RUNNING task, or a full run on a terminal one, and record it.
 
-    It builds one ordinary `verify` request under a fresh id and holds only a per-task lock, never
-    `.project.lock`, while the commands run. The record and the finding it leaves are what the finish gate reads.
+    It runs the approved commands in parallel, each in its own process, and holds only a per-task lock,
+    never `.project.lock`, while they run. A passing full run is cached by tree, command set and tool version;
+    a later full run on the same key returns the cached result. The record and the finding it leaves are what
+    the finish gate reads.
     """
     project = project_dir.resolve()
     schema_input(request, "gate-run")

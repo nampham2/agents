@@ -1867,10 +1867,22 @@ class TestGateRun:
         repo = make_repo(tmp_path, GATE_FILES)
         project = make_project(tmp_path, repo)
         lock = project / ".project.lock"
+        # Commands run in parallel and each evidence entry takes the project lock briefly, so the probe
+        # fails only when the lock is held for its whole window, as a run that held it would.
         probe = {
             "id": "probe",
             "kind": "lint",
-            "argv": [sys.executable, "-c", f"import os, sys; sys.exit(7 if os.path.exists({str(lock)!r}) else 0)"],
+            "argv": [
+                sys.executable,
+                "-c",
+                "import os, sys, time\n"
+                f"lock = {str(lock)!r}\n"
+                "held = 0\n"
+                "for _ in range(50):\n"
+                "    held += 1 if os.path.exists(lock) else 0\n"
+                "    time.sleep(0.01)\n"
+                "sys.exit(7 if held == 50 else 0)\n",
+            ],
         }
         approve(project, [probe, ok_command("types", "types"), {"id": "tests", "kind": "tests", "argv": PYTEST}])
         start(project)
@@ -1930,7 +1942,8 @@ class TestGateRun:
         ]
         assert (project / "observability" / "T01.json").is_file() and "gates-t01-1" in notes(project)
 
-    def test_a_gate_that_cannot_launch_stops_the_batch_and_the_rest_are_not_run(self, tmp_path: Path) -> None:
+    def test_a_gate_that_cannot_launch_fails_the_run_and_the_others_still_run(self, tmp_path: Path) -> None:
+        # Commands run in parallel, so a launch error cannot stop the ones already running.
         repo = make_repo(tmp_path, GATE_FILES)
         project = make_project(tmp_path, repo)
         missing = {"id": "lint", "kind": "lint", "argv": ["definitely-not-installed-tool", "check"]}
@@ -1939,8 +1952,12 @@ class TestGateRun:
         result = run_gates(project)
         assert result["passed"] is False
         assert any(item.startswith("gate-failed: lint") for item in result["failures"])
-        assert any(item.startswith("gate-not-run: types") for item in result["failures"])
-        assert any(item.startswith("gate-not-run: tests") for item in result["failures"])
+        assert [(item["id"], item["passed"]) for item in result["gates"]] == [
+            ("lint", False),
+            ("types", True),
+            ("tests", True),
+        ]
+        assert not any(item.startswith("gate-not-run") for item in result["failures"])
 
     def test_a_tests_command_that_exits_zero_but_ran_nothing_fails(self, tmp_path: Path) -> None:
         repo = make_repo(tmp_path, GATE_FILES)
@@ -3485,6 +3502,17 @@ class TestFinishGate:
         finish(project, record=record)  # the control: restored files finish again
         assert raw_state(project)["tasks"][0]["status"] == "DONE"
 
+    def test_a_journal_attempt_without_a_status_is_reported_as_not_run(self, gated: "tuple[Path, Path]") -> None:
+        project, repo = gated
+        work(repo)
+        result = run_gates(project)
+        journal_path = project / ".operations" / "gates-t01-1.json"
+        journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        journal["attempts"][0] = {"index": 0}  # not an attempt: no status
+        journal_path.write_text(json.dumps(journal), encoding="utf-8")
+        text = refused_text(lambda: finish(project, record=result["evidence"][0]))
+        assert "gate-not-run: lint (lint) did not run" in text
+
     def test_an_unreadable_finding_line_is_gate_not_run(self, gated: "tuple[Path, Path]") -> None:
         project, repo = gated
         work(repo)
@@ -4037,7 +4065,7 @@ class TestEdges:
         start(project)
         work(repo)
         result = run_gates(project)
-        assert result["passed"] is True and result["tests"]["cases"] == 3
+        assert result["passed"] is True and result["tests"]["cases"] == 3, result["failures"]
         assert result["diff_coverage"]["percent"] == 100.0
 
     def test_a_notes_file_without_a_gate_entry_is_not_run(self, gated: "tuple[Path, Path]") -> None:
@@ -5969,3 +5997,153 @@ class TestLauncherPrefersTheWorktreeCopy:
         assert "the worktree copy ran" not in result.stdout
         assert "usage:" in result.stdout
         assert "research-project: using" not in result.stderr
+
+
+# --- the gate cache and parallel commands (T07) ---------------------------------------------------------------
+
+
+class TestGateCache:
+    def full(self, project: Path) -> dict[str, Any]:
+        return workflow(project, "gate-run", {"task": "T01", "scope": "full"})
+
+    def test_a_second_full_run_on_the_same_tree_commands_and_tool_version_is_cached(
+        self, gated: "tuple[Path, Path]"
+    ) -> None:
+        project, repo = gated
+        work(repo)
+        first = self.full(project)
+        assert first["passed"] is True, first["failures"]
+        assert first.get("cached") is not True
+        second = self.full(project)
+        assert second["cached"] is True
+        assert (second["run"], second["record_sha256"]) == (first["run"], first["record_sha256"])
+        assert not (project / ".operations" / "gates-t01-2.json").exists()
+        finish(project, record=second["evidence"][0])
+        assert raw_state(project)["tasks"][0]["status"] == "DONE"
+
+    def test_a_failure_is_never_cached(self, gated: "tuple[Path, Path]") -> None:
+        project, repo = gated
+        work(repo)
+        assert self.full(project)["passed"] is True
+        assert self.full(project)["cached"] is True  # the control: a pass is cached
+        (repo / "app.py").write_text(
+            (repo / "app.py").read_text(encoding="utf-8") + "\n\ndef uncovered():\n    return 1\n",
+            encoding="utf-8",
+        )
+        failed = self.full(project)
+        assert failed["passed"] is False and failed["run"] == "gates-t01-2"
+        again = self.full(project)
+        assert again.get("cached") is not True
+        assert again["run"] == "gates-t01-3"
+
+    def test_a_changed_approval_invalidates_the_cache(self, gated: "tuple[Path, Path]") -> None:
+        project, repo = gated
+        work(repo)
+        assert self.full(project)["passed"] is True
+        assert self.full(project)["cached"] is True  # the control: the same approval is cached
+        approve(project, [{**FULL_SET[0], "argv": [*OK, "--again"]}], "ga2")
+        second = self.full(project)
+        assert second.get("cached") is not True
+        assert second["run"] == "gates-t01-2"
+
+    def test_a_changed_tool_version_invalidates_the_cache(
+        self, gated: "tuple[Path, Path]", monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project, repo = gated
+        work(repo)
+        assert self.full(project)["passed"] is True
+        assert self.full(project)["cached"] is True  # the control: the same tool version is cached
+        monkeypatch.setattr(gates, "_tool_version", lambda: "another version")
+        second = self.full(project)
+        assert second.get("cached") is not True
+        assert second["run"] == "gates-t01-2"
+
+    @pytest.mark.parametrize(
+        "corrupt",
+        [
+            "cache-json",
+            "record-name",
+            "missing-record",
+            "record-hash",
+            "bad-record-json",
+            "malformed-record",
+            "failed-record",
+            "journal-gone",
+        ],
+    )
+    def test_an_entry_that_no_longer_validates_is_not_used(
+        self, gated: "tuple[Path, Path]", corrupt: str
+    ) -> None:
+        project, repo = gated
+        work(repo)
+        assert self.full(project)["passed"] is True
+        cache_file = project / ".operations" / "gates-cache.json"
+        cache = json.loads(cache_file.read_text(encoding="utf-8"))
+        entry = cache[next(iter(cache))]
+        record_path = project / entry["record"]
+        if corrupt == "cache-json":
+            cache_file.write_text("{not json", encoding="utf-8")
+        else:
+            if corrupt == "record-name":
+                entry["record"] = 3
+            elif corrupt == "missing-record":
+                entry["record"] = "observability/missing.json"
+            elif corrupt == "record-hash":
+                entry["record_sha256"] = "0" * 64
+            elif corrupt == "bad-record-json":
+                record_path.write_text("{not json", encoding="utf-8")
+                entry["record_sha256"] = gates.hashlib.sha256(b"{not json").hexdigest()
+            elif corrupt in ("malformed-record", "failed-record"):
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+                if corrupt == "malformed-record":
+                    record = {"run": record["run"]}
+                else:
+                    record["failures"] = ["gate-failed: lint"]
+                record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+                entry["record_sha256"] = gates.hashlib.sha256(record_path.read_bytes()).hexdigest()
+            elif corrupt == "journal-gone":
+                (project / ".operations" / f"{entry['run']}.json").unlink()
+            cache_file.write_text(json.dumps(cache), encoding="utf-8")
+        second = self.full(project)
+        assert second.get("cached") is not True
+
+
+class TestParallelCommands:
+    def test_the_output_is_combined_in_command_order_and_the_first_failure_in_that_order_wins(
+        self, tmp_path: Path
+    ) -> None:
+        repo = make_repo(tmp_path, GATE_FILES)
+        project = make_project(tmp_path, repo)
+        marker = tmp_path / "types-finished"
+        # lint passes only when types already finished: that holds only if the two run at the same time.
+        lint = {
+            "id": "lint",
+            "kind": "lint",
+            "argv": [
+                sys.executable,
+                "-c",
+                "import pathlib, sys, time; time.sleep(0.5); print('lint out'); "
+                f"sys.exit(0 if pathlib.Path({str(marker)!r}).exists() else 9)",
+            ],
+        }
+        types = {
+            "id": "types",
+            "kind": "types",
+            "argv": [
+                sys.executable,
+                "-c",
+                f"import pathlib, time; time.sleep(0.1); pathlib.Path({str(marker)!r}).write_text('x'); "
+                "print('types out'); raise SystemExit(5)",
+            ],
+        }
+        approve(project, [lint, types])
+        waive(project, ["tests"])
+        start(project)
+        result = run_gates(project)
+        # types finishes first and fails; lint finishes last and passes. The first non-zero in command
+        # order is types' 5, not lint's 9 from a run where it went first.
+        assert result["exit_code"] == 5
+        assert [item["id"] for item in result["output"]] == ["lint", "types"]
+        printed = {item["id"]: "\n".join(item["lines"]) for item in result["output"]}
+        assert "lint out" in printed["lint"] and "types out" in printed["types"]
+        assert [(item["id"], item["passed"]) for item in result["gates"]] == [("lint", True), ("types", False)]

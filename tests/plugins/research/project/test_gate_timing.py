@@ -64,9 +64,10 @@ class TestDurations:
         record = json.loads((project / "observability" / "T01.json").read_text(encoding="utf-8"))
         assert gates.observe.validate_record(record) == []
 
-    def test_a_launch_error_on_a_middle_command_leaves_it_and_the_unreached_one_without_a_key(
+    def test_a_launch_error_on_a_middle_command_leaves_only_it_without_a_key(
         self, tmp_path: Path
     ) -> None:
+        # Commands run in parallel, so a launch error does not keep the later ones from running or timing.
         repo = make_repo(tmp_path, GATE_FILES)
         project = make_project(tmp_path, repo)
         missing = {"id": "types", "kind": "types", "argv": ["definitely-not-installed-tool"]}
@@ -74,16 +75,17 @@ class TestDurations:
         start(project)
         run_gates(project)
         durations = durations_of(project)
-        assert durations is not None and set(durations) == {"lint"}
+        assert durations is not None and set(durations) == {"lint", "tests"}
 
-    def test_a_launch_error_on_the_first_of_three_commands_omits_the_field(self, tmp_path: Path) -> None:
+    def test_a_launch_error_on_the_first_command_leaves_the_others_with_a_key(self, tmp_path: Path) -> None:
         repo = make_repo(tmp_path, GATE_FILES)
         project = make_project(tmp_path, repo)
         missing = {"id": "lint", "kind": "lint", "argv": ["definitely-not-installed-tool"]}
         approve(project, [missing, ok_command("types", "types"), {"id": "tests", "kind": "tests", "argv": PYTEST}])
         start(project)
         run_gates(project)
-        assert durations_of(project) is None
+        durations = durations_of(project)
+        assert durations is not None and set(durations) == {"types", "tests"}
         record = json.loads((project / "observability" / "T01.json").read_text(encoding="utf-8"))
         assert gates.observe.validate_record(record) == []
 
@@ -103,7 +105,7 @@ class TestDurations:
         monkeypatch.setattr(lib.subprocess, "run", run)
         run_gates(project)
         durations = durations_of(project)
-        assert durations is not None and set(durations) == {"lint"}
+        assert durations is not None and "lint" in durations
 
     def test_a_run_with_no_approved_command_omits_the_field(self, tmp_path: Path) -> None:
         repo = make_repo(tmp_path, GATE_FILES)
