@@ -1093,6 +1093,8 @@ def _command_update(args: argparse.Namespace) -> int:
     warnings = gate_warnings + verification_order_warnings(state["tasks"]) + reason_reference_warnings(
         before_tasks, state["tasks"], args.project_directory.resolve().parent
     )
+    if state.get("worker_event_error"):
+        warnings.append(f"worker event not recorded: {state['worker_event_error']}")
     if args.json:
         print(json.dumps({
             "operation": "project.update", "project_directory": str(args.project_directory.resolve()),

@@ -66,8 +66,8 @@ TOKEN_DOCUMENTS = ("spec", "planning", "architecture", "reflection", "handoff", 
 # handle under the project's `.operations/`, beside the journals and never read as one (its name is not
 # an operation ID). A handle names hashes already in the project, so it is not a secret; it lives for
 # the session that recorded it and stops resolving the moment one of its documents changes. The store
-# is a cache: recording prunes a handle once it is stale or its session recorded a newer one, and a
-# write that fails (a read-only checkout) just omits the handle.
+# is a cache: recording prunes a handle once it is stale, and a write that fails (a read-only
+# checkout) just omits the handle.
 TOKEN_HANDLE_POLICY = 8
 TOKEN_HANDLE_NAME = re.compile(r"^th-[0-9a-f]{12}$")
 TOKEN_HANDLE_DIR = ".operations/handles"
