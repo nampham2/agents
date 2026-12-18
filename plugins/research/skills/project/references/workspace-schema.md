@@ -508,8 +508,7 @@ Current requirements are maintained in place; decision history is append-only. A
 kind=planning review_id=goldfish_NN proposal_sha256=<64 hex> -->`, where `goldfish_NN` is the
 default (latest passing planning round) and an explicit id wins ([automation.md](automation.md));
 the same line is appended to `planning.md` with the confirmation. A hand-typed `kind: planning` is
-not
-one.
+not one.
 
 `evidence.md` records concise milestone evidence. Entries for commands are written by
 `research-project record-evidence <project-directory> --task <id> -- <command>`, which runs the

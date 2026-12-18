@@ -555,3 +555,19 @@ def test_a_refused_finish_event_does_not_replace_the_finish_gate(
         "--replan", "none", "--replan-reason", "nothing to change",
     ) != 0
     assert "needs a completed worker attempt" in capsys.readouterr().err
+
+
+def test_policy_eight_writes_intent_when_an_update_starts_a_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An update patch that moves a task to RUNNING is a start path: it records the same intent."""
+    from tests.plugins.research.project.test_coordinator_gate import _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    patch = tmp_path / "patch.json"
+    patch.write_text(
+        json.dumps({"status": "EXECUTING", "tasks": [{"id": "T02", "status": "RUNNING"}]}), encoding="utf-8"
+    )
+    assert manage("update", project, str(patch), "--expected-revision", _revision(project)) == 0
+    assert [item["event"] for item in lines(project, "T02")] == ["intent"]

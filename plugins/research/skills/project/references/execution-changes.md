@@ -25,10 +25,9 @@ workers and commands that may write affected outputs or consume invalidated inpu
 [task-workers.md](task-workers.md) to settle native workers and
 [legacy-executor.md](legacy-executor.md) for legacy executor ownership. Observe completion or
 request a stop and confirm termination before replacing assignments or taking over files. Retain
-partial
-outputs and actual results for assessment; completion under the old assignment is not acceptance
-under the new one. Unknown ownership blocks conflicting work; unaffected work continues only when
-its inputs, outputs and decisions are independent.
+partial outputs and actual results for assessment; completion under the old assignment is not
+acceptance under the new one. Unknown ownership blocks conflicting work; unaffected work continues
+only when its inputs, outputs and decisions are independent.
 
 As soon as guarded writes are available, append a dated decision recording the feedback, its source
 and qualifications, what it supersedes and what is undecided. Give a consequential change a short

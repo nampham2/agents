@@ -145,23 +145,23 @@ def record_token_handle(project_dir: Path, tokens: dict[str, str]) -> str | None
             )
         except OSError:
             return None
-    _prune_token_handles(path, observation, tokens)
+    _prune_token_handles(path, tokens)
     return handle
 
 
-def _prune_token_handles(path: Path, observation: dict[str, str] | None, tokens: dict[str, str]) -> None:
-    """Drop the handles this one supersedes: a stale one, or an older one of the same session."""
+def _prune_token_handles(path: Path, tokens: dict[str, str]) -> None:
+    """Drop the stale handles: one whose documents changed can never resolve again."""
     for other in path.parent.glob("th-*.json"):
         if other == path:
             continue
         try:
             record = load_json(other)
-        except (OSError, ValueError):
+        except (OSError, ValueError, WorkspaceError):
+            # A damaged or vanished cache file must not break the read it was meant to speed up.
             continue
         if not isinstance(record, dict) or not isinstance(record.get("tokens"), dict):
             continue
-        stale = any(tokens.get(name, "missing") != token for name, token in record["tokens"].items())
-        if stale or record.get("session") == observation:
+        if any(tokens.get(name, "missing") != token for name, token in record["tokens"].items()):
             try:
                 other.unlink()
             except OSError:
@@ -1036,7 +1036,8 @@ def update_project_data(
     state carries the re-rendered documents' tokens under `title_documents`.
     """
     project_dir = project_dir.resolve()
-    state = prepare_update(_load_state(project_dir), patch, warnings=warnings)
+    before = _load_state(project_dir)
+    state = prepare_update(before, patch, warnings=warnings)
     changed: dict[str, str] = {}
 
     def retitle(current: dict[str, Any]) -> None:
@@ -1048,6 +1049,20 @@ def update_project_data(
     )
     if "title" in patch:
         committed["title_documents"] = changed
+    # A patch that starts a task is a start path too: at policy 8 it gets the same dispatch event
+    # as `task start`, so the finish gate finds the attempt it expects.
+    started = [
+        task["id"] for task in committed["tasks"]
+        if task.get("status") == "RUNNING"
+        and next(
+            (old for old in before["tasks"] if old.get("id") == task.get("id")), {"status": None}
+        ).get("status") != "RUNNING"
+    ]
+    if started:
+        from workspace_operations import record_dispatch_event  # function-local: it imports this module
+
+        for task_id in started:
+            record_dispatch_event(project_dir, task_id, committed)
     return committed
 
 

@@ -419,7 +419,10 @@ def _pinned_advisory(state: "dict[str, Any]", current: Round) -> "list[str]":
 def _combined_target_refusal(state: "dict[str, Any]", target: str) -> "str | None":
     """Why a spec round is refused at policy 8: the combined round is keyed to planning."""
     if _combined_policy(state) and target == "spec":
-        return "at policy 8 one combined round reviews spec and planning; open it for target 'planning'"
+        return (
+            f"at policy {COMBINED_POLICY} and later one combined round reviews spec and planning; "
+            "open it for target 'planning'"
+        )
     return None
 
 
@@ -791,6 +794,9 @@ def amend_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]
     target = _choice(request.get("target"), TARGETS, "target")
     if target not in LIGHT_TARGETS:
         raise WorkspaceError("amend applies to spec and planning only; a design or diff change needs a round")
+    combined_refusal = _combined_target_refusal(state, target)
+    if combined_refusal is not None:
+        raise WorkspaceError(combined_refusal)
     kind = _choice(request.get("kind"), AMEND_KINDS, "kind")
     reason = string_input(request.get("reason"), "reason")
     version = version_for(project, state, target, None, None)
@@ -947,7 +953,7 @@ def round_errors(
     """
     series = [item for item in round_documents(project) if item.key == (series_target or target, worktree)]
     head = f"goldfish gate '{target}'"
-    shown = f"{SUBJECT[target]} version {version[:12]}"
+    shown = f"{SUBJECT[target]} version {_short_version(version)}"
     if not series:
         return [
             f"{head}: no round covers {shown}; run a round (references/goldfish-review.md) "
@@ -961,10 +967,19 @@ def round_errors(
         ]
     if latest.resolved != version:
         return [
-            f"{head}: the latest round ({latest.number:02d}) covers version {str(latest.resolved)[:12]}, but "
-            f"{SUBJECT[target]} is now {version[:12]}; run a new round or record a waiver"
+            f"{head}: the latest round ({latest.number:02d}) covers version "
+            f"{_short_version(str(latest.resolved))}, but {SUBJECT[target]} is now "
+            f"{_short_version(version)}; run a new round or record a waiver"
         ]
     return []
+
+
+def _short_version(version: str) -> str:
+    """A version for a message: a combined pair shows both halves, so a changed half is visible."""
+    parts = str(version).split(":")
+    if len(parts) == 2:
+        return f"{parts[0][:8]}:{parts[1][:8]}"
+    return str(version)[:12]
 
 
 def _latest_passing(rounds: "list[Round]", target: str) -> "Round | None":

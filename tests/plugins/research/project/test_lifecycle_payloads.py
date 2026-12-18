@@ -169,8 +169,9 @@ def test_default_instruction_payload_budget() -> None:
 
     The whole instruction tree then has its own budget (card RZqH3Bc3): every document under the
     skill, SKILL.md included, at most 42,000 words in total, and each reference at most 1,500
-    except the exempt ones (workspace-schema.md 6,000, memory-architecture.md 4,000, and gates.md
-    3,000), at the ceilings artifacts/architecture.md section 10 records. The operator raised the
+    except the exempt ones (workspace-schema.md 6,000, memory-architecture.md 4,000, gates.md
+    3,000, and refusals.md 2,100, whose table the mode-doc tests parse row by row), at the ceilings
+    artifacts/architecture.md section 10 records. The operator raised the
     total from 30,000 to 42,000 by decision. gates.md is capped at 3,000 because the gate command
     catalogue cannot lose its rule rows without breaking refusal texts and tests; every other
     per-file ceiling is unchanged.
