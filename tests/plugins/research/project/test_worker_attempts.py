@@ -589,3 +589,35 @@ def test_a_refused_dispatch_event_on_update_is_printed_as_a_warning(
     )
     assert manage("update", project, str(patch), "--expected-revision", _revision(project)) == 0
     assert "worker event not recorded" in capsys.readouterr().err
+
+
+def test_a_refused_finish_event_is_reported_on_the_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The finish succeeds on a completed attempt and still reports a refused event write."""
+    import workspace_operations
+
+    from tests.plugins.research.project.test_coordinator_gate import _evidence, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    event(project, "completed", "completed-1", task="T02", attempt_id="T02-1-1")
+    record = _evidence(project, "T02")
+    monkeypatch.setattr(workspace_operations, "record_finish_event", lambda *a, **k: "the event store is locked")
+    result = workspace_operations.finish_and_checkpoint(
+        project, "T02", expected_revision=_revision(project), evidence_record_ids=[record],
+        replan="none", replan_reason="nothing to change",
+    )
+    assert result["worker_event_error"] == "the event store is locked"
+
+
+def test_a_spec_waiver_is_refused_at_policy_eight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The combined round is keyed to planning, so a spec waiver is refused there too."""
+    from workspace_goldfish import waive_round
+
+    project = policy_eight(tmp_path, monkeypatch)
+    with pytest.raises(WorkspaceError, match="one combined round reviews spec and planning"):
+        waive_round(project, _load_state(project), {"operation": "waive", "target": "spec", "reason": "no fresh agent"})
