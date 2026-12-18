@@ -1,6 +1,6 @@
 # Goldfish review
 
-A Goldfish is a fresh agent with no history: it reads one target, writes nothing; self-review never
+A Goldfish is a fresh agent: it reads one target, writes nothing; self-review never
 counts.
 
 Each gate needs a current round: `spec` before the requirements confirmation, `planning` before
@@ -25,8 +25,8 @@ unchanged; below 8, one round per target.
 6. `operation: close` with `tokens` `{"reviews/goldfish_NN": token}`, `reports`, `findings`, and a
    `confirmation` for contested or escalated Blockers/Majors. A fixed Blocker (spec, planning) or
    Blocker/Major (design, diff) gives `reaudit-required`; reopening closes `accepted-residual`
-   (needs `confirmation`) if the re-audit reports one. A pinned `commit` round needs an `artifact`
-   for fixed Blockers/Majors.
+   (needs `confirmation`) if the re-audit reports one. A pinned `commit` round's fixed
+   Blockers/Majors need an `artifact`: the reviewed commit counts.
 7. No fresh agent: `operation: waive` with `reason` and `confirmation`; waive or close first;
    editorial edits add `reuses` ([durability.md](durability.md)). Risk `low`: one reviewer.
 8. Lightweight rules: [lightweight.md](lightweight.md).

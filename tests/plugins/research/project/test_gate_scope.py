@@ -7,6 +7,7 @@ whose fixtures this file reuses.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -751,12 +752,50 @@ def seven(project: Path) -> "dict[str, Any]":
     return policy(_load_state(project), 7)
 
 
+def removed(project: Path) -> "dict[str, Any]":
+    """The policy-7 state after every recorded worktree is removed."""
+    state = seven(project)
+    state["worktrees"] = [{**entry, "status": "removed"} for entry in state["worktrees"]]
+    return state
+
+
 class TestFullRunErrors:
     def test_a_passing_full_run_on_the_current_tree_satisfies_the_rule(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         project, _ = finished_project(tmp_path, monkeypatch)
         assert gates.full_run_errors(project, seven(project)) == []
+
+    def test_a_removed_worktree_still_reads_the_recorded_head_tree(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project, _ = finished_project(tmp_path, monkeypatch)
+        assert gates.full_run_errors(project, removed(project)) == []
+
+    def test_a_removed_worktree_without_a_full_record_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project, _ = finished_project(tmp_path, monkeypatch, final="changed")
+        assert len(gates.full_run_errors(project, removed(project))) == 1
+
+    def test_a_removed_worktree_with_a_changed_approval_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project, _ = finished_project(tmp_path, monkeypatch)
+        state = removed(project)
+        state["gates"] = {**state["gates"], "base_commit": "0" * 40}
+        assert len(gates.full_run_errors(project, state)) == 1
+
+    def test_a_removed_worktree_with_a_finding_that_disagrees_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project, _ = finished_project(tmp_path, monkeypatch)
+        notes = project / "tasks" / "T01.md"
+        notes.write_text(
+            re.sub(r"head_tree=[0-9a-f]{64}", "head_tree=" + "0" * 64, notes.read_text(encoding="utf-8")),
+            encoding="utf-8",
+        )
+        assert len(gates.full_run_errors(project, removed(project))) == 1
 
     def test_a_change_after_the_full_run_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         project, repo = finished_project(tmp_path, monkeypatch)

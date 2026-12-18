@@ -3277,50 +3277,81 @@ def _latest_finding(project: Path, task_id: str) -> "tuple[int, re.Match[str] | 
     return int(last.group(1)), FINDING.search(text[last.end() : end])
 
 
-def _run_problems(project: Path, task_id: str, gates: dict[str, Any], repo: Path) -> list[str]:
-    """Why the newest recorded run of `task_id` does not satisfy the gates; empty when it does."""
-    number, line = _latest_finding(project, task_id)
-    if number == 0:
-        return [f"gate-not-run: no gate run is recorded for {task_id}; {REMEDY}"]
-    if line is None:
-        return [f"gate-not-run: the finding gates-{task_id.lower()}-{number} cannot be read; {REMEDY}"]
-    run = line.group("run")
+def gate_remedy(task_id: str) -> str:
+    """The exact command that records a passing full run of `task_id`, and the step after it."""
+    return (
+        "start the task, run `research-project workflow <project-dir> gate-run -` with "
+        f'{{"task": "{task_id}", "scope": "full"}}, then finish'
+    )
+
+
+def _record_problems(
+    project: Path, task_id: str, gates: dict[str, Any], run: str, line: "re.Match[str]",
+) -> "tuple[list[str], dict[str, Any] | None]":
+    """Why the record of `run` cannot be trusted, and the record when it can."""
+    remedy = gate_remedy(task_id)
     path = project / OBSERVABILITY / f"{task_id}.json"
     try:
         data = path.read_bytes()
     except OSError:
-        return [f"gate-not-run: the record {OBSERVABILITY}/{task_id}.json is missing; {REMEDY}"]
+        return [f"gate-not-run: the record {OBSERVABILITY}/{task_id}.json is missing; {remedy}"], None
     if hashlib.sha256(data).hexdigest() != line.group("record"):
-        return [f"gate-failed: the record changed since the run {run}; {REMEDY}"]
+        return [f"gate-failed: the record changed since the run {run}; {remedy}"], None
     try:
         record = json.loads(data)
     except ValueError:
         record = None
     malformed = observe.validate_record(record)
     if malformed or not isinstance(record, dict):
-        return [f"gate-failed: the record is malformed ({malformed[0]}); {REMEDY}"]
+        return [f"gate-failed: the record is malformed ({malformed[0]}); {remedy}"], None
     if record["run"] != run or record["task"] != task_id:
-        return [f"gates-stale: the record belongs to run {record['run']}, not {run}; {REMEDY}"]
+        return [f"gates-stale: the record belongs to run {record['run']}, not {run}; {remedy}"], None
     if record["commands_sha256"] != commands_sha256(gates["commands"]) or record["base_commit"] != gates["base_commit"]:
-        return [f"gates-stale: the approved commands or the base changed since run {run}; {REMEDY}"]
-    problems = _journal_problems(project, run, gates["commands"])
+        return [f"gates-stale: the approved commands or the base changed since run {run}; {remedy}"], None
+    return [], record
+
+
+def _tree_problems(
+    project: Path, task_id: str, gates: dict[str, Any], repo: Path, run: str, line: "re.Match[str]",
+    record: dict[str, Any],
+) -> list[str]:
+    """Why the record of `run` no longer describes this tree; empty when it does."""
+    remedy = gate_remedy(task_id)
+    problems = _journal_problems(project, run, gates["commands"], task_id)
     if problems:
         return problems
     if record["failures"]:
         return list(record["failures"])
     if head_tree(repo, gates["base_commit"]) != line.group("tree") or record["head_tree"] != line.group("tree"):
-        return [f"gates-stale: the tree changed since run {run}; {REMEDY}"]
+        return [f"gates-stale: the tree changed since run {run}; {remedy}"]
     return []
 
 
-def _journal_problems(project: Path, run: str, commands: list[dict[str, Any]]) -> list[str]:
+def _run_problems(project: Path, task_id: str, gates: dict[str, Any], repo: Path) -> list[str]:
+    """Why the newest recorded run of `task_id` does not satisfy the gates; empty when it does."""
+    number, line = _latest_finding(project, task_id)
+    if number == 0:
+        return [f"gate-not-run: no gate run is recorded for {task_id}; {gate_remedy(task_id)}"]
+    if line is None:
+        return [
+            f"gate-not-run: the finding gates-{task_id.lower()}-{number} cannot be read; {gate_remedy(task_id)}"
+        ]
+    run = line.group("run")
+    problems, record = _record_problems(project, task_id, gates, run, line)
+    if problems or record is None:
+        return problems
+    return _tree_problems(project, task_id, gates, repo, run, line, record)
+
+
+def _journal_problems(project: Path, run: str, commands: list[dict[str, Any]], task_id: str) -> list[str]:
+    remedy = gate_remedy(task_id)
     path = project / ".operations" / f"{run}.json"
     if not path.is_file():
-        return [f"gate-not-run: the run journal {run} is missing; {REMEDY}"]
+        return [f"gate-not-run: the run journal {run} is missing; {remedy}"]
     try:
         journal = load_json(path)
     except (OSError, WorkspaceError, ValueError):
-        return [f"gate-failed: the run journal {run} cannot be read; {REMEDY}"]
+        return [f"gate-failed: the run journal {run} cannot be read; {remedy}"]
     attempts = journal.get("attempts")
     if (
         not isinstance(attempts, list)
@@ -3329,7 +3360,7 @@ def _journal_problems(project: Path, run: str, commands: list[dict[str, Any]]) -
     ):
         count = len(attempts) if isinstance(attempts, list) else 0
         return [
-            f"gate-failed: the run journal holds {count} attempt(s) for {len(commands)} approved command(s); {REMEDY}"
+            f"gate-failed: the run journal holds {count} attempt(s) for {len(commands)} approved command(s); {remedy}"
         ]
     messages = []
     for command, attempt in zip(commands, attempts, strict=True):
@@ -3490,10 +3521,30 @@ FULL_RUN_NEEDED = (
 )
 
 
+def _recorded_full_run(project: Path, task_id: str, gates: dict[str, Any]) -> bool:
+    """Whether the newest record of `task_id` is a passing full run that still matches the approval.
+
+    Read when the worktree is removed: no checkout is left to hash, so the record's own `head_tree`, which
+    the run finding also carries, stands for the tree.
+    """
+    record, _ = _record_of(project, task_id)
+    if record is None or record_scope(record) != "full" or record["failures"]:
+        return False
+    if record["commands_sha256"] != commands_sha256(gates["commands"]) or record["base_commit"] != gates["base_commit"]:
+        return False
+    number, line = _latest_finding(project, task_id)
+    if number == 0 or line is None or record["head_tree"] != line.group("tree"):
+        return False
+    return not _journal_problems(project, record["run"], gates["commands"], task_id)
+
+
 def _has_full_run(project: Path, state: dict[str, Any], gates: dict[str, Any], task: dict[str, Any]) -> bool:
     """Whether the newest run of `task` passes on the current tree, matches the approval and ran `full`."""
     problems, repo = _setup_problems(state, gates, task)
-    if problems or repo is None or _run_problems(project, task["id"], gates, repo):
+    if repo is None:
+        only_missing_repository = len(problems) == 1 and problems[0].startswith("gates-no-repository:")
+        return only_missing_repository and _recorded_full_run(project, task["id"], gates)
+    if problems or _run_problems(project, task["id"], gates, repo):
         return False
     record, _ = _record_of(project, task["id"])
     return record is not None and record_scope(record) == "full"

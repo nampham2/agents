@@ -2165,7 +2165,10 @@ class TestGateRun:
 
 # --- the finish gate: every commit path -----------------------------------------------------------------------
 
-REMEDY = "start the task, run gate-run, then finish"
+REMEDY = (
+    "start the task, run `research-project workflow <project-dir> gate-run -` with "
+    '{"task": "T01", "scope": "full"}, then finish'
+)
 
 
 def evidence_anchor(project: Path, task: str = "T01") -> "tuple[str, dict[str, Any]]":
@@ -3326,6 +3329,13 @@ class TestFinishGate:
         text = refused_text(lambda: finish(project, record=record))
         assert text.startswith("task T01 cannot finish: ") and "gate-not-run" in text and REMEDY in text
         assert raw_state(project)["tasks"][0]["status"] == "RUNNING" and revision_of(project) == revision
+
+    def test_finish_is_refused_with_the_exact_gate_command(self, gated: "tuple[Path, Path]") -> None:
+        project, repo = gated
+        work(repo)
+        text = refused_text(lambda: finish(project, record=evidence_anchor(project)[0]))
+        assert "`research-project workflow <project-dir> gate-run -`" in text
+        assert '{"task": "T01", "scope": "full"}' in text
 
     def test_finish_succeeds_after_a_passing_run(self, gated: "tuple[Path, Path]") -> None:
         project, repo = gated

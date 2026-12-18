@@ -469,12 +469,19 @@ def _artifact_exists(project: Path, artifact: str) -> bool:
     return candidate.is_relative_to(project.resolve()) and candidate.is_file()
 
 
+def _artifact_problem(project: Path, artifact: object, reviewed: "str | None") -> bool:
+    """Whether `artifact` is neither an existing workspace file nor the commit the round reviewed."""
+    if not isinstance(artifact, str):
+        return True
+    return artifact != reviewed and not _artifact_exists(project, artifact)
+
+
 def _minor_as_nit(finding: "dict[str, Any]") -> "dict[str, Any]":
     """A reviewer may write Minor; the stored finding says Nit, so later readers see one word."""
     return {**finding, "severity": "Nit"} if finding.get("severity") == "Minor" else finding
 
 
-def _findings(value: object, project: Path) -> "list[dict[str, Any]]":
+def _findings(value: object, project: Path, reviewed: "str | None" = None) -> "list[dict[str, Any]]":
     findings: "list[dict[str, Any]]" = []
     for item in list_input(value, 200, "findings"):
         finding = _minor_as_nit(object_input(item, FINDING_FIELDS, FINDING_REQUIRED, where="finding"))
@@ -492,8 +499,10 @@ def _findings(value: object, project: Path) -> "list[dict[str, Any]]":
         if triage == "FIX" and not finding.get("resolution"):
             raise WorkspaceError(f"{label}: a FIX needs a resolution")
         artifact = finding.get("artifact")
-        if artifact is not None and not (isinstance(artifact, str) and _artifact_exists(project, artifact)):
-            raise WorkspaceError(f"{label}: artifact must be an existing workspace-relative file")
+        if artifact is not None and _artifact_problem(project, artifact, reviewed):
+            raise WorkspaceError(
+                f"{label}: artifact must be an existing workspace-relative file or the reviewed commit"
+            )
         findings.append(finding)
     return findings
 
@@ -557,7 +566,7 @@ def close_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]
     current = _round_to_close(project, request)
     number = current.number
     reports = _reports(request.get("reports"), current.stages)
-    findings = _findings(request.get("findings"), project)
+    findings = _findings(request.get("findings"), project, current.reviewed if current.pinned else None)
     confirmation = _confirmation(request["confirmation"]) if "confirmation" in request else None
     if current.pinned:
         resolved = current.reviewed

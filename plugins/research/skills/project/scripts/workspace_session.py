@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from memory_search import memory_candidates, objective_text
-from workspace_fields import MAX_EVIDENCE_ROUNDS
+from workspace_fields import CONSEQUENTIAL_KINDS, DECISION_CHOICES, MAX_EVIDENCE_ROUNDS
 from workspace_lib import (
     CLOSURE_STEPS,
     DESIGN_DOCUMENT,
@@ -605,6 +605,21 @@ def _gate_pair(state: dict[str, Any], kind: str, subject: str) -> list[dict[str,
     return _window(state, kind, subject) if project_mode(state) == "lightweight" else _pair(state, kind, subject)
 
 
+def decide_call(state: dict[str, Any], kind: str, subject: str, choice: str) -> str:
+    """The exact `workflow decide` payload for `choice`, with the values only the agent can supply marked."""
+    options = ", ".join(f'"{item}"' for item in DECISION_CHOICES.get(kind, (choice,)))
+    revision = state.get("revision")
+    shown = str(revision) if isinstance(revision, int) else "<from context>"
+    assessor = ', "assessor": "<another agent>"' if kind in CONSEQUENTIAL_KINDS else ""
+    return (
+        "workflow decide - "
+        '{"id": "<new operation id>", "expected_revision": ' + shown + ', "by": "agent", '
+        '"kind": "' + kind + '", "subject": "' + subject + '", "choice": "' + choice + '", '
+        '"options": [' + options + '], "evidence": ["<record id or project file>"], '
+        '"confidence": <0 to 1>, "proposer": "<your name>"' + assessor + "}"
+    )
+
+
 def decision_gate(state: dict[str, Any], kind: str, subject: str, choice: str) -> "str | None":
     """None when the standing user answer, or else the pair's last agent record after the latest answer, is a valid
     decision for this choice; else the refusal text."""
@@ -640,7 +655,8 @@ def decision_gate(state: dict[str, Any], kind: str, subject: str, choice: str) -
             return None
         return prefix + f"the agent's decision for {subject} chose '{last.get('choice')}', not '{choice}'"
     return (
-        prefix + f"no current '{kind}' decision for {subject}; record one with 'workflow decide' (choice '{choice}')"
+        prefix + f"no current '{kind}' decision for {subject}; record one with 'workflow decide' (choice '{choice}'); "
+        f"the exact call: {decide_call(state, kind, subject, choice)}"
     )
 
 

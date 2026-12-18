@@ -331,9 +331,10 @@ def test_cancel_and_maintenance_carry_their_own_consent_not_the_skip_gate(light:
     candidate = copy.deepcopy(previous)
     candidate["tasks"][1].update(status="SKIPPED", skip_reason="r")
     gate = workspace_durability.decision_mode_gate_errors
-    assert gate(light, previous, candidate, "update") == ["task T02: " + NONE_YET.format(**SKIP)]
+    for action in ("update", None):
+        [text] = gate(light, previous, candidate, action)
+        assert text.startswith("task T02: " + NONE_YET.format(**SKIP))
     assert gate(light, previous, candidate, "cancel") == [] and gate(light, previous, candidate, "maintenance") == []
-    assert gate(light, previous, candidate) == ["task T02: " + NONE_YET.format(**SKIP)]
 
 
 def test_the_gate_is_silent_in_normal_mode_and_on_malformed_candidates(tmp_path: Path) -> None:
@@ -437,7 +438,7 @@ def _gate_state(policy: int, off: int, recorded_off: int) -> dict[str, Any]:
     }
     return {
         "policy_version": policy, "options": options, "mode_counters": {"automated_off": off, "reopens": 0},
-        "automated_decisions": [record],
+        "automated_decisions": [record], "revision": 1,
         "tasks": [{"id": "T02", "status": "TODO", "assignment_counter": 1}],
     }
 
@@ -445,7 +446,9 @@ def _gate_state(policy: int, off: int, recorded_off: int) -> dict[str, Any]:
 def test_decision_gate_windows_the_last_branch_at_policy_seven_only() -> None:
     # A decision recorded before a turn-off (automated_off 0, counter now 1).
     seven = _gate_state(7, off=1, recorded_off=0)
-    assert session.decision_gate(seven, "task-change", "T02", "skip") == NONE_YET.format(**SKIP)
+    text = session.decision_gate(seven, "task-change", "T02", "skip")
+    assert text is not None
+    assert text.startswith(NONE_YET.format(**SKIP))
     six = _gate_state(6, off=1, recorded_off=0)
     assert session.decision_gate(six, "task-change", "T02", "skip") is None, "policy 6 keeps the pair rule"
     # The current window counts at both policies, with the policy's prefix on a refusal.
@@ -456,8 +459,24 @@ def test_decision_gate_windows_the_last_branch_at_policy_seven_only() -> None:
     assert other7 == OTHER.format(s="T02", x="skip", c="keep")
     assert other6 == "automated mode needs a valid decision: the agent's decision for T02 chose 'skip', not 'keep'"
     none6 = session.decision_gate({**six, "automated_decisions": []}, "task-change", "T02", "skip")
-    assert none6 == "automated mode needs a valid decision: no current 'task-change' decision for T02; record " \
+    assert none6 is not None
+    assert none6.startswith(
+        "automated mode needs a valid decision: no current 'task-change' decision for T02; record "
         "one with 'workflow decide' (choice 'skip')"
+    )
+
+
+def test_the_no_decision_refusal_prints_the_exact_decide_call() -> None:
+    state = {**_gate_state(7, off=0, recorded_off=0), "automated_decisions": []}
+    text = session.decision_gate(state, "task-change", "T02", "skip")
+    assert text is not None
+    assert text.endswith(
+        "the exact call: workflow decide - "
+        '{"id": "<new operation id>", "expected_revision": 1, "by": "agent", "kind": "task-change", '
+        '"subject": "T02", "choice": "skip", "options": ["skip", "keep"], '
+        '"evidence": ["<record id or project file>"], "confidence": <0 to 1>, "proposer": "<your name>", '
+        '"assessor": "<another agent>"}'
+    )
 
 
 def test_the_window_for_the_project_follows_the_reopen_counter_at_policy_seven() -> None:
@@ -467,7 +486,9 @@ def test_the_window_for_the_project_follows_the_reopen_counter_at_policy_seven()
     state["tasks"] = [{"id": "T02", "status": "DONE"}]
     assert session.decision_gate(state, "project-close", "project", "close") is None
     state["mode_counters"]["reopens"] = 1
-    assert session.decision_gate(state, "project-close", "project", "close") == NONE_YET.format(**CLOSE)
+    close_text = session.decision_gate(state, "project-close", "project", "close")
+    assert close_text is not None
+    assert close_text.startswith(NONE_YET.format(**CLOSE))
 
 
 def test_the_state_files_are_untouched_by_a_refused_decide(light: Path) -> None:
