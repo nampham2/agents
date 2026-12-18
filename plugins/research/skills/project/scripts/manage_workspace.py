@@ -77,7 +77,6 @@ from workspace_operations import (
     finish_and_checkpoint,
     follow_up_project,
     init_project,
-    record_dispatch_event,
     require_new_tags,
     task_operation,
 )
@@ -1138,8 +1137,6 @@ def _command_task(args: argparse.Namespace) -> int:
             observation_record_ids=args.observation_records,
             replan=args.replan, replan_reason=args.replan_reason,
         )
-        if args.action == "start":
-            record_dispatch_event(args.project_directory, args.task_id, result)
     print(json.dumps(result, indent=2))
     return 0
 

@@ -455,6 +455,12 @@ def test_context_mints_a_token_handle_at_policy_eight(
     atomic_write_json(path, state)
     result = project_context(project)
     assert result["token_handle"].startswith("th-")
+    # The store is a cache: a changed document makes the old handle stale, and it is pruned.
+    spec = project / "spec.md"
+    spec.write_text(spec.read_text(encoding="utf-8") + "\nAn edit.\n", encoding="utf-8")
+    fresh = project_context(project)["token_handle"]
+    assert fresh != result["token_handle"]
+    assert [path.stem for path in (project / ".operations/handles").glob("th-*.json")] == [fresh]
 
 
 def test_context_has_no_token_handle_below_policy_eight(fixture: WorkspaceFixture) -> None:

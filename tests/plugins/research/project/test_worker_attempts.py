@@ -513,3 +513,45 @@ def test_the_finish_event_needs_an_open_attempt(tmp_path: Path, monkeypatch: pyt
     project = policy_eight(tmp_path, monkeypatch)
     record_finish_event(project, "T02")
     assert lines(project, "T02") == []
+
+
+def test_policy_eight_writes_the_successors_intent_on_finish_start_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--start-next` starts a task outside the `task start` branch, so it records its intent too."""
+    from tests.plugins.research.project.test_coordinator_gate import _evidence, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    record = _evidence(project, "T02")
+    assert manage(
+        "task", project, "finish", "T02", "--expected-revision", _revision(project), "--evidence", record,
+        "--replan", "none", "--replan-reason", "nothing to change", "--start-next", "T01",
+    ) == 0
+    assert [item["event"] for item in lines(project, "T02")] == ["intent", "completed"]
+    assert [item["event"] for item in lines(project, "T01")] == ["intent"]
+
+
+def test_a_refused_finish_event_does_not_replace_the_finish_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The finish event is best effort, like the dispatch one: the gate's own refusal is the message."""
+    from workspace_lib import WorkspaceError
+
+    from tests.plugins.research.project.test_coordinator_gate import _evidence, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    record = _evidence(project, "T02")
+
+    def refuse(*_: object, **__: object) -> None:
+        raise WorkspaceError("the event store is locked")
+
+    monkeypatch.setattr("workspace_operations._run_worker_event", refuse)
+    assert manage(
+        "task", project, "finish", "T02", "--expected-revision", _revision(project), "--evidence", record,
+        "--replan", "none", "--replan-reason", "nothing to change",
+    ) != 0
+    assert "needs a completed worker attempt" in capsys.readouterr().err

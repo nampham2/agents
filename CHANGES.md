@@ -5,7 +5,8 @@
 ### 0.61.0 follow-up batch: instruction budget, review rounds, gate cache, worker events
 
 - RZqH3Bc3: the instruction tree has a budget check (42,000 words total; 1,500 per reference except
-  `workspace-schema.md` 6,000, `memory-architecture.md` 4,000 and `gates.md` 3,000), and
+  `workspace-schema.md` 6,000, `memory-architecture.md` 4,000, `gates.md` 3,000 and `refusals.md`
+  2,100, whose table of refusal rows and next steps the mode-doc tests parse cell by cell), and
   `retire-memory --dry-run` reports a topic untouched for five project ids as `ttl_due`.
 - tPPwE6sG: a replayed transition is decided before the candidate gate, the refusal names the
   document that still needs its write, and a same-ID retry that only refreshes tokens resumes when

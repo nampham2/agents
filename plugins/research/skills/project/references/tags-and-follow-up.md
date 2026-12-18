@@ -7,8 +7,8 @@ tags; the dashboard shows and filters by them.
 
 A tag names the kind of work, not its status. It is
 lowercase words joined by single hyphens, at most 24 characters. The tools lowercase a tag and turn
-spaces
-and underscores into hyphens (`My Tag` becomes `my-tag`), refuse one still not in that form, a
+spaces and underscores into hyphens (`My Tag` becomes `my-tag`), refuse one still not in that
+form, a
 duplicate or a sixth, and never truncate.
 
 ## Ask for tags when you create a project

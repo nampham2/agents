@@ -193,7 +193,7 @@ CHAIN_CEILING = 2439
 CORE = ("SKILL", "commands")
 INSTRUCTION_TREE_CEILING = 42_000
 REFERENCE_CEILING = 1_500
-EXEMPT_REFERENCE_CEILINGS = {"workspace-schema": 6_000, "memory-architecture": 4_000, "gates": 3_000}
+EXEMPT_REFERENCE_CEILINGS = {"workspace-schema": 6_000, "memory-architecture": 4_000, "gates": 3_000, "refusals": 2_100}
 ALIGNMENT = ("durable-context", "writing-rules", "grill", "planning-review", "memory-operations", "automation",
              "goldfish-review")
 RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operations", "automation",

@@ -8,11 +8,9 @@ acceptance criteria or agreement, including during delivery review.
 When those remain valid, apply the correction directly. Settle a worker before changing its files;
 save rationale/recovery context in task findings, then rerun affected acceptance checks. No change
 identifier, impact map, lesson search, task blocking or intermediate handoff is required. Refresh
-the
-live note at the next material checkpoint. For terminal tasks, add a new correction ID; never
-rewrite
-history. Reopen a delivery review as pending if its acceptance no longer covers the result. Starting
-from REVIEW returns the project to EXECUTING.
+the live note at the next material checkpoint. For terminal tasks, add a new correction ID; never
+rewrite history. Reopen a delivery review as pending if its acceptance no longer covers the
+result. Starting from REVIEW returns the project to EXECUTING.
 
 ## Full reconciliation
 
@@ -26,8 +24,8 @@ Stop dispatching affected tasks or accepting results against their old assignmen
 workers and commands that may write affected outputs or consume invalidated inputs. Use
 [task-workers.md](task-workers.md) to settle native workers and
 [legacy-executor.md](legacy-executor.md) for legacy executor ownership. Observe completion or
-request
-a stop and confirm termination before replacing assignments or taking over files. Retain partial
+request a stop and confirm termination before replacing assignments or taking over files. Retain
+partial
 outputs and actual results for assessment; completion under the old assignment is not acceptance
 under the new one. Unknown ownership blocks conflicting work; unaffected work continues only when
 its inputs, outputs and decisions are independent.

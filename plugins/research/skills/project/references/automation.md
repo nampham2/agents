@@ -14,7 +14,7 @@ no permission.
 Other references:
 
 - [Context](automation-context.md): `resume`, `packet`, conditional/exact `read`, `freshness`,
-  `preview`, `fingerprint`, `readiness`, `memory-health`, and `recover`.
+  `preview`, `impact`, `fingerprint`, `readiness`, `memory-health`, `recover`.
 - [Execution and memory](automation-execution.md): native `worker-event` observations,
   durable `verify` check batches, retry-safe `triage`.
 - [Durability](durability.md): `effect`, `wait`, crash loops, `unlock`.

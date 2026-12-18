@@ -723,8 +723,11 @@ def test_at_policy_eight_the_design_round_is_gone_and_spec_and_planning_share_on
         project, state, {"operation": "open", "target": "planning", "stages": ["combined"]}
     )
     write_round(project, documents)
-    with pytest.raises(WorkspaceError, match=r"Goldfish round 01 \(planning\) is open; close it first"):
+    # At policy 8 a spec round would never be read: the one combined round is keyed to planning.
+    with pytest.raises(WorkspaceError, match="one combined round reviews spec and planning"):
         goldfish.open_round(project, state, {"operation": "open", "target": "spec", "stages": ["combined"]})
+    with pytest.raises(WorkspaceError, match=r"Goldfish round 01 \(planning\) is open; close it first"):
+        goldfish.open_round(project, state, {"operation": "open", "target": "planning", "stages": ["combined"]})
     closed, _ = goldfish.close_round(
         project, state,
         {"operation": "close", "round": opened["round"], "findings": [],

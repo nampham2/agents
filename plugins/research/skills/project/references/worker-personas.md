@@ -44,8 +44,8 @@ Purpose. Deliver one code task in scope, test first.
 
 Inputs. The brief, the packet and the [task-workers.md](task-workers.md) instructions. The worker
 instructions still apply. Read [coding-standard.md](coding-standard.md) first: its rules apply in
-full, and this
-section adds only the packet and report rules. A stricter target-repository rule wins; it never
+full, and this section adds only the packet and report rules. A stricter target-repository rule
+wins; it never
 loosens a floor.
 
 May. Edit the write scope; run tests, linters and formatters.

@@ -165,9 +165,7 @@ def test_a_fresh_document_that_still_needs_its_write_blocks_the_replay(project: 
                 {"title": _load_state(project)["title"]},
             ),
         )
-    assert str(refused.value) == lib.document_conflict_message(
-        "planning", planning_current, planning_current, project
-    )
+    assert str(refused.value) == lib.blocked_replay_message("planning", planning_current, project)
     assert (project / "planning.md").read_text(encoding="utf-8") == "# Planning\n\nOld text.\n"
     assert state_bytes(project) == state_before
     assert journals(project) == []
@@ -267,7 +265,9 @@ def handle(project: Path) -> str:
     """Record the current tokens under a handle, as a context call does."""
     from workspace_session import document_tokens, record_token_handle
 
-    return record_token_handle(project, document_tokens(project))
+    handle = record_token_handle(project, document_tokens(project))
+    assert handle is not None
+    return handle
 
 
 def test_a_token_handle_expands_to_the_current_tokens(project: Path) -> None:

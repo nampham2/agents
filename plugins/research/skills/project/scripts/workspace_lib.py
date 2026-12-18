@@ -469,6 +469,17 @@ def document_conflict_message(
     )
 
 
+def blocked_replay_message(document: str, current: str, project: Path) -> str:
+    """The conflict for a replayed write whose document still needs it, with the ready retry."""
+    payload = _document_retry_payload(document, current)
+    return _ConflictMessage(
+        f"document conflict: {document} still needs its write; it holds {current}; "
+        f"run 'research-project context {project}' and resend with the current token; "
+        f"retry with {json.dumps({'retry': payload}, separators=(',', ':'))}",
+        payload,
+    )
+
+
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 

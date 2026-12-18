@@ -65,7 +65,9 @@ TOKEN_DOCUMENTS = ("spec", "planning", "architecture", "reflection", "handoff", 
 # The policy that hands out a token handle, and the store of the handles it recorded: one JSON file per
 # handle under the project's `.operations/`, beside the journals and never read as one (its name is not
 # an operation ID). A handle names hashes already in the project, so it is not a secret; it lives for
-# the session that recorded it and stops resolving the moment one of its documents changes.
+# the session that recorded it and stops resolving the moment one of its documents changes. The store
+# is a cache: recording prunes a handle once it is stale or its session recorded a newer one, and a
+# write that fails (a read-only checkout) just omits the handle.
 TOKEN_HANDLE_POLICY = 8
 TOKEN_HANDLE_NAME = re.compile(r"^th-[0-9a-f]{12}$")
 TOKEN_HANDLE_DIR = ".operations/handles"
@@ -121,12 +123,13 @@ def token_handle_path(project_dir: Path, handle: str) -> Path:
     return project_dir / TOKEN_HANDLE_DIR / f"{handle}.json"
 
 
-def record_token_handle(project_dir: Path, tokens: dict[str, str]) -> str:
+def record_token_handle(project_dir: Path, tokens: dict[str, str]) -> str | None:
     """Record the current tokens under a session-scoped handle and return the handle.
 
     The handle is derived from the session and the token map, so reading the same documents twice
     reuses one file and any changed document yields a different handle. It names hashes already in
-    the project; it never replaces the write guard's own before-hash comparison.
+    the project; it never replaces the write guard's own before-hash comparison. None when the cache
+    cannot be written, which changes only the convenience, not the guard.
     """
     observation = _session_identity()
     digest = hashlib.sha256(
@@ -135,11 +138,34 @@ def record_token_handle(project_dir: Path, tokens: dict[str, str]) -> str:
     handle = "th-" + digest[:12]
     path = token_handle_path(project_dir, handle)
     if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_json(
-            path, {"handle": handle, "session": observation, "tokens": tokens, "recorded": now_iso()}
-        )
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(
+                path, {"handle": handle, "session": observation, "tokens": tokens, "recorded": now_iso()}
+            )
+        except OSError:
+            return None
+    _prune_token_handles(path, observation, tokens)
     return handle
+
+
+def _prune_token_handles(path: Path, observation: dict[str, str] | None, tokens: dict[str, str]) -> None:
+    """Drop the handles this one supersedes: a stale one, or an older one of the same session."""
+    for other in path.parent.glob("th-*.json"):
+        if other == path:
+            continue
+        try:
+            record = load_json(other)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or not isinstance(record.get("tokens"), dict):
+            continue
+        stale = any(tokens.get(name, "missing") != token for name, token in record["tokens"].items())
+        if stale or record.get("session") == observation:
+            try:
+                other.unlink()
+            except OSError:
+                continue
 
 
 def resolve_token_handle(project_dir: Path, handle: str) -> dict[str, str]:
@@ -344,7 +370,9 @@ def _resume_context(project_dir: Path, state: dict[str, Any], *, limit: int) -> 
     if candidates is not None:
         result["memory_candidates"] = candidates
     if delivery_rules(state).policy >= TOKEN_HANDLE_POLICY:
-        result["token_handle"] = record_token_handle(project_dir, tokens)
+        handle = record_token_handle(project_dir, tokens)
+        if handle is not None:
+            result["token_handle"] = handle
     hint = _closure_hint(state)
     if hint is not None:
         result["closure_hint"] = hint

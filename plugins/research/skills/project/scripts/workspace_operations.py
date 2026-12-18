@@ -451,6 +451,11 @@ def task_operation(
         result.update(next_move(committed))
     if action in ("block", "skip"):
         result["warnings"] = reason_reference_warnings(before_tasks, committed["tasks"], project_dir.parent)
+    # At policy 8 the tool writes the dispatch event for every supported start path: the command's
+    # own `start`, and the successor a `finish --start-next` starts.
+    dispatched = [task_id] if action == "start" else [start_next] if action == "finish" and start_next else []
+    for dispatched_id in dispatched:
+        record_dispatch_event(project_dir, dispatched_id, result)
     if action == "finish" and _had_failed_attempt(project_dir, task_id) and not staged_lesson_lines(project_dir):
         result["lesson_hint"] = (
             f"a recorded attempt for {task_id} failed before it passed, and nothing is staged. If it taught "
@@ -938,20 +943,28 @@ def record_dispatch_event(project_dir: Path, task_id: str, result: dict[str, Any
     result["worker_event"] = {"event": "intent", "attempt_id": outcome.get("attempt_id")}
 
 
-def record_finish_event(project_dir: Path, task_id: str) -> None:
-    """At policy 8, record `completed` on the open attempt before the finish gate reads it."""
+def record_finish_event(project_dir: Path, task_id: str) -> str | None:
+    """At policy 8, record `completed` on the open attempt before the finish gate reads it.
+
+    Like the dispatch event it must not turn the command into a raw error: a refusal is returned so
+    the finish gate, which names the missing attempt and its repair, is the message the caller sees.
+    """
     state = _load_state(project_dir)
     if not _tool_events_enabled(state):
-        return
+        return None
     open_attempts = _open_worker_attempts(project_dir, state, task_id)
     if not open_attempts:
-        return
+        return None
     attempt_id = open_attempts[-1]["attempt_id"]
     request = _tool_worker_request(
         project_dir, state, _task(state, task_id), "completed",
         f"tool-completed-{task_id.lower()}-{attempt_id.lower()}", attempt_id,
     )
-    _run_worker_event(project_dir, request)
+    try:
+        _run_worker_event(project_dir, request)
+    except WorkspaceError as error:
+        return str(error)
+    return None
 
 
 def finish_and_checkpoint(
@@ -975,7 +988,7 @@ def finish_and_checkpoint(
     revision, so the revision in the result still fits the next `task start`.
     """
     project_dir = project_dir.resolve()
-    record_finish_event(project_dir, task_id)
+    event_error = record_finish_event(project_dir, task_id)
     try:
         result = task_operation(
             project_dir, "finish", task_id, expected_revision=expected_revision,
@@ -997,6 +1010,8 @@ def finish_and_checkpoint(
             result["evidence_applicability"] = evidence_applicability(project_dir, state, evidence_record_ids or [])
     except (WorkspaceError, OSError, ValueError) as error:
         result["evidence_applicability"] = applicability_failure(error)
+    if event_error is not None:
+        result["worker_event_error"] = event_error
     if start_next is None:
         return result
     from workspace_context import checkpoint_data

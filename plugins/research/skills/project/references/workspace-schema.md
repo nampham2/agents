@@ -96,7 +96,7 @@ the field, so a project from before tags stays valid; a v3 project is closed to 
 ([tags-and-follow-up.md](tags-and-follow-up.md)). A launcher older than 0.37.0 rejects a project
 with `tags`, naming a newer plugin as the likely cause.
 
-`policy_version` (0 to 7) and `delivery_target` (`research`, `local`, `pr`, `merged` or
+`policy_version` (0 to 8) and `delivery_target` (`research`, `local`, `pr`, `merged` or
 `release`) are optional v4 fields that only `workflow confirm` (kind `alignment`), `workflow
 retarget` and `migrate-policy` write; `update` refuses them. Absent `policy_version` derives from
 `created`: 0 before `DELIVERY_GATES_FROM`, 1 on or after it; a present one wins, and an invalid one
@@ -105,7 +105,7 @@ and 1 carry none. `delivery_rules(state)` in `workspace_lib.py` is the one funct
 check reads. A launcher older than 0.38.0 rejects a project with either field. Policy 3 adds the
 review rules, 4 the durable task fields below, 5 the packet fields `spec_refs` and `decision_refs`,
 6 the mode options and fields below and 7 the string option `mode`, `opt_in` and
-`dangerous_actions`. A new project starts at policy 7, and a launcher that predates it reads it as
+`dangerous_actions`. A new project starts at policy 8, and a launcher that predates it reads it as
 invalid, so update both hosts together. No command moves a project to policy 4, 5 or 6;
 `migrate-policy --to 7` moves a policy-6 project to 7, and the user's words are its consent (a
 lightweight opt-in supplies them).
@@ -507,8 +507,8 @@ Current requirements are maintained in place; decision history is append-only. A
 `workflow confirm` opens with a marker the alignment gate looks for, `<!-- research-confirmation:
 kind=planning review_id=goldfish_NN proposal_sha256=<64 hex> -->`, where `goldfish_NN` is the
 default (latest passing planning round) and an explicit id wins ([automation.md](automation.md));
-the
-same line is appended to `planning.md` with the confirmation. A hand-typed `kind: planning` is not
+the same line is appended to `planning.md` with the confirmation. A hand-typed `kind: planning` is
+not
 one.
 
 `evidence.md` records concise milestone evidence. Entries for commands are written by

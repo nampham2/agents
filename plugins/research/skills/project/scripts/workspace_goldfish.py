@@ -416,8 +416,18 @@ def _pinned_advisory(state: "dict[str, Any]", current: Round) -> "list[str]":
     return head_advisory(entry, current.reviewed)
 
 
+def _combined_target_refusal(state: "dict[str, Any]", target: str) -> "str | None":
+    """Why a spec round is refused at policy 8: the combined round is keyed to planning."""
+    if _combined_policy(state) and target == "spec":
+        return "at policy 8 one combined round reviews spec and planning; open it for target 'planning'"
+    return None
+
+
 def open_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> Written:
     target, worktree, commit = _target_fields(state, request)
+    combined_refusal = _combined_target_refusal(state, target)
+    if combined_refusal is not None:
+        raise WorkspaceError(combined_refusal)
     stages = _stages(request.get("stages"))
     reviewed = version_for(project, state, target, worktree, commit)
     rounds = round_documents(project)
@@ -679,6 +689,9 @@ def _capped_outcome(
 
 def waive_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> Written:
     target, worktree, commit = _target_fields(state, request)
+    combined_refusal = _combined_target_refusal(state, target)
+    if combined_refusal is not None:
+        raise WorkspaceError(combined_refusal)
     standing = _standing_applies(state, request)
     reason = string_input(request.get("reason") if "reason" in request else (
         workspace_lib.review_fallback(state)["reason"] if standing else None), "reason")

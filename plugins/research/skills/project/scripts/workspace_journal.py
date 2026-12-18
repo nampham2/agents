@@ -17,6 +17,7 @@ from workspace_lib import (
     _rebuild_index_after_commit,
     atomic_write_json,
     atomic_write_text,
+    blocked_replay_message,
     check_state_candidate,
     document_conflict_message,
     document_sha256,
@@ -550,7 +551,10 @@ def _blocked_replay(
     tokens = request.get("tokens", {})
     blocking = next((name for name, text in documents.items() if before[name] != document_sha256(text)), None)
     name = blocking if blocking is not None else next(iter(replayed))
-    return WorkspaceConflict(document_conflict_message(name, tokens.get(name, "missing"), before[name], project))
+    sent = tokens.get(name, "missing") if isinstance(tokens, dict) else "missing"
+    if sent == before[name]:
+        return WorkspaceConflict(blocked_replay_message(name, before[name], project))
+    return WorkspaceConflict(document_conflict_message(name, sent, before[name], project))
 
 
 def _checked_candidate(

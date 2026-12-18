@@ -189,7 +189,7 @@ def run_lifecycle(
             project, "goldfish", identity, operation="waive", target=target,
             reason="the test host has no fresh subagent", confirmation=no_agent), refused=False)
 
-    waive("spec", "waive-spec-1")
+    # At policy 8 one combined round covers spec and planning, so only planning is waived.
     waive("planning", "waive-planning-1")
     step("confirm-alignment", cli.flow(project, "confirm", "align-1", **confirmation), refused=False)
 
@@ -299,7 +299,7 @@ def test_a_current_project_runs_from_init_to_a_validated_close(tmp_path: Path, s
 def test_both_launcher_surfaces_agree_step_for_step(tmp_path: Path) -> None:
     outcomes = [run_lifecycle(tmp_path / label, Cli(surface)) for label, surface in zip("ab", SURFACES, strict=True)]
     assert outcomes[0] == outcomes[1]
-    assert len(outcomes[0]) == 25, "a shortened run would agree trivially"
+    assert len(outcomes[0]) == 24, "a shortened run would agree trivially"
 
 
 @pytest.mark.usefixtures("production_constants")
@@ -310,7 +310,7 @@ def test_a_reviewable_pr_completes_at_closure_with_the_merge_deferred(tmp_path: 
         "plan-before-alignment", "confirm-without-round", "plan-with-stale-agreement",
         "failing-check", "update-done-on-failed-record", "close-with-undecided-worktree", "keep-without-diff-round",
     ]
-    assert len(steps) == 24
+    assert len(steps) == 23
     project = next(path for path in (tmp_path / "workspace").iterdir() if (path / "project.json").is_file())
     state = state_of(project)
     kept = state["worktrees"][0]
@@ -358,10 +358,10 @@ def run_research(tmp_path: Path, cli: Cli) -> dict[str, Any]:
            stdin=json.dumps(sections))
     cli.ok("edit", project, "planning", "--body-file", "-", "--expected-sha256", "missing", stdin=PLANNING)
     no_agent = {"source": "user reply in the test", "response": "no fresh subagent here; proceed"}
-    for target in ("spec", "planning"):
-        cli.ok("workflow", project, "goldfish", "-", stdin=json.dumps({
-            "id": f"waive-{target}", "expected_revision": state_of(project)["revision"], "operation": "waive",
-            "target": target, "reason": "the test host has no fresh subagent", "confirmation": no_agent}))
+    # At policy 8 one combined round covers spec and planning, so only planning is waived.
+    cli.ok("workflow", project, "goldfish", "-", stdin=json.dumps({
+        "id": "waive-planning", "expected_revision": state_of(project)["revision"], "operation": "waive",
+        "target": "planning", "reason": "the test host has no fresh subagent", "confirmation": no_agent}))
     cli.ok("workflow", project, "confirm", "-", stdin=json.dumps({
         "id": "align-1", "expected_revision": state_of(project)["revision"], "kind": "alignment",
         "review_id": "A1", "response": "Yes, research only", "source": "user reply in the test",

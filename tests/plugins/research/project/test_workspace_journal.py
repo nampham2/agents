@@ -82,9 +82,7 @@ def test_replay_is_decided_before_the_candidate_gate(project: Path) -> None:
             request(project, "gate-before-replay", {"spec": STALE, "planning": planning_current}),
             builder({"spec": landed, "planning": "# Planning\n\nNew text.\n"}, {"status": "DONE"}),
         )
-    assert str(refused.value) == lib.document_conflict_message(
-        "planning", planning_current, planning_current, project
-    )
+    assert str(refused.value) == lib.blocked_replay_message("planning", planning_current, project)
     assert (project / "planning.md").read_text(encoding="utf-8") == "# Planning\n\nOld text.\n"
     assert journals(project) == []
 
@@ -104,9 +102,7 @@ def test_a_blocked_replay_names_the_document_that_still_needs_its_write(project:
                 {"title": _load_state(project)["title"]},
             ),
         )
-    assert str(refused.value) == lib.document_conflict_message(
-        "planning", planning_current, planning_current, project
-    )
+    assert str(refused.value) == lib.blocked_replay_message("planning", planning_current, project)
     assert (project / "planning.md").read_text(encoding="utf-8") == "# Planning\n\nOld text.\n"
     assert journals(project) == []
 
