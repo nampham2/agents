@@ -5,8 +5,7 @@ stdin.
 
 ## Retrieve
 
-`context <project-dir>` returns revision, roots and the guarded-write `tokens` map, the tokens a
-replay accepts. `--validate`
+`context <project-dir>` returns revision, roots and the guarded-write `tokens` map. `--validate`
 adds active summaries, ready IDs, review/executor status, findings. `--compact` returns the project
 summary in one object; no other projection. `--task T01 --task-only` returns task/dependencies;
 `--worker` sets the role, no authority.

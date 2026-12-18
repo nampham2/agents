@@ -417,7 +417,8 @@ def _prepare_operation(
                 "operation": action,
                 "operation_id": operation_id,
                 "replayed_documents": sorted(replayed),
-                "tokens": {name: snapshot(document_path(project, name))[1] for name in documents},
+                # `before` already holds each document's token read in this call (I1): no extra read or hash.
+                "tokens": dict(before),
             }
         name = next(iter(replayed))
         raise WorkspaceConflict(

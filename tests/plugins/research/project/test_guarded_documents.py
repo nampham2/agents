@@ -171,6 +171,39 @@ def test_a_fresh_document_that_still_needs_its_write_blocks_the_replay(project: 
     assert journals(project) == []
 
 
+def test_missing_document_is_not_replayed(project: Path) -> None:
+    """A supplied token on a missing document is refused even when the intended text is empty."""
+    journal.document_path(project, "spec").unlink()
+    state_before = state_bytes(project)
+    with pytest.raises(journal.OperationError) as refused:
+        journal.run_operation(
+            project, "test", request(project, "missing", {"spec": STALE}), builder({"spec": ""})
+        )
+    assert str(refused.value) == lib.document_conflict_message("spec", STALE, "missing", project)
+    assert not (project / "spec.md").exists()
+    assert state_bytes(project) == state_before
+    assert journals(project) == []
+
+
+def test_replay_accepts_a_current_token_and_a_stale_landed_document(project: Path) -> None:
+    """One document at its current token, another stale but landed: the batch replays."""
+    spec = "# Spec\n\nCurrent, nothing to write.\n"
+    planning = "# Planning\n\nLanded under a lost acknowledgement.\n"
+    spec_token = write(project, "spec", spec)
+    planning_token = write(project, "planning", planning)
+    state_before = state_bytes(project)
+    result = journal.run_operation(
+        project, "test", request(project, "mixed-landed", {"spec": spec_token, "planning": STALE}),
+        builder({"spec": spec, "planning": planning}),
+    )
+    assert result["replayed_documents"] == ["planning"]
+    assert result["tokens"] == {"spec": spec_token, "planning": planning_token}
+    assert (project / "spec.md").read_text(encoding="utf-8") == spec
+    assert (project / "planning.md").read_text(encoding="utf-8") == planning
+    assert state_bytes(project) == state_before
+    assert journals(project) == []
+
+
 def test_replay_writes_no_document(project: Path) -> None:
     """A landed write leaves one journal; the replay adds none and changes neither the document nor the state."""
     text = "# Spec\n\nFirst write.\n"
