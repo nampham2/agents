@@ -152,6 +152,22 @@ def test_mixed_batch_writes_nothing(project: Path) -> None:
     assert journals(project) == []
 
 
+def test_a_fresh_document_that_still_needs_its_write_blocks_the_replay(project: Path) -> None:
+    landed = "# Spec\n\nLanded.\n"
+    spec_current = write(project, "spec", landed)
+    planning_current = write(project, "planning", "# Planning\n\nOld text.\n")
+    state_before = state_bytes(project)
+    with pytest.raises(journal.OperationError) as refused:
+        journal.run_operation(
+            project, "test", request(project, "mixed-fresh", {"spec": STALE, "planning": planning_current}),
+            builder({"spec": landed, "planning": "# Planning\n\nNew text.\n"}, {"title": _load_state(project)["title"]}),
+        )
+    assert str(refused.value) == lib.document_conflict_message("spec", STALE, spec_current, project)
+    assert (project / "planning.md").read_text(encoding="utf-8") == "# Planning\n\nOld text.\n"
+    assert state_bytes(project) == state_before
+    assert journals(project) == []
+
+
 def test_replay_writes_no_document(project: Path) -> None:
     """A landed write leaves one journal; the replay adds none and changes neither the document nor the state."""
     text = "# Spec\n\nFirst write.\n"

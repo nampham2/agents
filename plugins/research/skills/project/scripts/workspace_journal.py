@@ -403,9 +403,13 @@ def _prepare_operation(
         # the request's tokens, so a hook-added document is guarded instead of raising KeyError on `before`.
         before, replayed = _checked_documents(project, documents, request.get("tokens", {}))
     if replayed:
-        if candidate is None or _payload(candidate) == _payload(state):
-            # Every stale document already holds the operation's output and the state already holds its patch:
-            # the write landed and only its acknowledgement was lost, so nothing is written again.
+        if all(before[name] == document_sha256(text) for name, text in documents.items()) and (
+            candidate is None or _payload(candidate) == _payload(state)
+        ):
+            # Every journaled document already holds the operation's output and the state already holds its
+            # patch: the write landed and only its acknowledgement was lost, so nothing is written again.
+            # A document still short of its intended text (a fresh token that would be rewritten) blocks the
+            # replay, because accepting it would skip that write.
             result.pop("_after_commit", None)
             result.pop("_briefing_title", None)
             return {
