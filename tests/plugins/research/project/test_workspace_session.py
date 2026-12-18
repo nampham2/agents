@@ -461,6 +461,9 @@ def test_context_mints_a_token_handle_at_policy_eight(
     fresh = project_context(project)["token_handle"]
     assert fresh != result["token_handle"]
     assert [path.stem for path in (project / ".operations/handles").glob("th-*.json")] == [fresh]
+    # A damaged cache file is skipped, never fatal to the read it was meant to speed up.
+    (project / ".operations/handles/th-000000000000.json").write_text("{not json", encoding="utf-8")
+    assert project_context(project)["token_handle"] == fresh
 
 
 def test_context_has_no_token_handle_below_policy_eight(fixture: WorkspaceFixture) -> None:

@@ -571,3 +571,21 @@ def test_policy_eight_writes_intent_when_an_update_starts_a_task(
     )
     assert manage("update", project, str(patch), "--expected-revision", _revision(project)) == 0
     assert [item["event"] for item in lines(project, "T02")] == ["intent"]
+
+
+def test_a_refused_dispatch_event_on_update_is_printed_as_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The update path reports the refusal like task start does, instead of losing it."""
+    from tests.plugins.research.project.test_coordinator_gate import _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    (project / "tasks").mkdir(exist_ok=True)
+    (project / "tasks/T02.md").write_text("# Task T02 notes\n<!-- research-worker {not json -->\n", encoding="utf-8")
+    patch = tmp_path / "patch.json"
+    patch.write_text(
+        json.dumps({"status": "EXECUTING", "tasks": [{"id": "T02", "status": "RUNNING"}]}), encoding="utf-8"
+    )
+    assert manage("update", project, str(patch), "--expected-revision", _revision(project)) == 0
+    assert "worker event not recorded" in capsys.readouterr().err

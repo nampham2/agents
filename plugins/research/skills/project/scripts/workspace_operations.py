@@ -451,11 +451,6 @@ def task_operation(
         result.update(next_move(committed))
     if action in ("block", "skip"):
         result["warnings"] = reason_reference_warnings(before_tasks, committed["tasks"], project_dir.parent)
-    # At policy 8 the tool writes the dispatch event for every supported start path: the command's
-    # own `start`, and the successor a `finish --start-next` starts.
-    dispatched = [task_id] if action == "start" else [start_next] if action == "finish" and start_next else []
-    for dispatched_id in dispatched:
-        record_dispatch_event(project_dir, dispatched_id, result)
     if action == "finish" and _had_failed_attempt(project_dir, task_id) and not staged_lesson_lines(project_dir):
         result["lesson_hint"] = (
             f"a recorded attempt for {task_id} failed before it passed, and nothing is staged. If it taught "
@@ -1036,4 +1031,6 @@ def finish_and_checkpoint(
         }
         raise OperationError(str(error), failed) from error
     result["checkpoint"] = "saved"
+    # After the checkpoint, so its revision still fits: the successor a finish started gets its intent.
+    record_dispatch_event(project_dir, start_next, result)
     return result
