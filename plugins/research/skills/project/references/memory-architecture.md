@@ -142,7 +142,9 @@ and never errors, when a rule exceeds 2 KB or an untiered topic passes 8 KB or s
 **Never discard.** Amend the body, add to `sources`, bump `updated`; compaction rewrites the rule
 but keeps what it replaced. A rewrite that drops the incident loses what made the lesson credible,
 and provenance is the only thing that distinguishes a lesson from an opinion. Retirement follows the
-same rule: `retire-memory` sets `status: retired` and never deletes.
+same rule: `retire-memory` sets `status: retired` and never deletes. A topic untouched for five
+projects (`updated` predating the last five project ids) is due, and `retire-memory --dry-run`
+lists it without retiring anything.
 
 ### Layer 3 — per-project post-mortems, read rarely, indexed not summarized
 
@@ -397,53 +399,3 @@ final.
 
 Until a root is migrated, the leftover `reflection.md` produces a warning and nothing else. No root
 is migrated implicitly.
-
-## Deliberately excluded
-
-Two prior architectures informed this design, and most of what makes each of them powerful is
-absent here. The reason is almost always the same, so it is worth stating once:
-
-A shared plugin change must work on **every supported host**, and shipped scripts must run on
-Python 3.11 or later using **only the standard library**. Anything that needs a host-specific
-hook, a background process, a model, or a compiled extension either works on one host or works
-nowhere.
-
-**A vector index, embeddings, or semantic search.** Needs a model and either a background daemon or
-a compiled extension. Lexical BM25 over frontmatter, keywords and bodies is what remains available
-on both hosts; measured on this corpus it recovers most of what vectors would buy.
-
-**SQLite FTS5 with `sqlite-vec`.** FTS5 is not guaranteed on every host's `python3` build (stock
-macOS 3.9.6 happens to ship it) and `sqlite-vec` is a compiled extension. Benchmarked against the
-stdlib BM25 it tied, so it would add a second, sometimes-missing code path for no measured gain.
-
-**`PreToolUse` and `PostToolUseFailure` hooks.** Hook configuration is host-specific and per-user;
-a plugin cannot rely on it existing. The per-project staging step replaces what hooks would have
-automated, at the cost of being explicit rather than automatic.
-
-**A warm embedding daemon.** A background process is outside what a plugin may install, and its
-absence would silently degrade retrieval rather than fail loudly.
-
-**A retrieval subagent with its own disposable context.** Subagent definitions do not port across
-the three hosts, and this repository's instructions forbid spawning agents unprompted.
-`search-memory` does the same job in the caller's context, and printing paths rather than contents
-is what keeps that context cost bounded.
-
-**A specialist curator agent with bucket routing.** The same portability problem. Triage happens at
-close, done by the coordinator, with a warning when it is left undone.
-
-**A session corpus with a `retrieval_failures` health metric.** Requires capturing every session,
-which requires hooks. This is the most valuable excluded idea and the first one worth revisiting if
-hooks ever become portable across the three hosts.
-
-**Automatic clustering or merging of topic files.** Merging is an editorial judgement about
-meaning. Under this design the budget makes the pressure to merge visible at the moment it matters,
-and a person merges. This is also why the budgeted file may hold only what merging can fix: pressure
-a reader cannot relieve by any act the design offers is not pressure, it is a wall.
-
-**A `schema_version` bump.** Nothing in canonical project state changes here. Bumping it would
-invalidate every existing project in order to add a file beside them.
-
-What both prior architectures converged on is what survived here, and it is the whole design: layer
-by load frequency, budget the discovery layer, keep the substrate plain text a human can read
-and `grep`, index by pointer rather than by summary, make retrieval explicit, and never let
-advisory memory block canonical state.

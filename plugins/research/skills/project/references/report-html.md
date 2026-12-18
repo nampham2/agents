@@ -23,55 +23,8 @@ colour-carrying property outside a `--*` definition as an error.
 Three theme blocks, all three required, in this order:
 
 ```css
-/* 1. The light palette, on bare :root. Every token is defined here and only redefined below. */
-:root {
-  --ground: #f7f8fa;        /* page */
-  --surface: #ffffff;       /* cards, tables */
-  --surface-sunk: #eef0f4;  /* table stripes, code */
-  --ink: #101418;           /* body text */
-  --ink-soft: #3a444f;      /* secondary text */
-  --slate: #5c6673;         /* labels */
-  --slate-faint: #8b95a1;   /* axis ticks */
-  --rule: #dce0e7;          /* hairlines, gridlines */
-  --rule-strong: #c3c9d2;   /* axes */
-  --accent: #0f6e6a;        /* the quantity that matters */
-  --accent-soft: #e2f0ef;
-  --pass: #1a7f4f;
-  --pass-soft: #e3f2e9;
-  --note: #a86518;          /* caution, not failure */
-  --note-soft: #f8eddd;
-  --esc: #b03a2e;           /* escalation, failure */
-  --esc-soft: #fae9e6;
-  --sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-
-/* 2. The viewer's system preference, guarded so an explicit light choice still wins. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --ground: #0d1014;  --surface: #151a20;  --surface-sunk: #1c2229;
-    --ink: #e6eaef;     --ink-soft: #c3cbd4;
-    --slate: #9aa4b0;   --slate-faint: #6d7783;
-    --rule: #262d36;    --rule-strong: #38414c;
-    --accent: #45b8ad;  --accent-soft: #10312f;
-    --pass: #4cc287;    --pass-soft: #102a1e;
-    --note: #d99a45;    --note-soft: #2e2314;
-    --esc: #e2705f;     --esc-soft: #2f1714;
-  }
-}
-
-/* 3. An explicit dark choice, which must win in both directions. Same values as block 2. */
-:root[data-theme="dark"] {
-  --ground: #0d1014;  --surface: #151a20;  --surface-sunk: #1c2229;
-  --ink: #e6eaef;     --ink-soft: #c3cbd4;
-  --slate: #9aa4b0;   --slate-faint: #6d7783;
-  --rule: #262d36;    --rule-strong: #38414c;
-  --accent: #45b8ad;  --accent-soft: #10312f;
-  --pass: #4cc287;    --pass-soft: #102a1e;
-  --note: #d99a45;    --note-soft: #2e2314;
-  --esc: #e2705f;     --esc-soft: #2f1714;
-}
+:root { --ground: #f7f8fa; --surface: #ffffff; --ink: #101418; --accent: #0f6e6a;
+       --pass: #1a7f4f; --note: #a86518; --esc: #b03a2e; }
 ```
 
 Block 2 alone leaves a viewer who chose dark on a light system in light; block 3 alone ignores the

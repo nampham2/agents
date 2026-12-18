@@ -23,15 +23,15 @@ below policy 6 cannot opt in.
 
 The tool stores the prompt as `opt_in`: `id` (`optin-<n>`), `text`, `sha256`, `recorded_at` and
 `revision`. It sets `review_risk` to `standard` and quotes the prompt in a dated decision of
-`spec.md`. The same prompt again replays and writes nothing. A different or later prompt that
+`spec.md`. A different or later prompt that
 arrives with an old `expected_revision` after an opt-in record exists gets a stale-revision
 conflict, not a migration refusal. The tool refuses blank text, `<!--` and a line that starts with
 `#`.
 
 A later prompt turns it off: `options.mode` `normal` with the user's words. A turn-on through
 `settings` needs a new `opt_in_text`: the user's words alone do not re-enable an old opt-in. From
-that revision each gate needs the user's words again. A final gate in progress stops at its next
-user stop. `migrate-policy --to 7` turns `automated` into `mode` `normal` and grants no consent.
+that revision each gate needs the user's words again. `migrate-policy --to 7` turns `automated` into
+`mode` `normal` and grants no consent.
 
 ### Trust rule
 

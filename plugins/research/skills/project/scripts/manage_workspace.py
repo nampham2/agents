@@ -632,6 +632,10 @@ def _build_parser() -> argparse.ArgumentParser:
     retire.add_argument("slug")
     retire.add_argument("--superseded-by", default="", dest="superseded_by", help="slug of the topic that replaces it")
     retire.add_argument("--reactivate", action="store_true", help="set the topic active again")
+    retire.add_argument(
+        "--dry-run", action="store_true", dest="dry_run",
+        help="print the planned retirement and the TTL age (projects untouched); writes nothing",
+    )
     retire.add_argument("--updated", default="", help="YYYY-MM-DD; defaults to today")
     retire.add_argument(
         "--workspace-root",
@@ -930,9 +934,11 @@ def _command_retire_memory(args: argparse.Namespace) -> int:
         superseded_by=args.superseded_by,
         reactivate=args.reactivate,
         updated=args.updated,
+        dry_run=args.dry_run,
         lock_timeout=args.lock_timeout,
     )
-    rebuild_index(workspace_root, lock_timeout=args.lock_timeout)
+    if not args.dry_run:
+        rebuild_index(workspace_root, lock_timeout=args.lock_timeout)
     print(json.dumps(outcome, indent=2))
     return 0
 
