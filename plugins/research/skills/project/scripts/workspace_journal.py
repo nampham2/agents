@@ -350,9 +350,18 @@ def _run_operation(
     try:
         with DirectoryLock(project / ".project.lock"):
             resumed = _resume_journal(path, signature)
-            journal = resumed if resumed is not None else _prepare_operation(
-                project, action, request, builder, path, operation_id, signature, after_guards
-            )
+            if resumed is not None:
+                journal = resumed
+            else:
+                prepared = _prepare_operation(
+                    project, action, request, builder, path, operation_id, signature, after_guards
+                )
+                if "replayed_documents" in prepared:
+                    from workspace_invocations import note  # function-local: workspace_invocations imports us
+
+                    note(replayed_documents=prepared["replayed_documents"])
+                    return prepared
+                journal = prepared
             result = _advance(project, path, journal)
         return _finish_operation(project, path, journal, result)
     except (OSError, WorkspaceError) as error:
@@ -386,13 +395,35 @@ def _prepare_operation(
     if type(expected) is not int or expected != state["revision"]:
         raise WorkspaceConflict("expected_revision must match current state")
     documents, patch, result = builder(state)
-    before = _checked_documents(project, documents, request.get("tokens", {}))
+    before, replayed = _checked_documents(project, documents, request.get("tokens", {}))
     candidate = _checked_candidate(project, action, state, expected, patch, result)
     if after_guards is not None:
         documents, patch, result = after_guards((documents, patch, result))
         # The hook may add, drop or replace a document: re-check every entry that is now journaled against
         # the request's tokens, so a hook-added document is guarded instead of raising KeyError on `before`.
-        before = _checked_documents(project, documents, request.get("tokens", {}))
+        before, replayed = _checked_documents(project, documents, request.get("tokens", {}))
+    if replayed:
+        if all(before[name] == document_sha256(text) for name, text in documents.items()) and (
+            candidate is None or _payload(candidate) == _payload(state)
+        ):
+            # Every journaled document already holds the operation's output and the state already holds its
+            # patch: the write landed and only its acknowledgement was lost, so nothing is written again.
+            # A document still short of its intended text (a fresh token that would be rewritten) blocks the
+            # replay, because accepting it would skip that write.
+            result.pop("_after_commit", None)
+            result.pop("_briefing_title", None)
+            return {
+                **result,
+                "operation": action,
+                "operation_id": operation_id,
+                "replayed_documents": sorted(replayed),
+                # `before` already holds each document's token read in this call (I1): no extra read or hash.
+                "tokens": dict(before),
+            }
+        name = next(iter(replayed))
+        raise WorkspaceConflict(
+            document_conflict_message(name, request.get("tokens", {}).get(name, "missing"), replayed[name], project)
+        )
     journal = {
         "kind": "metadata",
         "id": operation_id,
@@ -410,17 +441,29 @@ def _prepare_operation(
     return journal
 
 
-def _checked_documents(project: Path, documents: dict[str, str], tokens: Any) -> dict[str, str]:
-    """Each journaled document's current token, refusing a stale request token before anything is written."""
+def _checked_documents(
+    project: Path, documents: dict[str, str], tokens: Any
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Each journaled document's current token and the stale ones already holding their intended text.
+
+    A stale supplied token is accepted only when the document already holds exactly the text this operation
+    would write; every other mismatch is refused before anything is written.
+    """
     if not isinstance(tokens, dict):
         raise WorkspaceError("tokens must be a document-to-hash object")
-    before = {}
-    for name in documents:
+    before: dict[str, str] = {}
+    replayed: dict[str, str] = {}
+    for name, text in documents.items():
         current = snapshot(document_path(project, name))[1]
-        if tokens.get(name, "missing") != current:
-            raise WorkspaceConflict(document_conflict_message(name, tokens.get(name, "missing"), current, project))
-        before[name] = current
-    return before
+        supplied = tokens.get(name, "missing")
+        if supplied == current:
+            before[name] = current
+        elif name in tokens and current == document_sha256(text):
+            before[name] = current
+            replayed[name] = current
+        else:
+            raise WorkspaceConflict(document_conflict_message(name, supplied, current, project))
+    return before, replayed
 
 
 def _checked_candidate(

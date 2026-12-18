@@ -296,7 +296,8 @@ def test_an_out_of_band_edit_names_the_token_to_reload(project: Path) -> None:
         "id": "round-out-of-band",
         "expected_revision": 0,
         "tokens": {"planning": stale},
-        "planning": planning.read_text(encoding="utf-8"),
+        # The intended text differs from what is on disk, so this is a real conflict, not a landed write.
+        "planning": "# Planning\n\nStatus: draft\n",
     }
     with pytest.raises(OperationError) as refused:
         workflow(project, "round", request)
@@ -307,7 +308,11 @@ def test_an_out_of_band_edit_names_the_token_to_reload(project: Path) -> None:
     # The command the refusal names is the command that returns the token that then works.
     assert f"research-project context {project}" in message
     assert "supply tokens.planning as the current token" in message
-    replay = workflow(project, "round", {**request, "tokens": {"planning": fresh}})
+    replay = workflow(
+        project,
+        "round",
+        {**request, "tokens": {"planning": fresh}, "planning": planning.read_text(encoding="utf-8")},
+    )
     assert replay["complete"] is True
     assert replay["tokens"]["planning"] == fresh
 

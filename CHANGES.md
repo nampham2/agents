@@ -2,6 +2,13 @@
 
 ## Releases
 
+### 0.60.2 replay: a stale token on an already-landed write is accepted
+
+- A guarded write whose document token is stale is now accepted when the document already holds exactly
+  the text the operation would write and the state already holds its patch: it returns the fresh tokens
+  and `replayed_documents`, and writes no journal, document or state.
+- Every other mismatch keeps the existing document-conflict refusal and its retry payload.
+
 ### 0.60.1 decide: non-string options give a refusal, not a crash
 
 - `workflow decide` with a gate kind (`task-change`, `replan`, `task-accept`, `project-close`) and
