@@ -160,7 +160,10 @@ def test_a_fresh_document_that_still_needs_its_write_blocks_the_replay(project: 
     with pytest.raises(journal.OperationError) as refused:
         journal.run_operation(
             project, "test", request(project, "mixed-fresh", {"spec": STALE, "planning": planning_current}),
-            builder({"spec": landed, "planning": "# Planning\n\nNew text.\n"}, {"title": _load_state(project)["title"]}),
+            builder(
+                {"spec": landed, "planning": "# Planning\n\nNew text.\n"},
+                {"title": _load_state(project)["title"]},
+            ),
         )
     assert str(refused.value) == lib.document_conflict_message("spec", STALE, spec_current, project)
     assert (project / "planning.md").read_text(encoding="utf-8") == "# Planning\n\nOld text.\n"
