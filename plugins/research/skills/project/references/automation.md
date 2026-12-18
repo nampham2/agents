@@ -22,15 +22,20 @@ Other references:
 
 `workflow <project-dir> <action> --schema` prints allowed, required, nested and variant keys. Writes
 return tokens, revisions and partial outcomes. A new ID is for new work, not bypassing a
-conflict; inspect unknown outcomes, never replay. A draft or passing check does not establish
+conflict; inspect unknown outcomes, never replay one. A known idempotent replay (the document
+already holds the operation's output and the state already holds its patch) is accepted, and the
+result names the documents in `replayed_documents`. A draft or passing check does not establish
 agreement, effect authorization, task acceptance or stopped workers.
 
 ## Guarded records
 
 Every metadata write requires `id` (lowercase letters/digits/hyphens, at most 64 characters) and
 `expected_revision`, plus `tokens` mapping each existing document it changes to its SHA-256; new
-documents default to `missing`. Retain input for retries: the same ID/input completes;
-changed input conflicts.
+documents default to `missing`. A supplied token that is stale is accepted when the document
+already holds exactly the text the operation would write, every journaled document is in that
+state, and the state patch changes nothing; otherwise the write is refused with the document
+conflict and its retry payload. An omitted token never replays. Retain input for retries: the same
+ID/input completes; changed input conflicts.
 
 ```json
 {"id":"round-2","expected_revision":0,"tokens":{"spec":"<sha256>"},
@@ -43,7 +48,7 @@ changed input conflicts.
 | Action | Additional input and behavior |
 | --- | --- |
 | `checkpoint` | `continuation`; derives phase, revision, tokens and Git observations; returns tokens and resume prompt. |
-| `round` | Saves optional `sections` (spec heading to body), `decisions` (`{id,body}`), `planning`, `continuation`; existing planning/handoff need tokens; `architecture` writes the design. |
+| `round` | Saves optional `sections` (spec heading to body), `decisions` (`{id,body}`), `planning`, `continuation`; existing planning/handoff need tokens; `architecture` writes the design. The returned `tokens` map holds the post-write token of every journaled document; a replay returns them without writing. |
 | `confirm` | `kind` (`requirements`, `planning`, `alignment`; old `architecture`), `proposal_sha256` (`alignment`: `requirements_sha256`, `planning_sha256`), `review_id` (required for `requirements`, `alignment`, `architecture`; `planning` defaults to the latest passing round's id; an explicit id wins; the latest planning round must be current for the digest; the id must be in `planning.md`; else refused), `response`, `source`, `scope`; optional `continuation`; policy-2 `alignment`: `delivery_target`; lightweight: `standing` replaces `source`/`response`. Appends a confirmation; planning updates status and spec link. |
 | `retarget` | `delivery_target`, `reason`, `confirmation` (`source`, `response`); policy 2+. Records the change and obligations gained and dropped; refuses when a record would be dropped. |
 | `settings` | Policy 3: `review_risk`, `review_fallback`, `options`, `confirmation` (`source`, `response`), policy 7 `opt_in_text`; the one writer of those fields; see [review-risk.md](review-risk.md), [lightweight.md](lightweight.md). |
