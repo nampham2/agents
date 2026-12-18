@@ -689,3 +689,68 @@ def test_the_high_risk_escape_opens_a_ladder_round_and_keeps_the_not_latest_refu
     assert second["round"] == 2
     with pytest.raises(WorkspaceError, match="is not the latest round for its target"):
         close(project, first, reports=report(("combined",)))
+
+
+# --- policy 8: one combined spec/planning round, the design round on request only ---------------
+
+
+def policy_eight(monkeypatch: pytest.MonkeyPatch, project: Path) -> dict[str, Any]:
+    """A policy-8 state for `project`; T09 adds 8 to POLICY_VERSIONS, so the test does it here."""
+    monkeypatch.setattr(workspace_lib, "POLICY_VERSIONS", (*workspace_lib.POLICY_VERSIONS, 8))
+    return {**load_state(project), "policy_version": 8}
+
+
+def write_round(project: Path, documents: dict[str, str]) -> None:
+    for name, text in documents.items():
+        path = project / f"{name}.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def test_at_policy_seven_the_design_round_is_still_required(gated: None, full: tuple[Path, Path]) -> None:
+    project, _ = full
+    candidate = {**load_state(project), "tasks": [{**CODE_TASK, "status": "RUNNING"}]}
+    errors = goldfish.design_gate_errors(project, {"tasks": []}, candidate)
+    assert errors and errors[0].startswith("goldfish gate 'design': no round covers artifacts/architecture.md")
+
+
+def test_at_policy_eight_the_design_round_is_gone_and_spec_and_planning_share_one_round(
+    gated: None, full: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _ = full
+    state = policy_eight(monkeypatch, project)
+    documents, opened = goldfish.open_round(
+        project, state, {"operation": "open", "target": "planning", "stages": ["combined"]}
+    )
+    write_round(project, documents)
+    with pytest.raises(WorkspaceError, match=r"Goldfish round 01 \(planning\) is open; close it first"):
+        goldfish.open_round(project, state, {"operation": "open", "target": "spec", "stages": ["combined"]})
+    closed, _ = goldfish.close_round(
+        project, state,
+        {"operation": "close", "round": opened["round"], "findings": [],
+         "reports": [{"stage": "combined", "summary": "read spec and planning"}]},
+    )
+    write_round(project, closed)
+    assert len(goldfish.round_documents(project)) == 1
+    spec_text = (project / "spec.md").read_text(encoding="utf-8")
+    planning_text = (project / "planning.md").read_text(encoding="utf-8")
+    assert goldfish.confirm_gate_errors(
+        project, state, ("requirements", "planning"), spec_text, planning_text
+    ) == []
+    assert goldfish.goldfish_event_warnings(project, state) == []
+    edited = spec_text.replace("## Current specification", "## Current specification\n\nAn edit after the round.", 1)
+    assert goldfish.stale_round_warnings(project, {"spec": spec_text}, {"spec": spec_text}) == []
+    assert goldfish.stale_round_warnings(
+        project, {"spec": spec_text, "planning": planning_text}, {"spec": edited, "planning": planning_text}
+    ) != []
+    (project / "spec.md").write_text(edited, encoding="utf-8")
+    assert any("covers an earlier version" in item for item in goldfish.goldfish_findings(project))
+    assert goldfish.confirm_gate_errors(project, state, ("requirements",), edited, planning_text) != []
+    started = {**state, "tasks": [{**CODE_TASK, "status": "RUNNING", "started_at": "2026-11-01T10:00:00+00:00"}]}
+    assert not any("no design round" in item for item in goldfish.goldfish_event_warnings(project, started))
+    candidate = {**state, "tasks": [{**CODE_TASK, "status": "RUNNING"}]}
+    assert goldfish.design_gate_errors(project, {"tasks": []}, candidate) == []
+    # On request the design round still opens; the default path just no longer asks for it.
+    assert goldfish.open_round(
+        project, state, {"operation": "open", "target": "design", "stages": ["combined"]}
+    )[1]["round"] == 2

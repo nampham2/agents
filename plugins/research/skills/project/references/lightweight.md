@@ -113,8 +113,9 @@ Review risk stays `standard`, so every round is `combined`
 - Spec and planning: one combined round and at most one re-audit each. Only a Blocker forces a
   re-audit of the spec or planning. A Blocker that the re-audit still reports closes
   `accepted-residual`.
-- Design: write `artifacts/architecture.md` yourself. The design round is exempt: waive it with a
-  reason and standing consent. See [design-document.md](design-document.md).
+- Design: write `artifacts/architecture.md` yourself. At policy 8 it is on request only. The design
+  round is exempt: waive it with a reason and standing consent. See
+  [design-document.md](design-document.md).
 - The tool refuses a waiver of the spec, planning or diff review.
 - No Goldfish round and no assessor runs during execution.
 - A round open at turn-on closes under the rules in force at its close.

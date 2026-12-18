@@ -22,7 +22,9 @@ others rely on); `low` when the plan effort is low and no reason is strong; othe
 | `standard` | one `combined` | one `combined` | Blocker (spec, planning); Blocker or Major (design, diff) |
 | `high` | one `combined` | `comprehension`, `design-critic`, `zoom-out`, `readiness` | as `standard` |
 
-The tool refuses any other stage list. A delta or re-audit round follows the same table. The risk
+The tool refuses any other stage list. A delta or re-audit round follows the same table. At policy
+8 one round reviews both spec and planning (open it for `planning`); the table applies to it as to
+any round, and below policy 8 each target has its own round. The risk
 at `close` decides the outcome, and a design or diff round opened below `high` cannot close once
 the risk is `high`: open a new round. At `low`, a Major in a design or diff round neither forces a
 re-audit nor needs an `artifact` for a `FIX` on an unchanged target; it closes as `accepted` with

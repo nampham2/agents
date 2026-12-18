@@ -407,6 +407,12 @@ INTENDED_ROW_CHANGES: dict[str, str] = {
     "header title review identifier (a1": "planning-review.md header: the Goldfish round id, not A1/A2 (m0T2XLkc)",
     "a pr merged without a": "goldfish-review.md item 7 moves to pull-requests.md step 4 (T08)",
     "stages policy 3+ follows review-risk.md": "goldfish-review.md item 3 moves to review-risk.md (T11)",
+    "stages review-risk.md which also holds": (
+        "goldfish-review.md item 3 states the policy 0 to 2 pointer in fewer words (T04)"
+    ),
+    "design write artifacts/architecture.md yourself the": (
+        "lightweight.md: the design round is on request at policy 8 and exempt below it (T04)"
+    ),
     "claude code the non-fork agent": "task-workers.md: the pinned host start becomes a capability sentence (T04)",
     "pi the subagent tool of": "task-workers.md: the pinned package start becomes a capability sentence (T04)",
     "read the repository's agents.md or": "worker-personas.md: the sentence names agent instruction files (T04)",
