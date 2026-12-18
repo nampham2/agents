@@ -8,14 +8,14 @@ description: >
 
 # Project
 
-Invoke with `/research:project [problem statement]`, or the host's equivalent name for the skill.
+Invoke with `/research:project [problem statement]`, or the host's equivalent.
 In lightweight mode (the prompt opts in, or `options.mode` is `lightweight`) read
 [lightweight.md](references/lightweight.md) first.
 
 ## Durable context, sessions and workspace
 
 Save decisions before dependent work and findings before switching work. Read
-[durable-context.md](references/durable-context.md) on the first save. Batch saves; checkpoint only
+[durable-context.md](references/durable-context.md) on the first save. Batch saves; checkpoint
 on demand. Preserve open questions, source pointers and the line between proposals and agreement.
 Read [automation.md](references/automation.md) and the action's reference before use; prefer named
 commands to hand-written bookkeeping, and supply judgments and actual consent.
@@ -136,5 +136,5 @@ reflection and act on `follow_up` ([tags-and-follow-up.md](references/tags-and-f
 closure errors; use reported same-ID recovery for partial writes, never replay effects. Report
 result and path, then commit the project ([pull-requests.md](references/pull-requests.md)).
 
-Load [reports](references/report-design.md), [layout](references/durable-context.md) and
-[maintenance](references/maintenance.md) only when needed.
+Load [reports](references/report-design.md) only on a report request,
+[layout](references/durable-context.md) and [maintenance](references/maintenance.md) when needed.
