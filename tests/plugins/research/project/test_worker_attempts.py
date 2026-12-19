@@ -621,3 +621,21 @@ def test_a_spec_waiver_is_refused_at_policy_eight(
     project = policy_eight(tmp_path, monkeypatch)
     with pytest.raises(WorkspaceError, match="one combined round reviews spec and planning"):
         waive_round(project, _load_state(project), {"operation": "waive", "target": "spec", "reason": "no fresh agent"})
+
+
+def test_a_finish_start_next_records_the_intent_before_a_skipped_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A legacy handoff skips the checkpoint after the successor started: the intent is already written."""
+    from tests.plugins.research.project.test_coordinator_gate import _evidence, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    (project / "handoff.md").write_text("# Handoff\n\nA legacy note.\n", encoding="utf-8")
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    record = _evidence(project, "T02")
+    assert manage(
+        "task", project, "finish", "T02", "--expected-revision", _revision(project), "--evidence", record,
+        "--replan", "none", "--replan-reason", "nothing to change", "--start-next", "T01",
+    ) == 0
+    assert [item["event"] for item in lines(project, "T01")] == ["intent"]

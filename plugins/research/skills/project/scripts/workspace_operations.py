@@ -917,15 +917,15 @@ def _run_worker_event(project_dir: Path, request: dict[str, Any]) -> dict[str, A
     return workflow(project_dir, "worker-event", request)
 
 
-def record_dispatch_event(project_dir: Path, task_id: str, result: dict[str, Any]) -> None:
-    """At policy 8, record the worker `intent` that a task start dispatches.
+def record_dispatch_event(project_dir: Path, task_id: str, result: dict[str, Any]) -> int | None:
+    """At policy 8, record the worker `intent` that a task start dispatches; return the new revision.
 
     The task is already started, so a refused event write must not turn the start into an error: it
     is saved on the result, and the finish gate still names what is missing.
     """
     state = _load_state(project_dir)
     if not _tool_events_enabled(state) or _open_worker_attempts(project_dir, state, task_id):
-        return
+        return None
     task = _task(state, task_id)
     request = _tool_worker_request(
         project_dir, state, task, "intent", f"tool-intent-{task_id.lower()}-{task['assignment_counter']}"
@@ -934,8 +934,9 @@ def record_dispatch_event(project_dir: Path, task_id: str, result: dict[str, Any
         outcome = _run_worker_event(project_dir, request)
     except WorkspaceError as error:
         result["worker_event_error"] = str(error)
-        return
+        return None
     result["worker_event"] = {"event": "intent", "attempt_id": outcome.get("attempt_id")}
+    return int(outcome["revision"]) if isinstance(outcome.get("revision"), int) else None
 
 
 def record_finish_event(project_dir: Path, task_id: str) -> str | None:
@@ -1009,6 +1010,11 @@ def finish_and_checkpoint(
         result["worker_event_error"] = event_error
     if start_next is None:
         return result
+    # Before the checkpoint, whose request reads the revision: the successor is already RUNNING, and
+    # both later exits (legacy handoff, a failed checkpoint) must not leave it without its intent.
+    dispatched_revision = record_dispatch_event(project_dir, start_next, result)
+    if dispatched_revision is not None:
+        result["revision"] = dispatched_revision
     from workspace_context import checkpoint_data
     from workspace_workflows import workflow
 
@@ -1031,6 +1037,4 @@ def finish_and_checkpoint(
         }
         raise OperationError(str(error), failed) from error
     result["checkpoint"] = "saved"
-    # After the checkpoint, so its revision still fits: the successor a finish started gets its intent.
-    record_dispatch_event(project_dir, start_next, result)
     return result
