@@ -65,10 +65,8 @@ def run_light(tmp_path: Path, cli: Cli) -> dict[str, Any]:
         stages=["comprehension", "design-critic", "zoom-out", "readiness"]))
     assert "exactly the combined stage" in ladder.stderr
 
-    # Spec: a standing waiver, with no reason and no confirmation of its own.
-    waived = cli.flow(project, "goldfish", "waive-spec", operation="waive", target="spec")
-    assert waived.returncode == 0, waived.stderr
-    # Planning: one combined round, then a typo fixed by an amendment, not by a second round.
+    # Planning: one combined round (which covers the spec at policy 8), then a typo fixed by an
+    # amendment, not by a second round.
     review(cli, project, "planning", "planning-1")
     planning = (project / "planning.md").read_text(encoding="utf-8")
     cli.ok("edit", project, "planning", "--body-file", "-", "--expected-sha256", snapshot(project / "planning.md")[1],
@@ -152,7 +150,7 @@ def alignment(project: Path) -> dict[str, Any]:
 def test_a_small_implementation_closes_under_the_lighter_rules(tmp_path: Path) -> None:
     seen = run_light(tmp_path, InProcessCli())
     state = seen["state"]
-    assert state["status"] == "DONE" and state["policy_version"] == 7 and state["review_risk"] == "low"
+    assert state["status"] == "DONE" and state["policy_version"] == 8 and state["review_risk"] == "low"
     assert state["review_fallback"] == STANDING
     assert seen["design_outcome"] == "accepted", "a fixed Major at low risk does not force a re-audit"
     assert seen["amendments"] and seen["amendments"][0]["kind"] == "editorial"
@@ -167,7 +165,8 @@ def test_the_lighter_run_needs_fewer_review_rounds_than_the_ladder(tmp_path: Pat
     rounds = sorted((seen["project"] / "reviews").glob("goldfish_*.md"))
     texts = [path.read_text(encoding="utf-8") for path in rounds]
     markers = [json.loads(text.split("<!-- research-goldfish ", 1)[1].split(" -->", 1)[0]) for text in texts]
-    # Every reviewed round used one combined stage; the waiver and the amendment reviewed nothing.
+    # Every reviewed round used one combined stage; the amendment reviewed nothing.
+    # At policy 8 no waiver is needed: one combined round covers spec and planning.
     assert all(marker["stages"] in (["combined"], []) for marker in markers), markers
-    assert sum("## Standing waiver" in text for text in texts) == 1
+    assert sum("## Standing waiver" in text for text in texts) == 0
     assert sum("## Amendment" in text for text in texts) == 1

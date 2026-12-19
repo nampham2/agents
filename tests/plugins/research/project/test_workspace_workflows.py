@@ -85,6 +85,22 @@ def test_readiness_lists_the_release_record_the_full_hash_gate_and_the_diff_roun
     assert after["diff_round"] == {"owed": True, "errors": []}
 
 
+def test_readiness_is_the_advisory_grouping_of_validate_close(tmp_path: Path) -> None:
+    repository = make_repository(tmp_path)
+    linked = add_worktree(repository)
+    project = make_project(tmp_path, repository)
+    record(project, linked)
+    report = workspace_lib.validate_project(project, close=True, check_index=True)
+    assert report.errors, "the fixture must carry a closure finding for the comparison to mean something"
+
+    result = workflow(project, "readiness", {})
+
+    assert set(result) == {"valid", "groups", "worktrees", "merge_requirements", "checks"}
+    grouped = [item["finding"] for items in result["groups"].values() for item in items]
+    assert sorted(grouped) == sorted([*report.errors, *report.warnings])
+    assert result["valid"] is report.valid
+
+
 def test_a_version_exemption_means_no_release_is_required(delivered: tuple[Path, Path, Path]) -> None:
     project, linked, _ = delivered
     retarget(project, "release")

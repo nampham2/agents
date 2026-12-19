@@ -78,7 +78,7 @@ def test_policy_six_keeps_the_durable_and_the_packet_fields() -> None:
 
 def test_the_predicates_tolerate_malformed_state_and_older_policies() -> None:
     not_a_state: Any = []
-    for state in (not_a_state, {}, {"policy_version": 8}, {"policy_version": "6"}, {"policy_version": 5}):
+    for state in (not_a_state, {}, {"policy_version": 9}, {"policy_version": "6"}, {"policy_version": 5}):
         assert lib.modes_enabled(state) is False
         assert lib.coordinator_enabled(state) is False
         assert lib.automated_enabled(state) is False
@@ -93,11 +93,11 @@ def test_the_predicates_tolerate_malformed_state_and_older_policies() -> None:
 
 def test_unlisted_option_keys_are_returned_at_every_policy() -> None:
     not_a_state: Any = "not a state"
-    for state in (not_a_state, {}, {"policy_version": 8}, {"policy_version": "5"}):
+    for state in (not_a_state, {}, {"policy_version": 9}, {"policy_version": "5"}):
         assert lib.option_keys(state) == OLD_KEYS
     assert [lib.option_keys({"policy_version": p}) for p in POLICY_VERSIONS] == [
         *[OLD_KEYS] * 5, (*OLD_KEYS, "delegating"), (*OLD_KEYS, "coordinator", "automated"),
-        (*OLD_KEYS, "coordinator", "mode"),
+        (*OLD_KEYS, "coordinator", "mode"), (*OLD_KEYS, "coordinator", "mode"),
     ]
 
 

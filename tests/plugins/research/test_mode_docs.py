@@ -199,7 +199,7 @@ def test_stopping_and_schema_name_the_mode_facts() -> None:
     schema = flat("references/workspace-schema.md")
     for needle in (
         # Changed at policy 7 (T10): `policy_version` ranges from 0 to 7 now.
-        "policy_version (0 to 7)", "coordinator", "automated", "automated_decisions", "mode_counters",
+        "policy_version (0 to 8)", "coordinator", "automated", "automated_decisions", "mode_counters",
         "replan", "persona",
     ):
         assert needle in schema, needle
@@ -472,8 +472,8 @@ def test_the_options_table_and_messages_cover_policy_seven() -> None:
 def test_the_schema_reference_has_policy_seven() -> None:
     text = flat("references/workspace-schema.md")
     for needle in (
-        "policy_version (0 to 7)", "opt_in", "dangerous_actions", "mode (normal or lightweight",
-        "migrate-policy --to 7", "A new project starts at policy 7",
+        "policy_version (0 to 8)", "opt_in", "dangerous_actions", "mode (normal or lightweight",
+        "migrate-policy --to 7", "A new project starts at policy 8",
     ):
         assert needle in text, needle
     assert "starts at policy 6" not in text

@@ -34,9 +34,11 @@ from workspace_lib import (
     load_memory_topics,
     memory_findings,
     memory_index_path,
+    memory_project_ids,
     memory_staging_warnings,
     memory_topic_body,
     memory_topic_warnings,
+    memory_ttl_projects,
     parse_memory_frontmatter,
     parse_memory_topic,
     postmortem_index_path,
@@ -1094,3 +1096,53 @@ class DescriptionCapTests(MemoryRootTestCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+class RetirementTtlTests(MemoryRootTestCase):
+    """A topic no project cited for five project ids is due for retirement, listed by --dry-run.
+
+    `updated` is the observable: it dates the last promotion, compaction or retirement, so a project
+    id dated after it is a project that passed without touching the topic. The dry run writes
+    nothing; the retirement itself stays the caller's decision.
+    """
+
+    def retire(self, *args: str) -> "tuple[int, dict[str, object]]":
+        command = ["manage_workspace", "retire-memory", "steady", *args, "--workspace-root", str(self.workspace)]
+        stdout = io.StringIO()
+        with unittest.mock.patch.object(sys, "argv", command), unittest.mock.patch("sys.stdout", stdout):
+            code = manage_workspace.main()
+        return code, json.loads(stdout.getvalue())
+
+    def projects(self, count: int) -> None:
+        for index in range(1, count + 1):
+            (self.workspace / f"2026-10-{index:02d}-001").mkdir()
+
+    def test_five_projects_untouched_is_due_and_the_dry_run_writes_nothing(self) -> None:
+        path = self.write_topic("steady", updated="2026-09-30")
+        before = path.read_text(encoding="utf-8")
+        self.projects(5)
+        code, outcome = self.retire("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual((outcome["ttl_projects"], outcome["ttl_due"]), (5, True))
+        self.assertEqual((outcome["dry_run"], outcome["status"]), (True, "retired"))
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    def test_four_projects_untouched_is_not_due(self) -> None:
+        self.write_topic("steady", updated="2026-09-30")
+        self.projects(4)
+        code, outcome = self.retire("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual((outcome["ttl_projects"], outcome["ttl_due"]), (4, False))
+
+    def test_a_project_on_the_updated_day_does_not_count_as_untouched(self) -> None:
+        self.write_topic("steady", updated="2026-10-02")
+        self.projects(5)
+        _, outcome = self.retire("--dry-run")
+        self.assertEqual(outcome["ttl_projects"], 3)
+
+    def test_a_topic_without_an_updated_date_is_never_counted_untouched(self) -> None:
+        topic = MemoryTopic(path=self.memory / "x.md", name="x", description="d", kind="method", scope="s")
+        self.assertEqual(memory_ttl_projects(topic, ["2026-10-01-001", "2026-10-02-001"]), 0)
+
+    def test_an_unreadable_workspace_root_yields_no_project_ids(self) -> None:
+        self.assertEqual(memory_project_ids(self.root / "missing"), [])

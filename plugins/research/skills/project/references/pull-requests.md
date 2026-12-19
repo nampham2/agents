@@ -1,6 +1,6 @@
 # Merge requests and delivery
 
-Read this before a review ask, a test deploy and repository closure. An MR means a GitHub pull
+Read this before a review ask, test deploy and repository closure. An MR is a GitHub pull
 request or a GitLab merge request.
 
 ## Before asking for review or deploying a test
@@ -23,16 +23,17 @@ record the merge, then close/remove. Other targets follow the table in worktrees
    Goldfish round ([goldfish-review.md](goldfish-review.md)). Record `"operation":"release"`
    with `version` ([versioning.md](versioning.md)). If main
    released past the base, ask the user, then add `"base_moved":true` and a `reason`.
-3. Run `readiness` with `required_checks` (host-required); fix each `checks.missing` name;
-   merge_requirements lists what the merge checks. The merge record may quote the batched alignment
-   reply for the merge and its method. The quote is stale when the delivery target changed
-   (`retarget`) or the reply did not name the method. Then ask again after `readiness`. Ask for
-   `squash`, `merge` or `rebase`. This is a prose rule: no tool gate checks it.
+3. Run `readiness` with `required_checks` (host-required) as advisory: `gh pr checks` is the CI
+   check; `checks.missing` is a hint. `merge_requirements` lists what the merge checks.
+   The merge record may quote the batched alignment reply for the merge and its method. The quote
+   is stale when the delivery target changed (`retarget`) or the reply did not name the method.
+   Then ask again after `readiness`. Ask for `squash`, `merge` or `rebase`. This is a prose rule:
+   no tool gate checks it.
 4. After a yes, merge on the host; a legacy `local_only` worktree merges in the main checkout, with
    the commit main then points to as `evidence`. Record `"operation":"merge"` with
    `"merge_state":"merged"`, `method`, `evidence` (merge commit or URL), `merged_head` (the reviewed
    branch head, full hex), `merged_commit` (host merge commit) and the user's words. A PR merged
-   without a diff round: open one at the PR head (`commit`) first. Fix commits after the reviewed
+   without a diff round: open one at its head (`commit`) first. Fix commits after the reviewed
    round go in `fix_commits`: full hex, each fixing a finding of that round, none left out.
 5. After a no, record `"merge_state":"declined"` with the user's words; the worktree stays.
 

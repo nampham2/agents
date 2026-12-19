@@ -41,6 +41,10 @@ TARGETS = ("spec", "planning", "design", "diff")
 STAGES = ("comprehension", "design-critic", "zoom-out", "readiness", "combined")
 # Targets whose rounds need only the combined stage and whose outcome turns on Blockers alone.
 LIGHT_TARGETS = ("spec", "planning")
+# From this policy one round reviews spec and planning: the planning round carries both versions and the
+# design round is off the default path (opened only on request). Below it every target keeps its own round.
+COMBINED_POLICY = 8
+PAIR_SEPARATOR = ":"
 OUTCOMES = ("open", "accepted", "accepted-residual", "reaudit-required", "waived")
 PASSING = frozenset({"accepted", "accepted-residual", "waived"})
 SEVERITIES = ("Blocker", "Major", "Nit")
@@ -241,6 +245,29 @@ def _document(path: Path, label: str) -> str:
     return read_text(path)
 
 
+def _combined_policy(state: "dict[str, Any]") -> bool:
+    """Whether one round reviews spec and planning: policy 8 or later."""
+    return workspace_lib.delivery_rules(state).policy >= COMBINED_POLICY
+
+
+def _pair(spec_text: str, planning_text: str) -> str:
+    """The version one combined round covers: the spec and planning proposal digests, spec first."""
+    return f"{proposal_digest('requirements', spec_text)}{PAIR_SEPARATOR}{proposal_digest('planning', planning_text)}"
+
+
+def _pair_parts(version: object) -> "tuple[str, str] | None":
+    """The two digests of a combined round's version, or None for an ordinary one-target version."""
+    parts = version.split(PAIR_SEPARATOR) if isinstance(version, str) else []
+    return (parts[0], parts[1]) if len(parts) == 2 else None
+
+
+def _documents_pair(project: Path) -> str:
+    return _pair(
+        _document(project / "spec.md", "spec.md"),
+        _document(planning_path(project), "the planning document"),
+    )
+
+
 def version_for(
     project: Path, state: "dict[str, Any]", target: str, worktree: "str | None" = None, commit: object = None
 ) -> str:
@@ -248,6 +275,8 @@ def version_for(
     if target == "spec":
         return proposal_digest("requirements", _document(project / "spec.md", "spec.md"))
     if target == "planning":
+        if _combined_policy(state):
+            return _documents_pair(project)
         return proposal_digest("planning", _document(planning_path(project), "the planning document"))
     if target == "design":
         return design_digest(_document(project / DESIGN_DOCUMENT, DESIGN_DOCUMENT))
@@ -387,8 +416,21 @@ def _pinned_advisory(state: "dict[str, Any]", current: Round) -> "list[str]":
     return head_advisory(entry, current.reviewed)
 
 
+def _combined_target_refusal(state: "dict[str, Any]", target: str) -> "str | None":
+    """Why a spec round is refused at policy 8: the combined round is keyed to planning."""
+    if _combined_policy(state) and target == "spec":
+        return (
+            f"at policy {COMBINED_POLICY} and later one combined round reviews spec and planning; "
+            "open it for target 'planning'"
+        )
+    return None
+
+
 def open_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> Written:
     target, worktree, commit = _target_fields(state, request)
+    combined_refusal = _combined_target_refusal(state, target)
+    if combined_refusal is not None:
+        raise WorkspaceError(combined_refusal)
     stages = _stages(request.get("stages"))
     reviewed = version_for(project, state, target, worktree, commit)
     rounds = round_documents(project)
@@ -440,12 +482,19 @@ def _artifact_exists(project: Path, artifact: str) -> bool:
     return candidate.is_relative_to(project.resolve()) and candidate.is_file()
 
 
+def _artifact_problem(project: Path, artifact: object, reviewed: "str | None") -> bool:
+    """Whether `artifact` is neither an existing workspace file nor the commit the round reviewed."""
+    if not isinstance(artifact, str):
+        return True
+    return artifact != reviewed and not _artifact_exists(project, artifact)
+
+
 def _minor_as_nit(finding: "dict[str, Any]") -> "dict[str, Any]":
     """A reviewer may write Minor; the stored finding says Nit, so later readers see one word."""
     return {**finding, "severity": "Nit"} if finding.get("severity") == "Minor" else finding
 
 
-def _findings(value: object, project: Path) -> "list[dict[str, Any]]":
+def _findings(value: object, project: Path, reviewed: "str | None" = None) -> "list[dict[str, Any]]":
     findings: "list[dict[str, Any]]" = []
     for item in list_input(value, 200, "findings"):
         finding = _minor_as_nit(object_input(item, FINDING_FIELDS, FINDING_REQUIRED, where="finding"))
@@ -463,8 +512,10 @@ def _findings(value: object, project: Path) -> "list[dict[str, Any]]":
         if triage == "FIX" and not finding.get("resolution"):
             raise WorkspaceError(f"{label}: a FIX needs a resolution")
         artifact = finding.get("artifact")
-        if artifact is not None and not (isinstance(artifact, str) and _artifact_exists(project, artifact)):
-            raise WorkspaceError(f"{label}: artifact must be an existing workspace-relative file")
+        if artifact is not None and _artifact_problem(project, artifact, reviewed):
+            raise WorkspaceError(
+                f"{label}: artifact must be an existing workspace-relative file or the reviewed commit"
+            )
         findings.append(finding)
     return findings
 
@@ -497,12 +548,15 @@ def _stranded_open_refusal(
     appends a round too, so it takes the same guard without the escape.
     """
     series = [item for item in rounds if item.key == (target, worktree)]
+    if target in LIGHT_TARGETS and worktree is None and _combined_policy(state):
+        # One combined round reviews both documents, so an open round of either blocks the other.
+        series = [item for item in rounds if item.worktree is None and item.target in LIGHT_TARGETS]
     if not series or series[-1].outcome != "open":
         return None
     latest = series[-1]
     if escape and target in ("design", "diff") and _risk_of(state) == "high" and set(latest.stages) != set(LADDER):
         return None
-    return f"Goldfish round {latest.number:02d} ({target}) is open; close it first"
+    return f"Goldfish round {latest.number:02d} ({latest.target}) is open; close it first"
 
 
 def _round_to_close(project: Path, request: "dict[str, Any]") -> Round:
@@ -525,7 +579,7 @@ def close_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]
     current = _round_to_close(project, request)
     number = current.number
     reports = _reports(request.get("reports"), current.stages)
-    findings = _findings(request.get("findings"), project)
+    findings = _findings(request.get("findings"), project, current.reviewed if current.pinned else None)
     confirmation = _confirmation(request["confirmation"]) if "confirmation" in request else None
     if current.pinned:
         resolved = current.reviewed
@@ -638,6 +692,9 @@ def _capped_outcome(
 
 def waive_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]") -> Written:
     target, worktree, commit = _target_fields(state, request)
+    combined_refusal = _combined_target_refusal(state, target)
+    if combined_refusal is not None:
+        raise WorkspaceError(combined_refusal)
     standing = _standing_applies(state, request)
     reason = string_input(request.get("reason") if "reason" in request else (
         workspace_lib.review_fallback(state)["reason"] if standing else None), "reason")
@@ -737,6 +794,9 @@ def amend_round(project: Path, state: "dict[str, Any]", request: "dict[str, Any]
     target = _choice(request.get("target"), TARGETS, "target")
     if target not in LIGHT_TARGETS:
         raise WorkspaceError("amend applies to spec and planning only; a design or diff change needs a round")
+    combined_refusal = _combined_target_refusal(state, target)
+    if combined_refusal is not None:
+        raise WorkspaceError(combined_refusal)
     kind = _choice(request.get("kind"), AMEND_KINDS, "kind")
     reason = string_input(request.get("reason"), "reason")
     version = version_for(project, state, target, None, None)
@@ -882,15 +942,18 @@ SUBJECT = {"spec": "spec.md", "planning": "the planning document", "design": DES
 ENTRY_HEADING = re.compile(r"^### (?P<stamp>\d{4}-\d{2}-\d{2}T\S+) \u2014 ", re.MULTILINE)
 
 
-def round_errors(project: Path, target: str, worktree: "str | None", version: str) -> "list[str]":
+def round_errors(
+    project: Path, target: str, worktree: "str | None", version: str, series_target: "str | None" = None
+) -> "list[str]":
     """Why no current round covers `version` of the target; empty when the latest round passes and matches.
 
     The latest round for the target decides, so a later open, unaccepted or stale round closes the gate
-    even when an earlier round passed.
+    even when an earlier round passed. `series_target` reads another target's rounds when one round
+    covers two documents (policy 8), while the messages still name `target`.
     """
-    series = [item for item in round_documents(project) if item.key == (target, worktree)]
+    series = [item for item in round_documents(project) if item.key == (series_target or target, worktree)]
     head = f"goldfish gate '{target}'"
-    shown = f"{SUBJECT[target]} version {version[:12]}"
+    shown = f"{SUBJECT[target]} version {_short_version(version)}"
     if not series:
         return [
             f"{head}: no round covers {shown}; run a round (references/goldfish-review.md) "
@@ -904,16 +967,47 @@ def round_errors(project: Path, target: str, worktree: "str | None", version: st
         ]
     if latest.resolved != version:
         return [
-            f"{head}: the latest round ({latest.number:02d}) covers version {str(latest.resolved)[:12]}, but "
-            f"{SUBJECT[target]} is now {version[:12]}; run a new round or record a waiver"
+            f"{head}: the latest round ({latest.number:02d}) covers version "
+            f"{_short_version(str(latest.resolved))}, but {SUBJECT[target]} is now "
+            f"{_short_version(version)}; run a new round or record a waiver"
         ]
     return []
+
+
+def _short_version(version: str) -> str:
+    """A version for a message: a combined pair shows both halves, so a changed half is visible."""
+    parts = str(version).split(":")
+    if len(parts) == 2:
+        return f"{parts[0][:8]}:{parts[1][:8]}"
+    return str(version)[:12]
 
 
 def _latest_passing(rounds: "list[Round]", target: str) -> "Round | None":
     """The latest closed round of a document target when it passed; an open round is not closed."""
     closed = [item for item in rounds if item.key == (target, None) and item.outcome != "open"]
     return closed[-1] if closed and closed[-1].outcome in PASSING else None
+
+
+def _pair_covered(pair: "tuple[str, str]", texts: "dict[str, str]") -> bool:
+    """Whether a combined round's digests cover every named document in `texts` (spec and planning)."""
+    expected = {"spec": ("requirements", pair[0]), "planning": ("planning", pair[1])}
+    return all(
+        proposal_digest(kind, text) == digest
+        for name, text in texts.items()
+        if name in expected
+        for kind, digest in (expected[name],)
+    )
+
+
+def _covers_current(project: Path, item: Round, kind: str, path: Path) -> bool:
+    """Whether a closed round still covers its document; a combined round covers spec and planning."""
+    pair = _pair_parts(item.resolved)
+    if pair is None:
+        return item.resolved == proposal_digest(kind, read_text(path))
+    spec_path, plan_path = project / "spec.md", planning_path(project)
+    spec_ok = not spec_path.is_file() or proposal_digest("requirements", read_text(spec_path)) == pair[0]
+    plan_ok = not plan_path.is_file() or proposal_digest("planning", read_text(plan_path)) == pair[1]
+    return spec_ok and plan_ok
 
 
 def stale_round_warnings(project: Path, before: "dict[str, str]", after: "dict[str, str]") -> "list[str]":
@@ -924,9 +1018,24 @@ def stale_round_warnings(project: Path, before: "dict[str, str]", after: "dict[s
     """
     rounds = round_documents(project)
     found = []
+    combined = next(
+        (item for item in reversed(rounds) if item.outcome in PASSING and _pair_parts(item.resolved)), None
+    )
+    if combined is not None:
+        pair = _pair_parts(combined.resolved)
+        if pair is not None and _pair_covered(pair, before) and not _pair_covered(pair, after):
+            found.append(
+                f"goldfish round {combined.number:02d} ({combined.outcome}) no longer covers spec.md and the "
+                "planning document after this write; the next confirmation needs a delta round. "
+                "Edit before closing a round."
+            )
     for target, kind in (("spec", "requirements"), ("planning", "planning")):
         latest = _latest_passing(rounds, target) if target in before and target in after else None
-        if latest and proposal_digest(kind, before[target]) == latest.resolved != proposal_digest(kind, after[target]):
+        if (
+            latest
+            and _pair_parts(latest.resolved) is None
+            and proposal_digest(kind, before[target]) == latest.resolved != proposal_digest(kind, after[target])
+        ):
             found.append(
                 f"goldfish round {latest.number:02d} ({latest.outcome}) no longer covers {SUBJECT[target]} after "
                 "this write; the next confirmation needs a delta round. Edit before closing a round."
@@ -941,10 +1050,16 @@ def confirm_gate_errors(
     if not workspace_lib.is_goldfish_gated(state):
         return []
     errors: "list[str]" = []
+    combined = _combined_policy(state)
+    pair = _pair(spec_text, planning_text) if combined else ""
     if "requirements" in kinds:
-        errors += round_errors(project, "spec", None, proposal_digest("requirements", spec_text))
+        if combined:
+            errors += round_errors(project, "spec", None, pair, series_target="planning")
+        else:
+            errors += round_errors(project, "spec", None, proposal_digest("requirements", spec_text))
     if "planning" in kinds:
-        errors += round_errors(project, "planning", None, proposal_digest("planning", planning_text))
+        version = pair if combined else proposal_digest("planning", planning_text)
+        errors += round_errors(project, "planning", None, version)
     return errors
 
 
@@ -964,8 +1079,9 @@ def design_gate_errors(project: Path, previous: "dict[str, Any]", candidate: "di
 
     Each state is classified from its own data, so a task that becomes a code task by an outputs edit
     while running fires the gate, and a started task that resumes (`BLOCKED` to `RUNNING`) does not.
+    From policy 8 the design round is off the default path (opened only on request), so the gate does not fire.
     """
-    if not workspace_lib.is_goldfish_gated(candidate) or _code_started(previous):
+    if not workspace_lib.is_goldfish_gated(candidate) or _combined_policy(candidate) or _code_started(previous):
         return []
     named_roots = recorded_root_paths(candidate)
     running = any(
@@ -1304,7 +1420,7 @@ def goldfish_findings(project: Path) -> "list[str]":
         elif target in ("spec", "planning"):
             path = project / "spec.md" if target == "spec" else planning_path(project)
             kind = "requirements" if target == "spec" else "planning"
-            if path.is_file() and item.resolved != proposal_digest(kind, read_text(path)):
+            if path.is_file() and not _covers_current(project, item, kind, path):
                 found.append(
                     f"Goldfish round {item.number:02d} covers an earlier version of {SUBJECT[target]}; "
                     "the next confirmation needs a delta round"
@@ -1362,6 +1478,21 @@ def _worktree_event_warnings(
     return found
 
 
+def _passed_versions(rounds: "list[Round]", combined: bool) -> "set[tuple[str, str | None, str | None]]":
+    """The passing versions by target; at policy 8 one combined round counts as both spec and planning."""
+    passed: "set[tuple[str, str | None, str | None]]" = set()
+    for item in rounds:
+        if item.outcome not in PASSING:
+            continue
+        pair = _pair_parts(item.resolved)
+        if combined and item.target == "planning" and item.worktree is None and pair is not None:
+            # One combined round covers both confirmations: each digest counts as its own target.
+            passed.update({("spec", None, pair[0]), ("planning", None, pair[1])})
+        else:
+            passed.add((item.target, item.worktree, item.resolved))
+    return passed
+
+
 def goldfish_event_warnings(project: Path, state: "dict[str, Any]") -> "list[str]":
     """Gate events at or after the instant that no round covers: what an older launcher leaves behind.
 
@@ -1371,8 +1502,9 @@ def goldfish_event_warnings(project: Path, state: "dict[str, Any]") -> "list[str
     if not workspace_lib.is_goldfish_gated(state):
         return []
     policy = workspace_lib.delivery_rules(state).policy
+    combined = policy >= COMBINED_POLICY
     rounds = round_documents(project)
-    passed = {(item.target, item.worktree, item.resolved) for item in rounds if item.outcome in PASSING}
+    passed = _passed_versions(rounds, combined)
     found: "list[str]" = []
     spec_path = project / "spec.md"
     spec_text = read_text(spec_path) if spec_path.is_file() else ""
@@ -1387,7 +1519,7 @@ def goldfish_event_warnings(project: Path, state: "dict[str, Any]") -> "list[str
                 f"the {target} confirmation {marker.group('review_id')} was recorded at {stamp} with no Goldfish "
                 "round for that version"
             )
-    if has_code_task(state):
+    if has_code_task(state) and not combined:
         designed = any(item[0] == "design" for item in passed)
         named_roots = recorded_root_paths(state)
         for task in _objects(state.get("tasks")):

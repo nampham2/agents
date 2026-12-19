@@ -13,7 +13,7 @@ Send each with `research-project workflow <project-dir> <action> -`. Add `--sche
 | --- | --- | --- |
 | `gate-discover` | `{}` | Candidate commands and source files from the target repository. Writes nothing. |
 | `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format` and the optional keys of [Scope](#scope), and `remove`, a list of command ids to drop; one of the two is needed. `waive` adds `kinds` and `reason`. |
-| `gate-run` | `task`, optional `scope` | Runs the approved commands, the diff scan, diff coverage and complexity. Writes `observability/<task>.json` and a finding. |
+| `gate-run` | `task`, optional `scope` | Runs the approved commands in parallel, the diff scan, diff coverage and complexity. Writes `observability/<task>.json` and a finding. Its result carries `exit_code` and `output`, and `cached: true` on a cache hit. |
 
 `gate-run` needs no `expected_revision`; `gates` does. `gate-run` takes `task` and an optional
 `scope` that overrides the command's scope for one run.
@@ -38,6 +38,22 @@ finish on a `changed` run. A merge record, and the move to `DONE`, need a passin
 current tree. A fix after the last code task needs a new code task whose run is `full`. An approved
 command with a bad key is refused with `scope must be changed or full`, `accepts_paths must be true
 or false` or `tests_dir must be a relative directory`.
+
+## Runs
+
+`gate-run` runs the approved commands at once, each in its own process. Each command has its own
+scratch directory, so its coverage report is its own file; the reports are merged only after all
+commands finish. The tests commands take turns, because pytest-cov writes one `.coverage` data file
+in the repository.
+
+The captured output is listed in command order, never completion order, and the run's `exit_code` is
+the first non-zero exit in that order. A command that cannot launch fails, but the others still run.
+
+A passing run whose commands all ran `full` is cached under a key of the tree hash, the approved
+command set and the tool version, one entry per key. A later `full` run of the same task on the same
+key returns the recorded result with `cached: true` and runs nothing. A failure is never cached. A
+changed tree, approval or tool version misses the cache. `changed` stays the default scope: only a
+run asked for as `full` reads the cache.
 
 ## Workflow
 
@@ -77,10 +93,10 @@ agent waives no gate except `no-repository` (R-GATE5). The codes are row ids of 
 Gates run in the recorded worktree that holds the task's changes, else the `target` entry. With
 neither, the run refuses with `gates-ambiguous-worktree`, naming the candidates. A task whose
 required code outputs sit in two recorded worktrees is refused the same way, naming both worktrees:
-split it into one task
-per worktree, because one approval gates one repository and the other is never left ungated. A
-`target` worktree may be recorded from a
-repository subdirectory.
+split it into one task per
+worktree, because one approval gates one repository and the other is never left ungated. A
+`target` worktree may be recorded from a repository
+subdirectory.
 
 `research-project` runs the plugin copy in the project's recorded `target` worktree when
 `manage_workspace.py` there is readable and `python_select.sh` is present beside it, so a

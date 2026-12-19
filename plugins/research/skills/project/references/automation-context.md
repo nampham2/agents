@@ -26,7 +26,9 @@ selects a decision, finding or evidence record ID; `section` selects an exact he
 planning sections. Reads default to 2,000 characters, maximum 20,000, with `next_offset` and
 truncation metadata. `next_offset: null` ends pagination; `truncated` also marks pages omitting
 earlier content. `if_sha256` suppresses unchanged content only if the caller still holds it; after
-context loss, reread. Handoff reads omit generated metadata block.
+context loss, reread. Handoff reads omit the generated metadata.
+
+`resume` also returns `token_handle`, a session-scoped name for these tokens that `tokens` accepts.
 
 ```json
 {"task":"T01","max_chars":12000,"selections":[

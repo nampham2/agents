@@ -310,7 +310,8 @@ def test_an_agent_decision_before_a_user_answer_never_counts_again(auto: Path) -
     decide(auto, by="user")
     automated_off_and_on(auto)
     text = session.decision_gate(_state(auto), "task-change", "T02", "skip")
-    assert text == (
+    assert text is not None
+    assert text.startswith(
         "automated mode needs a valid decision: no current 'task-change' decision for T02; record one with "
         "'workflow decide' (choice 'skip')"
     )

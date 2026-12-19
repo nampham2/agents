@@ -77,6 +77,7 @@ from workspace_operations import (
     finish_and_checkpoint,
     follow_up_project,
     init_project,
+    record_dispatch_event,
     require_new_tags,
     task_operation,
 )
@@ -632,6 +633,10 @@ def _build_parser() -> argparse.ArgumentParser:
     retire.add_argument("slug")
     retire.add_argument("--superseded-by", default="", dest="superseded_by", help="slug of the topic that replaces it")
     retire.add_argument("--reactivate", action="store_true", help="set the topic active again")
+    retire.add_argument(
+        "--dry-run", action="store_true", dest="dry_run",
+        help="print the planned retirement and the TTL age (projects untouched); writes nothing",
+    )
     retire.add_argument("--updated", default="", help="YYYY-MM-DD; defaults to today")
     retire.add_argument(
         "--workspace-root",
@@ -930,9 +935,11 @@ def _command_retire_memory(args: argparse.Namespace) -> int:
         superseded_by=args.superseded_by,
         reactivate=args.reactivate,
         updated=args.updated,
+        dry_run=args.dry_run,
         lock_timeout=args.lock_timeout,
     )
-    rebuild_index(workspace_root, lock_timeout=args.lock_timeout)
+    if not args.dry_run:
+        rebuild_index(workspace_root, lock_timeout=args.lock_timeout)
     print(json.dumps(outcome, indent=2))
     return 0
 
@@ -1087,6 +1094,8 @@ def _command_update(args: argparse.Namespace) -> int:
     warnings = gate_warnings + verification_order_warnings(state["tasks"]) + reason_reference_warnings(
         before_tasks, state["tasks"], args.project_directory.resolve().parent
     )
+    if state.get("worker_event_error"):
+        warnings.append(f"worker event not recorded: {state['worker_event_error']}")
     if args.json:
         print(json.dumps({
             "operation": "project.update", "project_directory": str(args.project_directory.resolve()),
@@ -1131,6 +1140,8 @@ def _command_task(args: argparse.Namespace) -> int:
             observation_record_ids=args.observation_records,
             replan=args.replan, replan_reason=args.replan_reason,
         )
+        if args.action == "start":
+            record_dispatch_event(args.project_directory, args.task_id, result)
     print(json.dumps(result, indent=2))
     return 0
 

@@ -436,3 +436,206 @@ def test_a_held_attempt_does_not_block_finishing_another_task(four: Path) -> Non
     record = lib.record_evidence_result(four, "T02", [sys.executable, "-c", "pass"]).record_id
     task_operation(four, "finish", "T02", expected_revision=_load_state(four)["revision"], evidence_record_ids=[record])
     assert _task(four, "T02")["status"] == "DONE"
+
+
+# --- policy 8: the tool writes the dispatch and finish events (T12, card g4WPiSSO) ----------------
+
+def policy_eight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A coordinator project at policy 8; T09 adds 8 to POLICY_VERSIONS, so the test does it here."""
+    import workspace_lib
+
+    from tests.plugins.research.project.test_coordinator_gate import _project
+
+    monkeypatch.setattr(workspace_lib, "POLICY_VERSIONS", (*workspace_lib.POLICY_VERSIONS, 8))
+    return _project(tmp_path, 8)
+
+
+def test_policy_eight_writes_intent_on_start_and_completed_on_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The two manual worker-event calls of a task disappear: the tool records dispatch and finish."""
+    from tests.plugins.research.project.test_coordinator_gate import _evidence, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    assert manage("task", project, "start", "T02", "--expected-revision", _revision(project)) == 0
+    assert [item["event"] for item in lines(project, "T02")] == ["intent"]
+    record = _evidence(project, "T02")
+    assert manage(
+        "task", project, "finish", "T02", "--expected-revision", _revision(project), "--evidence", record,
+        "--replan", "none", "--replan-reason", "nothing to change",
+    ) == 0
+    recorded = lines(project, "T02")
+    assert [item["event"] for item in recorded] == ["intent", "completed"]
+    assert recorded[0]["attempt_id"] == recorded[1]["attempt_id"] == "T02-1-1"
+
+
+def test_policy_seven_writes_no_worker_event_from_the_tool(tmp_path: Path) -> None:
+    """Below policy 8 the project keeps today's behaviour: a start writes no worker line."""
+    from tests.plugins.research.project.test_coordinator_gate import _project, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = _project(tmp_path, 7)
+    assert manage("task", project, "start", "T02", "--expected-revision", _revision(project)) == 0
+    assert lines(project, "T02") == []
+
+
+def test_a_second_start_while_an_attempt_is_open_writes_no_second_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.plugins.research.project.test_coordinator_gate import _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    manage("task", project, "block", "T02", "--expected-revision", _revision(project), "--reason", "waiting")
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    assert [item["event"] for item in lines(project, "T02")] == ["intent"]
+
+
+def test_a_damaged_worker_line_is_reported_on_the_start_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests.plugins.research.project.test_coordinator_gate import _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    (project / "tasks").mkdir(exist_ok=True)
+    (project / "tasks/T02.md").write_text("# Task T02 notes\n<!-- research-worker {not json -->\n", encoding="utf-8")
+    assert manage("task", project, "start", "T02", "--expected-revision", _revision(project)) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert "damaged research-worker line" in result["worker_event_error"]
+
+
+def test_the_finish_event_needs_an_open_attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from workspace_operations import record_finish_event
+
+    project = policy_eight(tmp_path, monkeypatch)
+    record_finish_event(project, "T02")
+    assert lines(project, "T02") == []
+
+
+def test_policy_eight_writes_the_successors_intent_on_finish_start_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--start-next` starts a task outside the `task start` branch, so it records its intent too."""
+    from tests.plugins.research.project.test_coordinator_gate import _evidence, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    record = _evidence(project, "T02")
+    assert manage(
+        "task", project, "finish", "T02", "--expected-revision", _revision(project), "--evidence", record,
+        "--replan", "none", "--replan-reason", "nothing to change", "--start-next", "T01",
+    ) == 0
+    assert [item["event"] for item in lines(project, "T02")] == ["intent", "completed"]
+    assert [item["event"] for item in lines(project, "T01")] == ["intent"]
+
+
+def test_a_refused_finish_event_does_not_replace_the_finish_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The finish event is best effort, like the dispatch one: the gate's own refusal is the message."""
+    from workspace_lib import WorkspaceError
+
+    from tests.plugins.research.project.test_coordinator_gate import _evidence, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    record = _evidence(project, "T02")
+
+    def refuse(*_: object, **__: object) -> None:
+        raise WorkspaceError("the event store is locked")
+
+    monkeypatch.setattr("workspace_operations._run_worker_event", refuse)
+    assert manage(
+        "task", project, "finish", "T02", "--expected-revision", _revision(project), "--evidence", record,
+        "--replan", "none", "--replan-reason", "nothing to change",
+    ) != 0
+    assert "needs a completed worker attempt" in capsys.readouterr().err
+
+
+def test_policy_eight_writes_intent_when_an_update_starts_a_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An update patch that moves a task to RUNNING is a start path: it records the same intent."""
+    from tests.plugins.research.project.test_coordinator_gate import _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    patch = tmp_path / "patch.json"
+    patch.write_text(
+        json.dumps({"status": "EXECUTING", "tasks": [{"id": "T02", "status": "RUNNING"}]}), encoding="utf-8"
+    )
+    assert manage("update", project, str(patch), "--expected-revision", _revision(project)) == 0
+    assert [item["event"] for item in lines(project, "T02")] == ["intent"]
+
+
+def test_a_refused_dispatch_event_on_update_is_printed_as_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The update path reports the refusal like task start does, instead of losing it."""
+    from tests.plugins.research.project.test_coordinator_gate import _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    (project / "tasks").mkdir(exist_ok=True)
+    (project / "tasks/T02.md").write_text("# Task T02 notes\n<!-- research-worker {not json -->\n", encoding="utf-8")
+    patch = tmp_path / "patch.json"
+    patch.write_text(
+        json.dumps({"status": "EXECUTING", "tasks": [{"id": "T02", "status": "RUNNING"}]}), encoding="utf-8"
+    )
+    assert manage("update", project, str(patch), "--expected-revision", _revision(project)) == 0
+    assert "worker event not recorded" in capsys.readouterr().err
+
+
+def test_a_refused_finish_event_is_reported_on_the_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The finish succeeds on a completed attempt and still reports a refused event write."""
+    import workspace_operations
+
+    from tests.plugins.research.project.test_coordinator_gate import _evidence, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    event(project, "completed", "completed-1", task="T02", attempt_id="T02-1-1")
+    record = _evidence(project, "T02")
+    monkeypatch.setattr(workspace_operations, "record_finish_event", lambda *a, **k: "the event store is locked")
+    result = workspace_operations.finish_and_checkpoint(
+        project, "T02", expected_revision=_revision(project), evidence_record_ids=[record],
+        replan="none", replan_reason="nothing to change",
+    )
+    assert result["worker_event_error"] == "the event store is locked"
+
+
+def test_a_spec_waiver_is_refused_at_policy_eight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The combined round is keyed to planning, so a spec waiver is refused there too."""
+    from workspace_goldfish import waive_round
+
+    project = policy_eight(tmp_path, monkeypatch)
+    with pytest.raises(WorkspaceError, match="one combined round reviews spec and planning"):
+        waive_round(project, _load_state(project), {"operation": "waive", "target": "spec", "reason": "no fresh agent"})
+
+
+def test_a_finish_start_next_records_the_intent_before_a_skipped_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A legacy handoff skips the checkpoint after the successor started: the intent is already written."""
+    from tests.plugins.research.project.test_coordinator_gate import _evidence, _revision
+    from tests.plugins.research.project.test_durability_effects import manage
+
+    project = policy_eight(tmp_path, monkeypatch)
+    (project / "handoff.md").write_text("# Handoff\n\nA legacy note.\n", encoding="utf-8")
+    manage("task", project, "start", "T02", "--expected-revision", _revision(project))
+    record = _evidence(project, "T02")
+    assert manage(
+        "task", project, "finish", "T02", "--expected-revision", _revision(project), "--evidence", record,
+        "--replan", "none", "--replan-reason", "nothing to change", "--start-next", "T01",
+    ) == 0
+    assert [item["event"] for item in lines(project, "T01")] == ["intent"]

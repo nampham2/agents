@@ -59,15 +59,15 @@ def _cli(*arguments: str) -> int:
 # --- the new-project policy and the mode option -------------------------------------------------------
 
 
-def test_a_new_project_starts_at_policy_seven_in_normal_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_new_project_starts_at_policy_eight_in_normal_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert 7 in lib.POLICY_VERSIONS
     monkeypatch.undo()  # tests/conftest.py moves the constant to None; read the shipped value
-    assert lib.NEW_PROJECT_POLICY == 7
+    assert lib.NEW_PROJECT_POLICY == 8
     target = tmp_path / "target"
     target.mkdir()
     created = lib.allocate_project(tmp_path / "workspace", title="Fresh", working_directory=target, create_root=True)
     state = _stored(created)
-    assert state["policy_version"] == 7 and "options" not in state
+    assert state["policy_version"] == 8 and "options" not in state
     assert lib.option_keys(state) == ("style_advice", "memory_staging", "reports", "coordinator", "mode")
     assert lib.project_options(state)["mode"] == "normal"
     assert lib.project_mode(state) == "normal"
@@ -126,7 +126,7 @@ def test_lightweight_needs_coordinator_and_an_opt_in(tmp_path: Path, monkeypatch
 def test_the_mode_readers_tolerate_malformed_state() -> None:
     not_a_state: Any = []
     for state in (
-        not_a_state, {}, {"policy_version": 8}, {"policy_version": "7"},
+        not_a_state, {}, {"policy_version": 9}, {"policy_version": "7"},
         {"policy_version": 7, "options": "lightweight"}, {"policy_version": 7, "options": {"mode": 1}},
         {"policy_version": 6, "options": {"mode": "lightweight"}},
     ):

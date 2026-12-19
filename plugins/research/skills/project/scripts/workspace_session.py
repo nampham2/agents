@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable
@@ -11,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from memory_search import memory_candidates, objective_text
-from workspace_fields import MAX_EVIDENCE_ROUNDS
+from workspace_fields import CONSEQUENTIAL_KINDS, DECISION_CHOICES, MAX_EVIDENCE_ROUNDS
 from workspace_lib import (
     CLOSURE_STEPS,
     DESIGN_DOCUMENT,
@@ -19,10 +21,13 @@ from workspace_lib import (
     MODE_PROJECT_FIELDS,
     SETTINGS_FIELDS,
     TASK_DURABLE_FIELDS,
+    WorkspaceConflict,
     WorkspaceError,
+    atomic_write_json,
     automated_enabled,
     commit_state,
     coordinator_enabled,
+    delivery_rules,
     document_sha256,
     load_json,
     modes_enabled,
@@ -57,6 +62,15 @@ def _load_state(project_dir: Path) -> dict[str, Any]:
 # The documents a guarded write names in its `tokens` field. Their tokens are whole-document SHA-256
 # values, so a write guard needs no external hashing command to be answered.
 TOKEN_DOCUMENTS = ("spec", "planning", "architecture", "reflection", "handoff", "memory-staging")
+# The policy that hands out a token handle, and the store of the handles it recorded: one JSON file per
+# handle under the project's `.operations/`, beside the journals and never read as one (its name is not
+# an operation ID). A handle names hashes already in the project, so it is not a secret; it lives for
+# the session that recorded it and stops resolving the moment one of its documents changes. The store
+# is a cache: recording prunes a handle once it is stale, and a write that fails (a read-only
+# checkout) just omits the handle.
+TOKEN_HANDLE_POLICY = 8
+TOKEN_HANDLE_NAME = re.compile(r"^th-[0-9a-f]{12}$")
+TOKEN_HANDLE_DIR = ".operations/handles"
 
 
 def document_token_path(project_dir: Path, name: str) -> Path:
@@ -87,6 +101,104 @@ def document_tokens(project_dir: Path) -> dict[str, str]:
     for path in sorted((project_dir / "tasks").glob("*.md")):
         tokens[f"tasks/{path.stem}"] = document_sha256(read_text(path, preserve_newlines=True))
     return tokens
+
+
+def _session_identity() -> dict[str, str] | None:
+    """The agent session this process runs in, from the host adapter, or None outside a host."""
+    from workspace_context import session_observation  # function-local: it imports this module
+
+    return session_observation()
+
+
+def _session_key(observation: dict[str, str] | None) -> str:
+    return "local" if observation is None else f"{observation['host']}:{observation['id']}"
+
+
+def token_handle_path(project_dir: Path, handle: str) -> Path:
+    """Resolve a handle name inside the project's handle store; a name is never a path."""
+    if not isinstance(handle, str) or TOKEN_HANDLE_NAME.fullmatch(handle) is None:
+        raise WorkspaceError(
+            f"unknown token handle {handle!r}; run 'research-project context {project_dir}' for a fresh one"
+        )
+    return project_dir / TOKEN_HANDLE_DIR / f"{handle}.json"
+
+
+def record_token_handle(project_dir: Path, tokens: dict[str, str]) -> str | None:
+    """Record the current tokens under a session-scoped handle and return the handle.
+
+    The handle is derived from the session and the token map, so reading the same documents twice
+    reuses one file and any changed document yields a different handle. It names hashes already in
+    the project; it never replaces the write guard's own before-hash comparison. None when the cache
+    cannot be written, which changes only the convenience, not the guard.
+    """
+    observation = _session_identity()
+    digest = hashlib.sha256(
+        json.dumps({"session": _session_key(observation), "tokens": tokens}, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    handle = "th-" + digest[:12]
+    path = token_handle_path(project_dir, handle)
+    if not path.exists():
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(
+                path, {"handle": handle, "session": observation, "tokens": tokens, "recorded": now_iso()}
+            )
+        except OSError:
+            return None
+    _prune_token_handles(path, tokens)
+    return handle
+
+
+def _prune_token_handles(path: Path, tokens: dict[str, str]) -> None:
+    """Drop the stale handles: one whose documents changed can never resolve again."""
+    for other in path.parent.glob("th-*.json"):
+        if other == path:
+            continue
+        try:
+            record = load_json(other)
+        except (OSError, ValueError, WorkspaceError):
+            # A damaged or vanished cache file must not break the read it was meant to speed up.
+            continue
+        if not isinstance(record, dict) or not isinstance(record.get("tokens"), dict):
+            continue
+        if any(tokens.get(name, "missing") != token for name, token in record["tokens"].items()):
+            try:
+                other.unlink()
+            except OSError:
+                continue
+
+
+def resolve_token_handle(project_dir: Path, handle: str) -> dict[str, str]:
+    """Expand a recorded handle to the tokens it names; refuse once a named document changed.
+
+    The handle is a convenience at the guarded-write entry, not a guard of its own: the journal
+    still compares each document's before-hash with the document.
+    """
+    path = token_handle_path(project_dir, handle)
+    record = load_json(path) if path.exists() else None
+    if not isinstance(record, dict) or not isinstance(record.get("tokens"), dict):
+        raise WorkspaceError(
+            f"unknown token handle {handle!r}; run 'research-project context {project_dir}' for a fresh one"
+        )
+    recorded_session = record.get("session")
+    observation = _session_identity()
+    if (
+        isinstance(recorded_session, dict)
+        and observation is not None
+        and _session_key(recorded_session) != _session_key(observation)
+    ):
+        raise WorkspaceConflict(
+            f"token handle {handle!r} belongs to another session; "
+            f"run 'research-project context {project_dir}' in this session"
+        )
+    current = document_tokens(project_dir)
+    for name, token in record["tokens"].items():
+        if current.get(name, "missing") != token:
+            raise WorkspaceConflict(
+                f"token handle {handle!r} is stale: {name} changed since it was recorded; "
+                f"run 'research-project context {project_dir}' for fresh tokens and a new handle"
+            )
+    return record["tokens"]
 
 
 def _worker_context(
@@ -231,6 +343,7 @@ def _resume_context(project_dir: Path, state: dict[str, Any], *, limit: int) -> 
     ]
     spec_path = project_dir / "spec.md"
     spec = _current_spec(read_text(spec_path) if spec_path.exists() else "")
+    tokens = document_tokens(project_dir)
     result: dict[str, Any] = {
         "project": state["project"],
         "title": state["title"][:200],
@@ -239,7 +352,7 @@ def _resume_context(project_dir: Path, state: dict[str, Any], *, limit: int) -> 
         "schema_version": state["schema_version"],
         "working_directory": state["working_directory"],
         # The one producer of the map: the view projects it unchanged, adding no token and dropping none.
-        "tokens": document_tokens(project_dir),
+        "tokens": tokens,
         "task_counts": dict(Counter(t["status"] for t in tasks)),
         "tasks": summaries,
         "omitted_active_tasks": max(0, len(active) - limit),
@@ -256,6 +369,10 @@ def _resume_context(project_dir: Path, state: dict[str, Any], *, limit: int) -> 
     candidates = _context_memory_candidates(project_dir, state, spec)
     if candidates is not None:
         result["memory_candidates"] = candidates
+    if delivery_rules(state).policy >= TOKEN_HANDLE_POLICY:
+        handle = record_token_handle(project_dir, tokens)
+        if handle is not None:
+            result["token_handle"] = handle
     hint = _closure_hint(state)
     if hint is not None:
         result["closure_hint"] = hint
@@ -605,6 +722,21 @@ def _gate_pair(state: dict[str, Any], kind: str, subject: str) -> list[dict[str,
     return _window(state, kind, subject) if project_mode(state) == "lightweight" else _pair(state, kind, subject)
 
 
+def decide_call(state: dict[str, Any], kind: str, subject: str, choice: str) -> str:
+    """The exact `workflow decide` payload for `choice`, with the values only the agent can supply marked."""
+    options = ", ".join(f'"{item}"' for item in DECISION_CHOICES.get(kind, (choice,)))
+    revision = state.get("revision")
+    shown = str(revision) if isinstance(revision, int) else "<from context>"
+    assessor = ', "assessor": "<another agent>"' if kind in CONSEQUENTIAL_KINDS else ""
+    return (
+        "workflow decide - "
+        '{"id": "<new operation id>", "expected_revision": ' + shown + ', "by": "agent", '
+        '"kind": "' + kind + '", "subject": "' + subject + '", "choice": "' + choice + '", '
+        '"options": [' + options + '], "evidence": ["<record id or project file>"], '
+        '"confidence": <0 to 1>, "proposer": "<your name>"' + assessor + "}"
+    )
+
+
 def decision_gate(state: dict[str, Any], kind: str, subject: str, choice: str) -> "str | None":
     """None when the standing user answer, or else the pair's last agent record after the latest answer, is a valid
     decision for this choice; else the refusal text."""
@@ -640,7 +772,8 @@ def decision_gate(state: dict[str, Any], kind: str, subject: str, choice: str) -
             return None
         return prefix + f"the agent's decision for {subject} chose '{last.get('choice')}', not '{choice}'"
     return (
-        prefix + f"no current '{kind}' decision for {subject}; record one with 'workflow decide' (choice '{choice}')"
+        prefix + f"no current '{kind}' decision for {subject}; record one with 'workflow decide' (choice '{choice}'); "
+        f"the exact call: {decide_call(state, kind, subject, choice)}"
     )
 
 
@@ -903,7 +1036,8 @@ def update_project_data(
     state carries the re-rendered documents' tokens under `title_documents`.
     """
     project_dir = project_dir.resolve()
-    state = prepare_update(_load_state(project_dir), patch, warnings=warnings)
+    before = _load_state(project_dir)
+    state = prepare_update(before, patch, warnings=warnings)
     changed: dict[str, str] = {}
 
     def retitle(current: dict[str, Any]) -> None:
@@ -915,6 +1049,20 @@ def update_project_data(
     )
     if "title" in patch:
         committed["title_documents"] = changed
+    # A patch that starts a task is a start path too: at policy 8 it gets the same dispatch event
+    # as `task start`, so the finish gate finds the attempt it expects.
+    started = [
+        task["id"] for task in committed["tasks"]
+        if task.get("status") == "RUNNING"
+        and next(
+            (old for old in before["tasks"] if old.get("id") == task.get("id")), {"status": None}
+        ).get("status") != "RUNNING"
+    ]
+    if started:
+        from workspace_operations import record_dispatch_event  # function-local: it imports this module
+
+        for task_id in started:
+            record_dispatch_event(project_dir, task_id, committed)
     return committed
 
 

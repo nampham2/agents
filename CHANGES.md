@@ -2,6 +2,29 @@
 
 ## Releases
 
+### 0.61.0 follow-up batch: instruction budget, review rounds, gate cache, worker events
+
+- RZqH3Bc3: the instruction tree has a budget check (42,000 words total; 1,500 per reference except
+  `workspace-schema.md` 6,000, `memory-architecture.md` 4,000, `gates.md` 3,000 and `refusals.md`
+  2,100, whose table of refusal rows and next steps the mode-doc tests parse cell by cell), and
+  `retire-memory --dry-run` reports a topic untouched for five project ids as `ttl_due`.
+- tPPwE6sG: a replayed transition is decided before the candidate gate, the refusal names the
+  document that still needs its write, and a same-ID retry that only refreshes tokens resumes when
+  every journaled before-hash matches.
+- nJuc3dDp: at policy 8 the design Goldfish round is off the default path (opened on request) and
+  spec and planning are reviewed in one combined round; the diff round is unchanged.
+- 9TR2f7ku: a passing full gate run is cached by tree, approved-command digest and tool version (a
+  failure is never cached); approved commands run in parallel with deterministic combined output;
+  `changed` stays the default scope.
+- g4WPiSSO: at policy 8 the tool records the worker intent/completed events at task start and
+  finish; a session token handle expands to the current document tokens and an edit invalidates it.
+- 3yDXKAKJ: `legacy-executor.md` and the report references load only on demand, `readiness` is
+  advisory output (the host keeps `gh pr checks`), and standalone action prose is trimmed.
+- KcxAjPF9: a decide refusal prints the exact call, a pinned round accepts its reviewed commit as
+  the artifact, the full-run check reads the recorded `head_tree`, and finish refusals print the
+  gate command. The retarget failures were investigated: a stale `spec` token is the main cause.
+- Policy 8: new projects start at policy 8; a project below it keeps the checks it ran under.
+
 ### 0.60.2 replay: a stale token on an already-landed write is accepted
 
 - A guarded write whose document token is stale is now accepted when the document already holds exactly

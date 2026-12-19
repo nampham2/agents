@@ -538,6 +538,18 @@ def test_a_pinned_commit_is_reviewed_without_the_checkout(project: Path, worktre
     assert close(project, opened, reports=report(("combined",)))["resolved"] == head
 
 
+def test_the_reviewed_commit_is_accepted_as_a_fixed_majors_artifact(
+    project: Path, worktree: Path, repository: Path
+) -> None:
+    head = git(worktree, "rev-parse", "HEAD")
+    opened = open_diff(project, worktree, commit=head)
+    closed = close(
+        project, opened, [finding("F1", "Major", "FIX", artifact=head)], reports=report(("combined",)),
+    )
+    assert closed["outcome"] == "reaudit-required"
+    assert head in (project / "reviews" / "goldfish_01.md").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     ("commit", "fragment"),
     [

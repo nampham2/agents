@@ -14,7 +14,7 @@ no permission.
 Other references:
 
 - [Context](automation-context.md): `resume`, `packet`, conditional/exact `read`, `freshness`,
-  `preview`, `impact`, `fingerprint`, `readiness`, `memory-health`, and `recover`.
+  `preview`, `impact`, `fingerprint`, `readiness`, `memory-health`, `recover`.
 - [Execution and memory](automation-execution.md): native `worker-event` observations,
   durable `verify` check batches, retry-safe `triage`.
 - [Durability](durability.md): `effect`, `wait`, crash loops, `unlock`.
@@ -75,5 +75,3 @@ Existing free-form handoffs need `import_legacy: true`; their text is preserved.
 Requirements confirmation does not approve planning; only `alignment` records both. A planning
 confirmation never authorizes effects or accepts delivery review. A later edit makes it stale
 (`edit`/`round` return `stale_confirmations`); the gate refuses until reconfirmed.
-
-Reports are opt-in; missing sections stay unwritten. Citations check file/anchor integrity.

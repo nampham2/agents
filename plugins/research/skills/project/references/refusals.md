@@ -40,7 +40,7 @@ text with another names both causes.
 | R-OPT2 | `... contains '<!--', which could forge a record marker` | quote the prompt without the marker text; the same applies to `action` and `undo` |
 | R-OPT3 | `... has a line that starts with '#', which would add a heading to the record` | quote the prompt without a heading line; the same applies to `action` and `undo` |
 | R-OPT5 | `an opt-in request takes only id, expected_revision, tokens, options and opt_in_text; remove` | send those keys only, as `options` exactly `{"mode": "lightweight"}` |
-| R-OPT6 | `an opt-in needs policy_version 6 or 7; this project is at policy` | a project below policy 6 cannot opt in; a new project starts at policy 7 |
+| R-OPT6 | `an opt-in needs policy_version 6 or 7; this project is at policy` | a project below policy 6 cannot opt in; a new project starts at policy 8 |
 | R-OPT13 | `the opt-in stopped: the migration to policy 7 was refused:` | fix the named cause and send the same request again; nothing else was written |
 | mode needs coordinator | `options.mode lightweight needs options.coordinator; turn coordinator on` | turn `coordinator` on, or turn lightweight off |
 | mode needs opt-in | `options.mode lightweight needs an opt_in record` | turn it on with `opt_in_text` through `workflow settings` |

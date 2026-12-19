@@ -6,18 +6,17 @@ format only.
 
 ## Authority and writers
 
-`project.json` is the only authoritative source for project and task status. Markdown files contain
-specification, evidence, reviews, and notes but must not duplicate canonical statuses.
+`project.json` is the only authoritative source for project and task status. Markdown files hold
+specification, evidence, reviews and notes but never duplicate canonical statuses.
 
 One coordinator is the sole writer of `project.json`, shared Markdown records, `INDEX.md`,
-`MEMORY.md`, and `POSTMORTEMS.md`. Workers own only assigned non-overlapping paths and return
-results to the coordinator; see [task-workers.md](task-workers.md).
-State updates use guarded task/update operations or `research-project commit` with an expected
-revision; direct edits are unsupported.
+`MEMORY.md` and `POSTMORTEMS.md`; workers own only assigned non-overlapping paths and return results
+to the coordinator ([task-workers.md](task-workers.md)). State updates use guarded task/update
+operations or `research-project commit` with an expected revision; direct edits are unsupported.
 
-`INDEX.md` is a deterministic cache generated from canonical state. A stale index is an error at
-close but does not supersede `project.json`. `MEMORY.md` and `POSTMORTEMS.md` are generated the same
-way and carry the same rule ([Workspace root files](#workspace-root-files)).
+`INDEX.md` is a deterministic cache of canonical state: stale is an error at close but never
+supersedes `project.json`. `MEMORY.md` and `POSTMORTEMS.md` follow the same rule
+([Workspace root files](#workspace-root-files)).
 
 ## Canonical v4 state
 
@@ -50,20 +49,7 @@ Every listed field is required except `predecessor`, `worktrees`, `tags` and the
   },
   "predecessor": "2026-08-20-001",
   "tags": ["research-plugin", "dashboard"],
-  "worktrees": [
-    {
-      "repository": "/absolute/path/to/main-checkout",
-      "path": "/absolute/path/to/main-checkout.worktrees/2026-08-28-001",
-      "branch": "npham/2026-08-28-001-short-slug",
-      "base_commit": "eefe8d1105560e2418d7620d5f670c2bc36d9975",
-      "kind": "created",
-      "role": "target",
-      "status": "active",
-      "recorded_at": "2026-08-28T10:05:00+02:00",
-      "confirmation": {"source": "user reply 2026-08-28", "response": "yes, that path"},
-      "closure": null
-    }
-  ],
+  "worktrees": [],
   "tasks": [
     {
       "id": "T01",
@@ -104,39 +90,38 @@ Unknown fields are rejected so misspellings cannot silently disable a guarantee.
 timezone-aware ISO-8601 values. `working_directory` must be an existing absolute directory.
 
 `tags` is an optional v4 list of 1 to 5 distinct strings, each lowercase words joined by single
-hyphens and at most 24 characters. Validation checks the form and the maximum and never requires the
-field, so a project from before tags stays valid; a v3 project is closed to it. `init` and `start
---create` need 1 to 5 tags, and `tag` is the only later way to change them: see
-[tags-and-follow-up.md](tags-and-follow-up.md). A launcher older than 0.37.0 rejects a project that
-has `tags` and names a newer plugin as the likely cause.
+hyphens and at most 24 characters. Validation checks the form and the maximum but never requires
+the field, so a project from before tags stays valid; a v3 project is closed to it. `init` and
+`start --create` need 1 to 5 tags, and `tag` is the only later way to change them
+([tags-and-follow-up.md](tags-and-follow-up.md)). A launcher older than 0.37.0 rejects a project
+with `tags`, naming a newer plugin as the likely cause.
 
-`policy_version` (0 to 7) and `delivery_target` (`research`, `local`, `pr`, `merged` or
+`policy_version` (0 to 8) and `delivery_target` (`research`, `local`, `pr`, `merged` or
 `release`) are optional v4 fields that only `workflow confirm` (kind `alignment`), `workflow
 retarget` and `migrate-policy` write; `update` refuses them. Absent `policy_version` derives from
 `created`: 0 before `DELIVERY_GATES_FROM`, 1 on or after it; a present one wins, and an invalid one
 reads as 1. Policy 2 needs a `delivery_target` once the project leaves `ALIGNING`, and policies 0
 and 1 carry none. `delivery_rules(state)` in `workspace_lib.py` is the one function every delivery
-check reads. A launcher older than 0.38.0 rejects a project that has either field. Policy 3 adds
-the review rules, policy 4 the durable task fields below, policy 5 the packet fields
-`spec_refs` and `decision_refs`, policy 6 the mode options and fields below and policy 7 the
-string option `mode`, `opt_in` and `dangerous_actions`. A new project starts at policy 7. A
-launcher that predates policy 7 reads it as invalid, so update both hosts together. No command
-moves a project to policy 4, 5 or 6. `migrate-policy --to 7` moves a policy-6 project to policy 7,
-and the user's words are its consent (a lightweight opt-in supplies them).
+check reads. A launcher older than 0.38.0 rejects a project with either field. Policy 3 adds the
+review rules, 4 the durable task fields below, 5 the packet fields `spec_refs` and `decision_refs`,
+6 the mode options and fields below and 7 the string option `mode`, `opt_in` and
+`dangerous_actions`. A new project starts at policy 8, and a launcher that predates it reads it as
+invalid, so update both hosts together. No command moves a project to policy 4, 5 or 6;
+`migrate-policy --to 7` moves a policy-6 project to 7, and the user's words are its consent (a
+lightweight opt-in supplies them).
 
-`predecessor` names the project this one continues, and nothing checks that it exists. A follow-up
+`predecessor` names the project this one continues; nothing checks that it exists. A follow-up
 sets it to its finished source, and its `briefing.md` starts with `Follow-up of: <source-id>`; that
-first line, not `predecessor` alone, is what marks a follow-up. A maintenance ancestor is named the
-same way with no such line. See [tags-and-follow-up.md](tags-and-follow-up.md).
+first line, not `predecessor` alone, marks a follow-up. A maintenance ancestor is named the same
+way with no such line ([tags-and-follow-up.md](tags-and-follow-up.md)).
 
 `revision` is a non-negative integer changed only by transactional commit. `current_tasks` is always
 an array and must equal the set of tasks in `RUNNING` state.
 
-The v4-only `execution` object is retained for compatibility with existing projects.
-`protocol_version` is a positive integer; `ownership_generation` is a non-negative integer.
-Fresh projects have no coordinator or attempts and create no execution store. An existing
-non-null `coordinator_run` or non-empty `attempts` blocks writes: see
-[legacy-executor.md](legacy-executor.md). Removing the engine does not release its old ownership.
+The v4-only `execution` object is kept for compatibility: `protocol_version` is a positive integer
+and `ownership_generation` a non-negative one. An existing non-null `coordinator_run` or non-empty
+`attempts` blocks writes ([legacy-executor.md](legacy-executor.md)); removing the engine does not
+release its old ownership.
 
 At policy 4 every task also carries `block_generation` (times it entered BLOCKED; a `task block` on
 a BLOCKED task counts too) and `assignment_counter` (times it entered RUNNING or had its name,
@@ -154,23 +139,12 @@ A launcher older than the release that introduced them rejects a task that carri
 newer plugin as the likely cause, which is why projects created earlier never gain one.
 
 In a project that carries task stamps (schema v4 and created on or after `GATES_ENFORCED_FROM`) a
-task entering `RUNNING` also carries `start_bases`, the assignment's base: a list, sorted by `path`,
-of one object per recorded worktree the task writes in, `{path, commit, changed}`. `path` is the
-worktree's absolute path, `commit` the commit it was at when the assignment started, and `changed`
-the sorted unique paths Git reported changed there at that moment. `task start` writes it on every
-assignment, and so do the other start paths (a `--start-next` successor and a patch that sets the
-task `RUNNING`), so a resumed task is judged from where it resumed. The write-scope check reads the
-entry for its worktree only when the task carries `started_at` (a backfill records no start stamp,
-so its base is ignored): a path in `changed` is not an outside write while that commit is the base
-in use, and a refusal names the owning task.
-
-`assignment_started_at` is the older form of the same idea, kept as a fallback: a timestamp
-written with `assignment_counter` when a task entering `RUNNING` already carries `started_at`.
-A project that never gained `started_at` never gains it either. The write-scope check reads
-`start_bases` first (ignoring a `commit` no longer in the history), then `assignment_started_at`
-(the newest commit at or before it), then `started_at`, then `gates.base_commit`; a malformed
-value is ignored, never an error. A launcher older than the release that introduced either field
-rejects a task that carries it.
+task entering `RUNNING` also carries `start_bases`: a list, sorted by `path`, of one `{path, commit,
+changed}` per recorded worktree it writes in, `commit` being the worktree's commit at the assignment
+and `changed` the sorted unique paths Git reported changed there. Every start path writes it, so a
+resumed task is judged from where it resumed. The write-scope check reads it only when the task
+carries `started_at` (a backfill's base is ignored): a path in `changed` is not an outside write
+while that commit is the base.
 
 At policy 5 a task also carries `spec_refs` (the exact `###` heading text under `## Current
 specification`, at least one while the task is not `DONE` or `SKIPPED`) and `decision_refs` (IDs of
@@ -184,28 +158,27 @@ referenced spec sections (each stripped of trailing whitespace, joined by a blan
 policy 5 only and 64 lowercase hex characters.
 
 At policy 6 `options` has `coordinator` (default on) and `automated` (default off) and refuses
-`delegating`; see [modes.md](modes.md). A `DONE` task may carry `replan`, an object with `statement`
+`delegating` ([modes.md](modes.md)). A `DONE` task may carry `replan`, an object with `statement`
 (`none` or `changed`) and `reason` (one line, at most 200 characters), written by `task finish`;
-`update` refuses it. The project has two optional fields. `automated_decisions` is a list, in record
-order, of the records `workflow decide` writes: `id`, `kind`, `subject`, `options`, `choice`,
-`evidence`, `confidence`, `proposer`, `assessor`, `round`, `outcome`, `recorded`, `confirmation`,
-`revision`, `judged` and `automated_off`. `mode_counters` is `{"automated_off": n, "reopens": m}`,
-raised by `settings` and `maintenance`; absent reads as zero. The worker packet has the key
-`persona`: the absolute path of the coding worker persona for a code task, else null.
+`update` refuses it. `automated_decisions` is a list, in record order, of the records `workflow
+decide` writes: `id`, `kind`, `subject`, `options`, `choice`, `evidence`, `confidence`, `proposer`,
+`assessor`, `round`, `outcome`, `recorded`, `confirmation`, `revision`, `judged` and
+`automated_off`. `mode_counters` is `{"automated_off": n, "reopens": m}`, raised by `settings` and
+`maintenance`; absent reads as zero. The worker packet has the key `persona`: the absolute path of
+the coding worker persona for a code task, else null.
 
 At policy 7 `options` has `coordinator`, and `mode` (`normal` or `lightweight`, default `normal`),
 and refuses `automated` and `delegating`. `migrate-policy --to 7` deletes `automated` and writes
-`mode` `normal`; it carries no consent. `opt_in` is `{id, text, sha256, recorded_at, revision}`
-and `lightweight` needs it and `coordinator`; [lightweight.md](lightweight.md) says how it is
-written. `dangerous_actions` is a list of `{id, category, action, evidence, undo, recorded_at,
-revision, standing}` written by `workflow dangerous`, and `finalize` renders it. A record that
-cites the opt-in has `source` `standing:<id>`. An approved gate command may carry `scope`,
-`accepts_paths` and `tests_dir` ([gates.md](gates.md)); a gate run record may carry `scope` and
-`selected`. `mode_counters.automated_off` counts the turn-offs of lightweight at policy 7.
+`mode` `normal`; it carries no consent. `opt_in` is `{id, text, sha256, recorded_at, revision}` and
+`lightweight` needs it and `coordinator`; [lightweight.md](lightweight.md) says how it is written.
+`dangerous_actions` is a list of `{id, category, action, evidence, undo, recorded_at, revision,
+standing}` written by `workflow dangerous`, and `finalize` renders it. A record citing the opt-in
+has `source` `standing:<id>`. An approved gate command may carry `scope`, `accepts_paths` and
+`tests_dir` ([gates.md](gates.md)); a gate run record may carry `scope` and `selected`.
+`mode_counters.automated_off` counts the turn-offs of lightweight at policy 7.
 
-The optional v4 task `reads` list remains accepted for compatibility and input documentation;
-it no longer controls automatic dispatch. At policy 5 it also names paths whose content a recorded
-check fingerprints. Schema-v3 task objects remain unchanged.
+The optional v4 `reads` list stays accepted for compatibility and input documentation; it no
+longer controls dispatch, and at policy 5 it names paths a recorded check fingerprints.
 
 
 ## Project lifecycle
@@ -259,7 +232,7 @@ and no older launcher is locked out by the gate itself. Only that transition is 
 (`DONE` to `PLANNING`) and a design revision reopened as a draft while executing go through.
 
 The gate proves only that the confirmation path ran for the proposal the documents now hold, not
-that the user agreed: the response text is the agent's, and `edit` can still write a status by hand.
+that the user agreed.
 
 ## Task lifecycle and dependencies
 
@@ -432,9 +405,6 @@ external effects always set `required: true`. A required task cannot be `RUNNING
 status is `explicit` with non-empty scope, source, and timezone-aware timestamp. Non-required
 authorization uses `not_required` and null source/timestamp.
 
-Authorization is task- and action-specific. It does not carry across reopened work, replacement
-tasks, or repeated delivery.
-
 A completed external task also has at least one receipt:
 
 ```json
@@ -446,8 +416,7 @@ A completed external task also has at least one receipt:
 }
 ```
 
-All receipt fields are non-empty and the timestamp is timezone-aware. General evidence is not a
-substitute for the receipt.
+All receipt fields are non-empty and the timestamp is timezone-aware.
 
 ## Review state
 
@@ -481,26 +450,26 @@ It is optional. `init --briefing` writes these five `##` sections as a skeleton:
 ```
 
 Each skeleton body is one line beginning `_Not yet written`, which tells an unwritten briefing from
-a deliberately brief one. Once a project leaves `ALIGNING`, validation warns once per section it
-cannot find and once per section still holding only that placeholder; reworded headings are
-tolerated. These are warnings, never errors, at close as well as during execution. A missing
-`briefing.md` produces neither (it postdates earlier projects, and requiring it would invalidate
-valid history and block maintenance reopens) and is not required non-empty at close.
+a deliberately brief one. Once a project leaves `ALIGNING`, validation warns once per missing
+section and once per section still holding only that placeholder; reworded headings are tolerated,
+and it never errors, at close as well as during execution. A missing `briefing.md` produces neither
+(it postdates earlier projects, and requiring it would block maintenance reopens) and is not
+required non-empty at close.
 
 The briefing is append-only in spirit: when the grill interview contradicts a verified fact, record
 a dated decision in `spec.md` rather than rewriting the briefing. Grill reads it and does not write
 it.
 
 `planning.md` records the plan the user agreed to before task planning. It is read whole with
-`read <project-dir> planning` and replaced whole with `edit <project-dir> planning` under
-the same content-token guard as `reflection.md`; resume context lists its token beside the other
-documents. Its status line (`Status: draft` or `Status: agreed`) is what validation reads. Like the
-briefing it warns and never errors, and it is not in the list of files required non-empty at close.
+`read <project-dir> planning` and replaced whole with `edit <project-dir> planning` under the same
+content-token guard as `reflection.md`; resume context lists its token beside the other documents.
+Its status line (`Status: draft` or `Status: agreed`) is what validation reads. Like the briefing it
+warns and never errors, and is not required non-empty at close.
 
-Legacy note: a project begun before the split keeps this document as a root `architecture.md`. The
-tools read it as the planning document when no `planning.md` exists; `planning.md` wins when both
-do, with a warning, and a project created after `PLANNING_SPLIT_FROM` that keeps only the root file
-is told to rename it. Older markers read `kind=architecture` and still count as planning.
+Legacy note: a project begun before the split keeps this document as a root `architecture.md`, read
+as the planning document when no `planning.md` exists; `planning.md` wins when both do, with a
+warning, and a project created after `PLANNING_SPLIT_FROM` that keeps only the root file is told to
+rename it. Older markers read `kind=architecture` and still count as planning.
 
 `artifacts/architecture.md` is the living design of a project that writes code, written by its first
 task and Goldfish-reviewed before code starts ([design-document.md](design-document.md)). Read it
@@ -513,12 +482,11 @@ status` row for a `DONE` code task. It is not required at close.
 `handoff.md` is an on-demand note that a checkpoint, `finish --start-next` or closure writes. Read
 and replace it with `read ... handoff` and guarded `edit ... handoff`; validated context exposes its
 presence and token without loading the body. It works with v3 and v4 without migration and is not a
-closure requirement. Its recorded revision, source tokens, ownership observations and next action
-are agent-authored data, not enforced state or authorization. Saving it neither changes
-`project.json` nor releases executor ownership. Its session-state label is prose, not a lock or a
-project status. Existing projects without it remain valid. Follow
-[durable-context.md](durable-context.md) during work and [session-handoff.md](session-handoff.md)
-when yielding to a fresh session.
+closure requirement. Its revision, source tokens, ownership observations and next action are
+agent-authored data, not enforced state or authorization; saving it neither changes `project.json`
+nor releases executor ownership, and its session-state label is prose, not a lock or a project
+status. Existing projects without it remain valid. Follow [durable-context.md](durable-context.md)
+during work and [session-handoff.md](session-handoff.md) when yielding to a fresh session.
 
 `spec.md` has two non-empty sections:
 
@@ -536,11 +504,11 @@ deliverables, and authorization state.
 ```
 
 Current requirements are maintained in place; decision history is append-only. A decision written by
-`workflow confirm` opens with a marker the alignment gate looks for, in the form `<!--
-research-confirmation: kind=planning review_id=goldfish_NN proposal_sha256=<64 hex> -->`, where
-`goldfish_NN` is the default (the latest passing planning round's id) and an explicit id wins, see
-[automation.md](automation.md); the same line is appended to `planning.md` with the confirmation. A
-hand-typed `kind: planning` is not one.
+`workflow confirm` opens with a marker the alignment gate looks for, `<!-- research-confirmation:
+kind=planning review_id=goldfish_NN proposal_sha256=<64 hex> -->`, where `goldfish_NN` is the
+default (latest passing planning round) and an explicit id wins ([automation.md](automation.md));
+the same line is appended to `planning.md` with the confirmation. A hand-typed `kind: planning` is
+not one.
 
 `evidence.md` records concise milestone evidence. Entries for commands are written by
 `research-project record-evidence <project-directory> --task <id> -- <command>`, which runs the
@@ -562,17 +530,14 @@ stdout:
 ...the first and last lines of output...
 ```
 
-The block keeps the head as well as the tail of each stream, at most `2 * tail_lines` lines: the
-first and the last `tail_lines`. A marker appears only when something is elided, and gives the
-elided count and the kept/total count; a stream of `2 * tail_lines` lines or fewer is printed
-whole, with no marker.
+The block keeps the first and last `tail_lines` of each stream, at most `2 * tail_lines` lines. A
+marker appears only when something is elided, giving the elided and kept/total counts.
 ~~~
 
-The exit code in the file is the process's real exit code, and a non-zero one is written down as
-`FAILED`; the command itself exits non-zero and says it is not recording a pass. Prose belongs in a
-separate `### T01 — notes` section below the recorded entry — outputs, limitations, why a failure
-was expected — so that what a command did and what a coordinator concluded from it stay
-distinguishable. Never edit a recorded entry to make it agree with a conclusion.
+The exit code in the file is the process's real one, and a non-zero one is written as `FAILED`; the
+command itself exits non-zero and says it is not recording a pass. Prose belongs in a separate `###
+T01 — notes` section below the entry, so what a command did and what a coordinator concluded stay
+distinguishable. Never edit a recorded entry to agree with a conclusion.
 
 At policy 5 an entry owned by a task also carries, before its first fence, `- Assignment counter:
 <n>` and one `- Fingerprint: <kind> <root> <sha256 or -> <path>` line per path the task declares
@@ -584,39 +549,24 @@ or kind changed) or `needs-judgement` (no fingerprint, a run that did not pass, 
 could not be compared), with `dirty` paths Git reports. The report never blocks. A closure-step
 entry is not classified.
 
-Only evidence that no command produced, such as an external delivery receipt, is written by hand.
-
 A check with no command, such as an MCP read or a query, is recorded with `research-project
 record-observation`. Its entry has the same `Record ID`, anchor and `Recorded` lines, a `Source:`
-line, and `- Observation: passed|FAILED (agent-attested, no process ran)` in place of `Exit code:`:
-
-~~~markdown
-## T01 — observation: BigQuery, final_feed table
-
-- Record ID: ev-...
-- Recorded: YYYY-MM-DDTHH:MM:SS+00:00
-- Source: BigQuery, final_feed table
-- Observation: passed (agent-attested, no process ran)
-
-observed:
-~~~
-
-It is the agent's own account with a verdict the agent chose, so it is selectable only by
-`task finish --observation`, and `--evidence` refuses it by name. A reader that requires an exit
-code finds none and treats the entry as not selectable. An entry carrying both an exit code and an
-observation selects as neither. The task graph counts a `FAILED` observation, reading only the part
-of the entry before its first fence so that quoted text cannot be counted as an exit code.
+line, and `- Observation: passed|FAILED (agent-attested, no process ran)` in place of `Exit code:`.
+It is the agent's own account with a verdict it chose, selectable only by `task finish
+--observation`; `--evidence` refuses it by name, and an entry carrying both selects as neither. A
+reader that requires an exit code treats it as not selectable, and the task graph counts a
+`FAILED` observation, reading only the part before the first fence so quoted text cannot count as
+an exit code.
 
 `--task <id>` requires that the id exists in `project.json`, which makes a heading traceable to a
 task. Closure work owned by no task (today only the report check below) is recorded with `--step
 <name>` from a fixed vocabulary. The two options are mutually exclusive. A step entry is headed `##
 <name> — <command>` and is otherwise identical, real exit code included.
 
-Because no shell is interposed, a bare `|`, `&&`, `;`, or `>` among the arguments is literal text to
-the command rather than a pipeline; that argument list is refused, and `-- bash -lc '<pipeline>'` is
-how to ask for a shell. The entry itself is appended under the project lock and the file replaced
-atomically, so a commit validating `evidence.md` never reads a half-written file and an interrupted
-append cannot destroy the entries already there.
+Because no shell is interposed, a bare `|`, `&&`, `;` or `>` among the arguments is literal text
+rather than a pipeline; that argument list is refused, and `-- bash -lc '<pipeline>'` asks for a
+shell. The entry is appended under the project lock and the file replaced atomically, so a commit
+never reads a half-written file and an interrupted append cannot destroy earlier entries.
 
 Redact credentials, tokens, private data, and unnecessary command output from every workspace file.
 
@@ -633,9 +583,8 @@ YYYY-MM-DD-NNN/
     └── report.html          # Only when HTML is requested
 ```
 
-When both are requested they carry the same findings and may share generated content; nothing in
-this plugin converts between them. Each requested file carries five sections (`##` in Markdown,
-`<h2>` in HTML):
+When both are requested they carry the same findings; nothing converts between them. Each
+requested file carries five sections (`##` in Markdown, `<h2>` in HTML):
 
 ```text
 ## Summary
@@ -645,18 +594,15 @@ this plugin converts between them. Each requested file carries five sections (`#
 ## Open work
 ```
 
-The report is addressed to a reader who was not in the session (`evidence.md` is a command log and
-`reflection.md` a post-mortem for future sessions). It cites rather than measures: every figure
-traces to `evidence.md`, an `artifacts/` file, or a receipt.
+The report addresses a reader who was not in the session.
 
-`research-validate <project-directory> --report-format markdown|html|both` requires and checks only
-the selected formats. Bare `--report` retains the legacy paired check and cannot be combined with
-`--report-format`. Each checked file needs written sections. Add `--report-profile concise` for
-ordinary requested reports; `execution` (the legacy default when omitted) additionally requires a
-task-graph subsection under What was done. HTML checks cover tags, resources, colour tokens, themes,
-and chart labels and captions. See [report-design.md](report-design.md) for the shared content
-contract and [report-html.md](report-html.md) only for HTML work. Mechanical checks do not establish
-that prose is true or charts look right.
+`research-validate <project-directory> --report-format markdown|html|both` checks only the selected
+formats. Bare `--report` keeps the legacy paired check and cannot be combined with it. Each checked
+file needs written sections. `--report-profile concise` suits ordinary reports; `execution` (the
+legacy default) also requires a task-graph subsection under What was done. HTML checks cover tags,
+resources, colour tokens, themes, chart labels and captions. [report-design.md](report-design.md)
+holds the shared contract, [report-html.md](report-html.md) the HTML work; mechanical checks do not
+establish that prose is true or charts look right.
 
 Validation severities for the report:
 
@@ -667,8 +613,7 @@ Validation severities for the report:
 - **No ordinary report error** — in any status, including at close, for the reason given for
   `briefing.md`. `report.md` and `report.html` are not required non-empty at close.
 
-Neither an absent report, an absent counterpart, nor an omitted optional task graph produces a
-warning. Explicit `--report` or `--report-format` checks report errors for missing or invalid
+Explicit `--report` or `--report-format` checks report errors for missing or invalid
 selected files; record the command with `record-evidence --step report`. Required report
 deliverables still belong in task outputs, where the normal completion guards enforce their
 existence.
@@ -695,10 +640,9 @@ workspace/
 ```
 
 `MEMORY.md` and `POSTMORTEMS.md` are regenerated in full under the workspace index lock, in the same
-call that regenerates `INDEX.md`. Do not edit either. `MEMORY.md` holds the topic pointers plus one
-line pointing at `POSTMORTEMS.md`; `POSTMORTEMS.md` holds one line per project directory with a
-readable `reflection.md`, with titles and statuses from `project.json`, never from post-mortem
-headings.
+call as `INDEX.md`; do not edit either. `MEMORY.md` holds the topic pointers plus one line at
+`POSTMORTEMS.md`; `POSTMORTEMS.md` holds one line per project directory with a readable
+`reflection.md`, titled and statused from `project.json`, never from post-mortem headings.
 
 `MEMORY.md` is the only memory file with a size budget: **120 lines and 12 KB**, whichever binds
 first, measured in bytes as `len(content.encode("utf-8"))`. A topic file and `POSTMORTEMS.md` have
@@ -728,10 +672,7 @@ Validation severities:
 Two properties are load-bearing. **A malformed topic file never blocks a commit**: generation skips
 what it cannot parse and reports it; memory is advisory and `project.json` is canonical. **Absence
 is never a finding**: a root with no `MEMORY.md` and no `memory/` is valid, and so is every project
-in it, with or without a `memory-staging.md`. The same holds for `POSTMORTEMS.md`.
-
-The memory layer itself does not add canonical fields. Schema v4 exists for execution state; memory
-continues to live beside projects and remains compatible with schema v3.
+in it.
 
 ## Transactional updates
 
@@ -743,11 +684,10 @@ research-project commit <project-dir> <candidate.json> \
   --expected-revision R
 ```
 
-A candidate may advance several tasks at once (no one-task-per-commit rule; finishing one and
-starting the next is one commit, so `N` tasks cost about `N + 1` commits, not `2N`),
-provided every status in it is true when written. `--dry-run` runs every check below, takes no lock,
-writes nothing, and leaves the revision alone; the usual rejection it catches is `current_tasks`
-disagreeing with the set of `RUNNING` task ids.
+A candidate may advance several tasks at once (finishing one and starting the next is one commit,
+so `N` tasks cost about `N + 1`, not `2N`), provided every status in it is true when written.
+`--dry-run` runs every check below, takes no lock and writes nothing; the usual rejection is
+`current_tasks` disagreeing with the set of `RUNNING` task ids.
 
 The command:
 
@@ -760,14 +700,14 @@ The command:
 7. atomically replaces `project.json`;
 8. regenerates `INDEX.md`, `MEMORY.md`, and `POSTMORTEMS.md` under the workspace index lock.
 
-On conflict, reload and reconcile. A lock directory contains `owner.json`; inspect it before
-manually removing a lock believed to be stale. Never automatically steal a lock.
+On conflict, reload and reconcile. Never automatically steal a lock; inspect its `owner.json`
+first.
 
-Four locks exist: `.project.lock` in a project directory,
-`.index.lock` at the root for regenerating both caches, `.memory.lock` at the root for the
-read-modify-write that amends a topic file, and `.follow-up-<source-id>.lock` at the root, held by
-`follow-up` for one source while it checks and creates (`research-project unlock` clears a stale
-one). None is reentrant, so `.memory.lock` is never held across a call that regenerates the caches.
+Four locks exist: `.project.lock` in a project directory, `.index.lock` at the root for both caches,
+`.memory.lock` at the root for the read-modify-write amending a topic file, and
+`.follow-up-<source-id>.lock` at the root, held by `follow-up` while it checks and creates
+(`research-project unlock` clears a stale one). None is reentrant, so `.memory.lock` is never held
+across a call that regenerates the caches.
 
 ## Compatibility and migration
 
@@ -779,14 +719,13 @@ The validator recognizes:
   authorization guarantees are limited;
 - schema v1 when `00_meta.yaml` and `02_task_plan.md` exist.
 
-Migration is preview-only unless `--apply` is explicitly supplied. V2 application retains the old
-state as `project.v2.json`. Pure v1 migration preserves legacy files and imports tasks as `TODO` in
-an `ALIGNING` v3 project; it never guesses historical task completion.
+Migration is preview-only unless `--apply` is supplied. V2 application retains the old state as
+`project.v2.json`. Pure v1 migration preserves legacy files and imports tasks as `TODO` in an
+`ALIGNING` v3 project.
 
-Existing v3 projects need no upgrade for normal work or native workers. The executor and its
-activation commands were removed in 0.17.0; old stores remain untouched. Resolve active legacy
-ownership before upgrading or resuming ([legacy-executor.md](legacy-executor.md)); never clear old
-execution fields to bypass guards.
+Existing v3 projects need no upgrade for normal work or native workers. The executor was removed in
+0.17.0; old stores remain untouched. Resolve active legacy ownership before upgrading or resuming
+([legacy-executor.md](legacy-executor.md)); never clear old execution fields to bypass guards.
 
 Unmigrated v1 closure requires `--allow-legacy-close`, a non-empty `reflection.md`, and a clear user
 warning that task completion could not be validated canonically.

@@ -17,6 +17,7 @@ from workspace_lib import (
     _rebuild_index_after_commit,
     atomic_write_json,
     atomic_write_text,
+    blocked_replay_message,
     check_state_candidate,
     document_conflict_message,
     document_sha256,
@@ -24,7 +25,7 @@ from workspace_lib import (
     planning_path,
     read_text,
 )
-from workspace_session import _load_state, prepare_update, retitle_documents
+from workspace_session import _load_state, prepare_update, resolve_token_handle, retitle_documents
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -239,7 +240,9 @@ def _validate_journal(journal: dict[str, Any]) -> None:
         "result",
         "after_commit",
     }
-    object_input(journal, required, required)
+    object_input(journal, required | {"input_signature"}, required)
+    # `input_signature` is optional: a journal written before it existed still recovers on its exact
+    # signature, but can never be resumed by a tokens-only retry (its absence is a mismatch).
     journal_path(Path("."), journal["id"])
     if (
         journal["kind"] != "metadata"
@@ -250,6 +253,7 @@ def _validate_journal(journal: dict[str, Any]) -> None:
         or not isinstance(journal["after_commit"], list)
         or type(journal["state_committed"]) is not bool
         or type(journal["complete"]) is not bool
+        or ("input_signature" in journal and not isinstance(journal["input_signature"], str))
         or (journal["candidate"] is not None and not isinstance(journal["candidate"], dict))
     ):
         raise WorkspaceError("invalid metadata journal")
@@ -345,16 +349,17 @@ def _run_operation(
     project = project.resolve()
     operation_id = string_input(request.get("id"))
     path = journal_path(project, operation_id)
-    signature = document_sha256(json.dumps({"action": action, "request": request}, sort_keys=True))
+    signature = _signature(action, request)
+    input_signature = _signature(action, {key: value for key, value in request.items() if key != "tokens"})
     journal: dict[str, Any] = {}
     try:
         with DirectoryLock(project / ".project.lock"):
-            resumed = _resume_journal(path, signature)
+            resumed = _resume_journal(project, path, signature, input_signature)
             if resumed is not None:
                 journal = resumed
             else:
                 prepared = _prepare_operation(
-                    project, action, request, builder, path, operation_id, signature, after_guards
+                    project, action, request, builder, path, operation_id, signature, input_signature, after_guards
                 )
                 if "replayed_documents" in prepared:
                     from workspace_invocations import note  # function-local: workspace_invocations imports us
@@ -368,14 +373,61 @@ def _run_operation(
         raise OperationError(str(error), _failure_result(project, action, operation_id, journal, str(error))) from error
 
 
-def _resume_journal(path: Path, signature: str) -> dict[str, Any] | None:
-    """The saved journal for this input, or None when the operation has not run yet."""
+def _signature(action: str, request: dict[str, Any]) -> str:
+    """The hash that identifies one operation input; callers choose what the input includes."""
+    return document_sha256(json.dumps({"action": action, "request": request}, sort_keys=True))
+
+
+def _resume_journal(
+    project: Path, path: Path, signature: str, input_signature: str
+) -> dict[str, Any] | None:
+    """The saved journal for this input, or None when the operation has not run yet.
+
+    A retry that differs only in `tokens` resumes when the journal is complete or every journaled
+    document still holds its recorded `before` hash: the tokens guard the documents, they do not
+    identify the operation. Any other difference keeps the refusal.
+    """
     if not path.exists():
         return None
     journal = load_json(path)
-    if journal.get("signature") != signature or journal.get("kind") != "metadata":
+    if journal.get("kind") != "metadata":
         raise WorkspaceConflict("operation ID already used with different input")
-    return journal
+    if journal.get("signature") == signature:
+        return journal
+    if journal.get("input_signature") != input_signature:
+        raise WorkspaceConflict("operation ID already used with different input")
+    if journal.get("complete") is True or _unchanged_documents(project, journal):
+        return journal
+    raise WorkspaceConflict("operation ID already used with different input")
+
+
+def _unchanged_documents(project: Path, journal: dict[str, Any]) -> bool:
+    """Whether every document the journal names still holds the `before` hash it recorded."""
+    documents = journal.get("documents")
+    if not isinstance(documents, dict):
+        return False
+    for name, item in documents.items():
+        if not isinstance(item, dict) or not isinstance(item.get("before"), str):
+            return False
+        try:
+            if snapshot(document_path(project, name))[1] != item["before"]:
+                return False
+        except WorkspaceError:
+            return False
+    return True
+
+
+def _expand_token_handle(project: Path, request: dict[str, Any]) -> dict[str, Any]:
+    """Expand a `tokens` value that names a recorded handle to the tokens it names.
+
+    A mapping passes through unchanged. The handle resolves only while every document it names
+    still holds its recorded hash, so an edit invalidates it before its tokens reach the guard;
+    the journal's own before-hash comparison then runs unchanged.
+    """
+    tokens = request.get("tokens")
+    if not isinstance(tokens, str):
+        return request
+    return {**request, "tokens": resolve_token_handle(project, tokens)}
 
 
 def _prepare_operation(
@@ -386,9 +438,11 @@ def _prepare_operation(
     path: Path,
     operation_id: str,
     signature: str,
+    input_signature: str,
     after_guards: AfterGuards | None,
 ) -> dict[str, Any]:
     """Preflight a new operation, run its post-guard hook, and journal it before any document is written."""
+    request = _expand_token_handle(project, request)
     state = _load_state(project)
     ensure_writable(state)
     expected = request.get("expected_revision")
@@ -396,38 +450,20 @@ def _prepare_operation(
         raise WorkspaceConflict("expected_revision must match current state")
     documents, patch, result = builder(state)
     before, replayed = _checked_documents(project, documents, request.get("tokens", {}))
-    candidate = _checked_candidate(project, action, state, expected, patch, result)
+    candidate = _candidate(state, patch)
     if after_guards is not None:
         documents, patch, result = after_guards((documents, patch, result))
         # The hook may add, drop or replace a document: re-check every entry that is now journaled against
         # the request's tokens, so a hook-added document is guarded instead of raising KeyError on `before`.
         before, replayed = _checked_documents(project, documents, request.get("tokens", {}))
     if replayed:
-        if all(before[name] == document_sha256(text) for name, text in documents.items()) and (
-            candidate is None or _payload(candidate) == _payload(state)
-        ):
-            # Every journaled document already holds the operation's output and the state already holds its
-            # patch: the write landed and only its acknowledgement was lost, so nothing is written again.
-            # A document still short of its intended text (a fresh token that would be rewritten) blocks the
-            # replay, because accepting it would skip that write.
-            result.pop("_after_commit", None)
-            result.pop("_briefing_title", None)
-            return {
-                **result,
-                "operation": action,
-                "operation_id": operation_id,
-                "replayed_documents": sorted(replayed),
-                # `before` already holds each document's token read in this call (I1): no extra read or hash.
-                "tokens": dict(before),
-            }
-        name = next(iter(replayed))
-        raise WorkspaceConflict(
-            document_conflict_message(name, request.get("tokens", {}).get(name, "missing"), replayed[name], project)
-        )
+        return _replay(project, action, operation_id, request, state, documents, before, replayed, candidate, result)
+    candidate = _checked_candidate(project, action, state, expected, candidate, result)
     journal = {
         "kind": "metadata",
         "id": operation_id,
         "signature": signature,
+        "input_signature": input_signature,
         "expected_revision": expected,
         "documents": {name: {"before": before[name], "text": text} for name, text in documents.items()},
         "candidate": candidate,
@@ -466,18 +502,72 @@ def _checked_documents(
     return before, replayed
 
 
+def _candidate(state: dict[str, Any], patch: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The unvalidated candidate state, so a replay can be decided before the gate runs."""
+    return None if patch is None else prepare_update(state, patch, internal=True)
+
+
+def _replay(
+    project: Path,
+    action: str,
+    operation_id: str,
+    request: dict[str, Any],
+    state: dict[str, Any],
+    documents: dict[str, str],
+    before: dict[str, str],
+    replayed: dict[str, str],
+    candidate: dict[str, Any] | None,
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    """Acknowledge a write that already landed, or refuse naming the document that still blocks it."""
+    if all(before[name] == document_sha256(text) for name, text in documents.items()) and (
+        candidate is None or _payload(candidate) == _payload(state)
+    ):
+        # Every journaled document already holds the operation's output and the state already holds its
+        # patch: the write landed and only its acknowledgement was lost, so nothing is written again.
+        # A document still short of its intended text (a fresh token that would be rewritten) blocks the
+        # replay, because accepting it would skip that write.
+        result.pop("_after_commit", None)
+        result.pop("_briefing_title", None)
+        return {
+            **result,
+            "operation": action,
+            "operation_id": operation_id,
+            "replayed_documents": sorted(replayed),
+            # `before` already holds each document's token read in this call (I1): no extra read or hash.
+            "tokens": dict(before),
+        }
+    raise _blocked_replay(project, request, documents, before, replayed)
+
+
+def _blocked_replay(
+    project: Path,
+    request: dict[str, Any],
+    documents: dict[str, str],
+    before: dict[str, str],
+    replayed: dict[str, str],
+) -> WorkspaceConflict:
+    """The conflict for the document that still needs its write, not one that already landed."""
+    tokens = request.get("tokens", {})
+    blocking = next((name for name, text in documents.items() if before[name] != document_sha256(text)), None)
+    name = blocking if blocking is not None else next(iter(replayed))
+    sent = tokens.get(name, "missing") if isinstance(tokens, dict) else "missing"
+    if sent == before[name]:
+        return WorkspaceConflict(blocked_replay_message(name, before[name], project))
+    return WorkspaceConflict(document_conflict_message(name, sent, before[name], project))
+
+
 def _checked_candidate(
     project: Path,
     action: str,
     state: dict[str, Any],
     expected: int,
-    patch: dict[str, Any] | None,
+    candidate: dict[str, Any] | None,
     result: dict[str, Any],
 ) -> dict[str, Any] | None:
     """The candidate state, validated and gated, or None when the operation changes no state."""
-    if patch is None:
+    if candidate is None:
         return None
-    candidate = prepare_update(state, patch, internal=True)
     report = check_state_candidate(project, candidate, expected_revision=expected, check_files=False, action=action)
     if report.errors:
         raise WorkspaceError("; ".join(report.errors))

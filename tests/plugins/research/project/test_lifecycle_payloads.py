@@ -166,6 +166,15 @@ def test_default_instruction_payload_budget() -> None:
     review then restored two rules to SKILL.md (the first target task may start before the MR: 11
     words), so the ceilings rose to the new measurement: SKILL.md 910 to 921, SKILL.md + commands.md
     1490 to 1500, chain 2430 to 2439 (still below 2442), 2770 to 2775 and 3010 to 3014.
+
+    The whole instruction tree then has its own budget (card RZqH3Bc3): every document under the
+    skill, SKILL.md included, at most 42,000 words in total, and each reference at most 1,500
+    except the exempt ones (workspace-schema.md 6,000, memory-architecture.md 4,000, gates.md
+    3,000, and refusals.md 2,100, whose table the mode-doc tests parse row by row), at the ceilings
+    artifacts/architecture.md section 10 records. The operator raised the
+    total from 30,000 to 42,000 by decision. gates.md is capped at 3,000 because the gate command
+    catalogue cannot lose its rule rows without breaking refusal texts and tests; every other
+    per-file ceiling is unchanged.
     """
     check_budget("SKILL.md", counted(["SKILL"]), 921)
     check_budget("SKILL.md + commands.md", counted(CORE), 1500)
@@ -175,10 +184,17 @@ def test_default_instruction_payload_budget() -> None:
     ceilings = {"automation-context": 2775, "automation-execution": 3014}
     for reference, ceiling in ceilings.items():
         check_budget(f"chain + {reference}.md", counted((*chain, reference)), ceiling)
+    tree = counted(shipped_names())
+    for name, base, now in tree:
+        check_budget(f"{name}.md", [(name, base, now)], EXEMPT_REFERENCE_CEILINGS.get(name, REFERENCE_CEILING))
+    check_budget("SKILL.md + references/", tree, INSTRUCTION_TREE_CEILING)
 
 SKILL_DIR = REPO_ROOT / "plugins/research/skills/project"
 CHAIN_CEILING = 2439
 CORE = ("SKILL", "commands")
+INSTRUCTION_TREE_CEILING = 42_000
+REFERENCE_CEILING = 1_500
+EXEMPT_REFERENCE_CEILINGS = {"workspace-schema": 6_000, "memory-architecture": 4_000, "gates": 3_000, "refusals": 2_100}
 ALIGNMENT = ("durable-context", "writing-rules", "grill", "planning-review", "memory-operations", "automation",
              "goldfish-review")
 RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operations", "automation",
@@ -407,6 +423,12 @@ INTENDED_ROW_CHANGES: dict[str, str] = {
     "header title review identifier (a1": "planning-review.md header: the Goldfish round id, not A1/A2 (m0T2XLkc)",
     "a pr merged without a": "goldfish-review.md item 7 moves to pull-requests.md step 4 (T08)",
     "stages policy 3+ follows review-risk.md": "goldfish-review.md item 3 moves to review-risk.md (T11)",
+    "stages review-risk.md which also holds": (
+        "goldfish-review.md item 3 states the policy 0 to 2 pointer in fewer words (T04)"
+    ),
+    "design write artifacts/architecture.md yourself the": (
+        "lightweight.md: the design round is on request at policy 8 and exempt below it (T04)"
+    ),
     "claude code the non-fork agent": "task-workers.md: the pinned host start becomes a capability sentence (T04)",
     "pi the subagent tool of": "task-workers.md: the pinned package start becomes a capability sentence (T04)",
     "read the repository's agents.md or": "worker-personas.md: the sentence names agent instruction files (T04)",
@@ -440,6 +462,12 @@ INTENDED_ROW_CHANGES: dict[str, str] = {
     ),
     "prior-lesson assessments and pending staging/checks": (
         "session-handoff.md: prior-lesson assessments restored in the note sentence"
+    ),
+    "where the *report's keys are": (
+        "gates.md: the report-key rooting detail moved into the pytest-base sentence (T05 budget)"
+    ),
+    "not read a pytest config": (
+        "gates.md: the not-read list is folded into the base-search sentence (T05 budget)"
     ),
 }
 

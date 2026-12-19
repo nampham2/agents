@@ -469,6 +469,17 @@ def document_conflict_message(
     )
 
 
+def blocked_replay_message(document: str, current: str, project: Path) -> str:
+    """The conflict for a replayed write whose document still needs it, with the ready retry."""
+    payload = _document_retry_payload(document, current)
+    return _ConflictMessage(
+        f"document conflict: {document} still needs its write; it holds {current}; "
+        f"run 'research-project context {project}' and resend with the current token; "
+        f"retry with {json.dumps({'retry': payload}, separators=(',', ':'))}",
+        payload,
+    )
+
+
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -583,14 +594,14 @@ def needs_merge(entry: object) -> bool:
 # the durable task fields (policy 4), the packet reference fields (policy 5), the mode options `coordinator`
 # and `automated` (policy 6), and `mode` in place of `automated` (policy 7). The test suite moves it to None
 # because it also moves the date cutoffs, so its projects would otherwise need a delivery target to leave ALIGNING.
-NEW_PROJECT_POLICY: "int | None" = 7
+NEW_PROJECT_POLICY: "int | None" = 8
 # Whether a new project starts with the gate profile on: `allocate_project` writes `gates` as enabled, with no
 # approved commands, so a code task cannot finish until commands are approved or waived. Read from the environment
 # at import (any value but `0` is true) so a suite that creates projects through a subprocess can opt out as well
 # as one that monkeypatches the constant in process.
 NEW_PROJECT_GATES = os.environ.get("RESEARCH_NEW_PROJECT_GATES") != "0"
 DELIVERY_TARGETS = ("research", "local", "pr", "merged", "release")
-POLICY_VERSIONS = (0, 1, 2, 3, 4, 5, 6, 7)
+POLICY_VERSIONS = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 # The values of `options.mode`, the one string option (policy 7).
 MODES = ("normal", "lightweight")
 DEFAULT_OPTIONS: "dict[str, bool | str]" = {
@@ -4515,6 +4526,9 @@ MEMORY_TOPIC_COMPACTION_SOURCES = 6
 MEMORY_SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 MEMORY_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MEMORY_FRONTMATTER_DELIMITER = "---"
+# A topic no project has cited for this many project ids is due for retirement: `updated` dates
+# the last use, and the ids sort by date. The count is advisory; `retire-memory` still decides.
+MEMORY_TTL_PROJECTS = 5
 
 
 @dataclass
@@ -5259,6 +5273,42 @@ def index_headroom(workspace_root: Path) -> "dict[str, Any]":
     }
 
 
+def memory_project_ids(workspace_root: Path) -> "list[str]":
+    """The canonical project ids under a workspace root, oldest first: ids sort by date."""
+    try:
+        children = list(workspace_root.iterdir())
+    except OSError:
+        return []
+    return sorted(child.name for child in children if child.is_dir() and is_canonical_project_id(child.name))
+
+
+def memory_ttl_projects(topic: MemoryTopic, project_ids: "Sequence[str]") -> int:
+    """How many projects have passed with no new source: the ids dated after the topic's `updated`.
+
+    `updated` is the observable. A project id carries its date first, so a same-day id is not newer
+    than an update on that day, and a topic with no `updated` date never counts as untouched.
+    """
+    if not topic.updated:
+        return 0
+    return sum(1 for project_id in project_ids if project_id[:10] > topic.updated)
+
+
+def _retirement_plan(
+    workspace_root: Path, topic: MemoryTopic, *, superseded_by: str, reactivate: bool
+) -> "dict[str, Any]":
+    """What a retirement would change, and how long the topic has gone untouched."""
+    ttl = memory_ttl_projects(topic, memory_project_ids(workspace_root))
+    return {
+        "path": str(topic.path),
+        "status": "active" if reactivate else "retired",
+        "superseded_by": "" if reactivate else superseded_by or topic.superseded_by,
+        "dry_run": True,
+        "updated": topic.updated,
+        "ttl_projects": ttl,
+        "ttl_due": ttl >= MEMORY_TTL_PROJECTS,
+    }
+
+
 def retire_memory_topic(
     workspace_root: Path,
     slug: str,
@@ -5266,13 +5316,15 @@ def retire_memory_topic(
     superseded_by: str = "",
     reactivate: bool = False,
     updated: str = "",
+    dry_run: bool = False,
     lock_timeout: float = 5.0,
-) -> "dict[str, str]":
+) -> "dict[str, Any]":
     """Mark a topic retired (or active again) under `.memory.lock`, never deleting it.
 
     A retired topic leaves `MEMORY.md` and the default ranking but keeps its file, its incidents and
     its sources, so the lesson stays recoverable and the provenance stays true. Deletion is the one
-    remedy this layer never offers.
+    remedy this layer never offers. `dry_run` prints the same plan with the TTL age and writes
+    nothing, so a retirement can be inspected before it is applied.
     """
     if superseded_by and not MEMORY_SLUG_PATTERN.match(superseded_by):
         raise WorkspaceError(f"superseded_by must be a lowercase-hyphenated slug: {superseded_by!r}")
@@ -5281,6 +5333,9 @@ def retire_memory_topic(
     stamp = updated or datetime.now().astimezone().date().isoformat()
     if not MEMORY_DATE_PATTERN.match(stamp):
         raise WorkspaceError(f"updated {stamp!r} is not a YYYY-MM-DD date")
+    if dry_run:
+        _, _, topic = _load_topic_or_raise(workspace_root, slug)
+        return _retirement_plan(workspace_root, topic, superseded_by=superseded_by, reactivate=reactivate)
     try:
         with memory_lock(workspace_root, timeout=lock_timeout):
             path, content, topic = _load_topic_or_raise(workspace_root, slug)

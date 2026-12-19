@@ -1,24 +1,23 @@
 # HTML report design
 
 Read this only when HTML output is requested, with `report-design.md` for the shared section and
-evidence contract. The checks below run with `research-validate <project-dir> --report-format html`
-(or `both`; legacy `--report` also checks both files).
+evidence contract. The checks run with `research-validate <project-dir> --report-format html`
+(`both`, and legacy `--report`, check both files).
 
 ## The HTML: what it may load
 
 **Nothing, with one exception.** The report is opened from disk, often long after the work, so a
-dead CDN link would render it wrong. All CSS is inline in `<style>`; all charts are inline SVG; no
+dead CDN link renders it wrong. All CSS is inline in `<style>`; all charts are inline SVG; no
 external script; no `@import`.
 
 The single exception is a web-font stylesheet from `https://fonts.googleapis.com/`, and every family
-it loads needs a real fallback stack. `research-validate --report-format html` enforces this: an
-external script, any other stylesheet host, or an `@import` is an error.
+needs a real fallback stack. `research-validate --report-format html` enforces this: an external
+script, another stylesheet host or an `@import` is an error.
 
 ## The CSS baseline
 
-Colour lives in custom properties and nowhere else, so the three theme blocks can redefine the
-palette without touching a rule; `--report-format html` treats a colour literal in any
-colour-carrying property outside a `--*` definition as an error.
+Colour lives in custom properties, so the three theme blocks redefine the palette without touching
+a rule; a colour literal outside a `--*` definition is an error.
 
 Three theme blocks, all three required, in this order:
 
@@ -77,9 +76,8 @@ Three theme blocks, all three required, in this order:
 Block 2 alone leaves a viewer who chose dark on a light system in light; block 3 alone ignores the
 system preference of a viewer who chose nothing. Both, with block 2 guarded, cover all four cases.
 
-Give `body` an explicit `background: var(--ground)`; a transparent body borrows the browser's ground
-and can yield black text on black. The palette is a starting point: change the hues, keep the token
-names, their roles, and all three blocks.
+Give `body` an explicit `background: var(--ground)`; a transparent body can yield black on black.
+Change hues, but keep the token names, roles and all three blocks.
 
 ## Typography and layout
 
@@ -99,23 +97,20 @@ h1, h2, h3 { font-family: var(--sans); }
 .num, code, pre { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 ```
 
-- **Serif body, sans headings, mono numerals.** The mono with `tabular-nums` makes a column of
-  figures comparable.
-- **Prose is measured, tables and charts are not.** Prose in a `max-width: 660px` column (about 70
-  characters); a table or chart gets the full 1080px.
+- **Serif body, sans headings, mono numerals.** `tabular-nums` makes a column of figures comparable.
+- **Prose is measured, tables and charts are not.** Prose sits in a `max-width: 660px` column (about
+  70 characters); a table or chart gets the full 1080px.
 - **`<h2>` earns its space.** The five contract sections are the page's skeleton; set them apart
   (a rule above, generous margin).
 - **Tables**: right-align numbers, left-align labels, hairline rules in `var(--rule)`, no vertical
-  borders. Wrap a wide table in its own `overflow-x: auto` container so the page body never scrolls
-  sideways.
-- **Phone width (~400px)** has to work: relative units, a side gutter of at least 16px, and nothing
-  with a `min-width` wider than the screen.
+  borders. Wrap a wide table in an `overflow-x: auto` container so the page never scrolls sideways.
+- **Phone width (~400px)** has to work: relative units, a 16px gutter, nothing with a
+  `min-width` wider than the screen.
 
 ## Charts
 
-**When.** Prefer a chart when the report compares a quantity across three or more categories, or
-over a series; a table when exact values are what the reader needs (a chart plus a table is often
-right). Use neither when nothing is compared: a chart of one number is decoration.
+**When.** Prefer a chart when comparing a quantity across three or more categories, or
+over a series; a table when exact values matter. A chart of one number is decoration.
 
 **How — these rules are absolute, and `--report-format html` checks every one of them:**
 
@@ -127,12 +122,12 @@ right). Use neither when nothing is compared: a chart of one number is decoratio
   *interpretation*, not the heading. A `<figcaption>` holding only whitespace or markup counts as
   absent.
 
-An `<svg>` outside a `<figure>` is an error even when its labels are perfect.
+An `<svg>` outside a `<figure>` is an error.
 
 ### Verify the geometry arithmetically
 
-Check the scale and coordinates against the viewBox. When visual inspection tools are available,
-also inspect the rendered chart; arithmetic alone cannot establish readability.
+Check the scale and coordinates against the viewBox. When visual tools are available, inspect the
+rendered chart too; arithmetic alone cannot establish readability.
 
 State the scale in an SVG comment, then verify each mark:
 
@@ -149,24 +144,20 @@ State the scale in an SVG comment, then verify each mark:
 
 Each is checkable without rendering: `5.0 × 18 = 90` and a negative bar starts at `400 − 90 = 310`;
 `2.8 × 18 = 50.4` from `x = 400`; `0.97 × 18 = 17.46 ≈ 17.5` from `400 − 17.5 = 382.5`. Do this for
-bars,
-ticks and label anchors; it catches a bar whose length does not match its printed value and a bar
-that runs off the `viewBox`.
+bars, ticks and label anchors; it catches a bar whose length does not match its printed value.
 
 Keep every mark inside the `viewBox` with room for labels (the reference chart plots to `y=200`,
-ticks at `y=216`, a caption line at `y=240` in a 250-high box). Use `text-anchor="end"` for labels
-left of an axis and `middle` for ticks under one, and check a label at `x=150` has 150px for its
-longest string.
+ticks at `y=216`, a caption at `y=240`). Use `text-anchor="end"` for labels left of an axis,
+`middle` for ticks under one; check the longest label fits.
 
-**Bar, dot, or line, and nothing else:** a horizontal bar chart for categories, a dot for an exact
+**Bar, dot or line:** a horizontal bar chart for categories, a dot for an exact
 point on a scale, a line for a series. No pie charts.
 
 ## Task-graph charts
 
 Under the task-graph subsection, add a dependency-level profile and an execution timeline when they
-help explain the work. A profile shows one horizontal bar per dependency level, with length equal to
-the number of tasks at that level. A timeline shows measured tasks within the recorded evidence
-window. Keep the exact task values in the table described in `report-design.md`.
+help: one bar per level, its length the number of tasks there, or one bar per measured task in the
+recorded evidence window. Keep the exact values in the `report-design.md` table.
 
 ### The profile's geometry
 
@@ -178,17 +169,15 @@ scale          480 / (tasks at the widest level) px per task
 height         28 x levels + 54
 ```
 
-Worked, for the 14-task graph of this contract's own project — 7 levels, widest level 3 tasks:
+Worked, for this project's 14-task graph — 7 levels, widest 3 tasks:
 
 - `height = 28 x 7 + 54 = 250`, so `viewBox="0 0 640 250"`.
 - `scale = 480 / 3 = 160` px per task.
 - The widest level, 3 tasks: `x=120`, `width = 3 x 160 = 480`, right edge `120 + 480 = 600`, exactly
   the plot edge and inside the `viewBox`.
 - A level holding 1 task: `width = 160`, right edge `280`.
-- Row tops are `40, 68, 96, 124, 152, 180, 208`; the last bar's bottom is `208 + 16 = 224`, leaving
-  `250 - 224 = 26px` for the caption line.
-
-The widest level sets the scale, so no bar leaves the `viewBox`.
+- Row tops are `40, 68, 96, 124, 152, 180, 208`; the last bottom, `224`, leaves 26px for the
+  caption.
 
 ### The timeline's geometry
 
@@ -207,14 +196,13 @@ all measured:
 
 - `scale = 480 / 75 = 6.4` px per minute; `height = 28 x 15 + 54 = 474`.
 - A task spanning 11:12 to 11:17 — minute 0 to 5: `x = 120 + 0 x 6.4 = 120`, `width = 5 x 6.4 = 32`.
-- A task spanning 12:22 to 12:27 — minute 70 to 75: `x = 120 + 70 x 6.4 = 568`, `width = 32`, right
-  edge `600`.
 - A task with a single recorded command at 11:40 — minute 28, span 0: `x = 120 + 28 x 6.4 = 299.2`,
   `width = max(3, 0) = 3`. Without the floor it would draw nothing, reading as "did not run".
-- The floor is the only way a bar can overrun: a single entry at the very end of the window would
-  start at `x=600` and draw to `603`; clamping the start to `x=597` keeps it inside.
+- A task spanning 12:22 to 12:27 — minute 70 to 75: `x = 120 + 70 x 6.4 = 568`, `width = 32`, right
+  edge `600`.
+- The floor is the only way a bar can overrun: an entry at the window's end would draw to `603`;
+  clamping the start to `x=597` keeps it inside.
 
-The window is the first and last readable stamp in the whole project, so the leftmost bar starts at
-`x=120` and the rightmost ends at `x=600`. State the window's real clock times in the `aria-label`
-and the count of unmeasured tasks in the `<figcaption>`; a timeline that silently plots 11 of 15
-tasks lies by omission.
+The window is the first and last readable stamp in the project. State its clock times in the
+`aria-label` and the unmeasured task count in the `<figcaption>`; a timeline that plots 11 of 15
+tasks silently lies by omission.

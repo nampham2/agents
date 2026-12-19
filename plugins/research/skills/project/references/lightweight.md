@@ -23,15 +23,15 @@ below policy 6 cannot opt in.
 
 The tool stores the prompt as `opt_in`: `id` (`optin-<n>`), `text`, `sha256`, `recorded_at` and
 `revision`. It sets `review_risk` to `standard` and quotes the prompt in a dated decision of
-`spec.md`. The same prompt again replays and writes nothing. A different or later prompt that
+`spec.md`. A different or later prompt that
 arrives with an old `expected_revision` after an opt-in record exists gets a stale-revision
 conflict, not a migration refusal. The tool refuses blank text, `<!--` and a line that starts with
 `#`.
 
 A later prompt turns it off: `options.mode` `normal` with the user's words. A turn-on through
 `settings` needs a new `opt_in_text`: the user's words alone do not re-enable an old opt-in. From
-that revision each gate needs the user's words again. A final gate in progress stops at its next
-user stop. `migrate-policy --to 7` turns `automated` into `mode` `normal` and grants no consent.
+that revision each gate needs the user's words again. `migrate-policy --to 7` turns `automated` into
+`mode` `normal` and grants no consent.
 
 ### Trust rule
 
@@ -113,8 +113,9 @@ Review risk stays `standard`, so every round is `combined`
 - Spec and planning: one combined round and at most one re-audit each. Only a Blocker forces a
   re-audit of the spec or planning. A Blocker that the re-audit still reports closes
   `accepted-residual`.
-- Design: write `artifacts/architecture.md` yourself. The design round is exempt: waive it with a
-  reason and standing consent. See [design-document.md](design-document.md).
+- Design: write `artifacts/architecture.md` yourself. At policy 8 it is on request only. The design
+  round is exempt: waive it with a reason and standing consent. See
+  [design-document.md](design-document.md).
 - The tool refuses a waiver of the spec, planning or diff review.
 - No Goldfish round and no assessor runs during execution.
 - A round open at turn-on closes under the rules in force at its close.

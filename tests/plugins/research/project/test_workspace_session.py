@@ -430,3 +430,59 @@ def test_both_host_launchers_support_small_updates(tmp_path: Path, surface: str)
     )
     assert rejected.returncode != 0
     assert "requires --task" in rejected.stderr
+
+
+# --- the session token handle (T12, card g4WPiSSO) ------------------------------------------------
+
+
+def test_context_mints_a_token_handle_at_policy_eight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At policy 8 a context read hands out a handle naming the tokens it returned."""
+    import workspace_lib
+
+    monkeypatch.setattr(workspace_lib, "POLICY_VERSIONS", (*workspace_lib.POLICY_VERSIONS, 8))
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("PI_SESSION_ID", "session-a")
+    target = tmp_path / "target"
+    target.mkdir()
+    project = allocate_project(
+        tmp_path / "workspace", title="Policy eight", working_directory=target, create_root=True
+    )
+    path = project / "project.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state.update(policy_version=8, delivery_target="local")
+    atomic_write_json(path, state)
+    result = project_context(project)
+    assert result["token_handle"].startswith("th-")
+    # The store is a cache: a changed document makes the old handle stale, and it is pruned.
+    spec = project / "spec.md"
+    spec.write_text(spec.read_text(encoding="utf-8") + "\nAn edit.\n", encoding="utf-8")
+    fresh = project_context(project)["token_handle"]
+    assert fresh != result["token_handle"]
+    assert [path.stem for path in (project / ".operations/handles").glob("th-*.json")] == [fresh]
+    # A damaged cache file is skipped, never fatal to the read it was meant to speed up.
+    handles = project / ".operations/handles"
+    (handles / "th-000000000000.json").write_text("{not json", encoding="utf-8")
+    (handles / "th-111111111111.json").write_text("{}", encoding="utf-8")
+    (handles / "th-999999999999.json").write_text(json.dumps({"tokens": {"spec": "stale"}}), encoding="utf-8")
+    real_unlink = Path.unlink
+
+    def refuse_one(path: Path, missing_ok: bool = False) -> None:
+        if path.name == "th-999999999999.json":
+            raise OSError("busy")
+        real_unlink(path, missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refuse_one)
+    assert project_context(project)["token_handle"] == fresh
+    # A read-only checkout cannot write the cache: the read still succeeds, without a handle.
+    monkeypatch.setattr(
+        "workspace_session.atomic_write_json", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only"))
+    )
+    spec.write_text(spec.read_text(encoding="utf-8") + "\nAnother edit.\n", encoding="utf-8")
+    assert "token_handle" not in project_context(project)
+
+
+def test_context_has_no_token_handle_below_policy_eight(fixture: WorkspaceFixture) -> None:
+    """A lower-policy project keeps today's payload: no handle key."""
+    assert "token_handle" not in project_context(fixture.project_dir)
