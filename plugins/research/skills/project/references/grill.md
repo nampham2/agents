@@ -3,10 +3,10 @@
 The required requirements-alignment procedure, run before planning review and revisited when that
 review reopens a requirement.
 
-Interview the user until the goal is shared rather than assumed, then move on to planning review.
-The subject need not be code, and vagueness is no reason to postpone. If it can already be specified
-precisely, use zero question rounds, summarize it and obtain explicit confirmation. Do not skip
-alignment or manufacture questions.
+Interview the user until the goal is shared rather than assumed, then go to planning review. The
+subject need not be code, and vagueness is no reason to postpone. If it can be specified precisely,
+use zero question rounds, summarize it and obtain explicit confirmation. Do not skip alignment or
+manufacture questions.
 
 ## Precedence and trust
 
@@ -26,7 +26,7 @@ settled: the questions you can ask without guessing an unheard answer. A **round
 asked in full.
 
 A question that depends on another open question belongs to a later round. When an answer
-invalidates a sibling question already asked, say so and reopen that branch next round.
+invalidates an asked sibling question, say so and reopen that branch next round.
 
 ## Facts are yours, decisions are the user's
 
@@ -86,9 +86,10 @@ Agreement is recorded once, when the plan is drafted and its Goldfish round has 
 alignment message presents, with the requirements and design, the delivery target, the proposed
 worktree path and branch, the push after the first commit, the draft MR and the one approval to
 post replies and resolve threads, and the merge method (`squash`, `merge` or `rebase`; recommend
-the repository's recent merge method). One reply confirms all. The agent does not ask where a
-decision already belongs to it. Record it with `workflow confirm` kind `alignment`, giving each
-document's current token. Lightweight mode asks none of this ([lightweight.md](lightweight.md)).
+the repository's recent merge method), and the tags. One reply confirms all. The agent does not
+ask where a decision already belongs to it. Record it with `workflow confirm` kind `alignment`,
+giving each document's current token. Lightweight mode asks none of this
+([lightweight.md](lightweight.md)).
 
 Do not begin work on the strength of the interview or treat "no objection" as confirmation.
 

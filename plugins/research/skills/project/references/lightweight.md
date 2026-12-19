@@ -3,7 +3,7 @@
 Read this when `options.mode` is `lightweight`, or when the opt-in prompt asks for it. Lightweight
 runs a project from `start` to `DONE` with no user stop. The opt-in prompt is the one user record;
 every record needing the user's words cites it. Personas: [worker-personas.md](worker-personas.md).
-Refusal texts: [refusals.md](refusals.md).
+Refusals: [refusals.md](refusals.md).
 
 ## Mode and opt-in
 
@@ -46,7 +46,7 @@ agent text. The host must not resume a run with the prompt after a user turned l
 ## Standing consent
 
 Where a gate needs the user's words, send `{"standing": "<opt-in id>"}` and no `source` or
-`response`. The forms:
+`response`:
 
 - A nested `confirmation`: `{"standing": "optin-1"}`.
 - `confirm`: a top-level `standing`.
@@ -109,11 +109,11 @@ Review risk stays `standard`, so rounds are `combined`
 
 - Under standing consent every Blocker and Major is `FIX`. The tool refuses `CONTEST` and
   `ESCALATE` on one. A `Nit` may be `DECLINE`.
-- Spec and planning: one combined round reviews both at policy 8 (one each below it), with at most
-  one re-audit. Only a Blocker forces a re-audit of the spec or planning. A Blocker that the
-  re-audit reports closes `accepted-residual`.
+- Spec and planning: one combined round reviews both at policy 8, with at most one re-audit (below
+  it one round and one re-audit each). Only a Blocker forces a re-audit of the spec or planning. A
+  Blocker that the re-audit reports closes `accepted-residual`.
 - Design: write `artifacts/architecture.md` yourself. At policy 8 no design round is owed. Below
-  policy 8 the design round is exempt: waive it with a reason and standing consent. See
+  it the design round is exempt: waive it with a reason and standing consent. See
   [design-document.md](design-document.md).
 - The tool refuses a waiver of the spec, planning or diff review.
 - No Goldfish round and no assessor runs during execution.

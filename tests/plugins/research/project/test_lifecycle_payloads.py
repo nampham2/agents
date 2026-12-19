@@ -259,13 +259,17 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # alignment-and-handoff 7940 to 8187, material-change-after-resume 8550 to 8776, closure 5710 to 5752.
 # Project 2026-12-19-002 (one alignment confirmation, T02): each ceiling fell to its new measurement, and the chain
 # ceilings with them (chain 2439 to 2425, automation-context 2775 to 2774, automation-execution 3014 to 3013).
+# T05 of the same project (diff-review fixes): session-handoff.md names one alignment confirmation where it named
+# two (2 words fewer), so the three scenarios that load it fell to their measurements: resume 5115 to 5113,
+# alignment-and-handoff 8118 to 8116, material-change-after-resume 8441 to 8439. Words added to grill.md, commands.md
+# and lightweight.md are paid for in the same file.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
     "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7225),
     "alignment-plain": ((*CORE, *ALIGNMENT), 6457),
-    "resume": ((*CORE, *RESUME), 5115),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8118),
+    "resume": ((*CORE, *RESUME), 5113),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8116),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8441),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8439),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
                  "worktrees", "pull-requests", "goldfish-review"), 5745),
 }

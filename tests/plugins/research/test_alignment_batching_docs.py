@@ -64,5 +64,5 @@ def test_the_default_path_has_one_confirmation_and_one_order() -> None:
     gates = flat("gates.md")
     assert "the tool refuses it in ALIGNING" in gates
     assert "tokens.spec" in gates
-    assert "At policy 8 the tool records intent at task start" in flat("task-workers.md")
+    assert "At policy 8 in coordinator mode the tool records intent at task start" in flat("task-workers.md")
     assert "Use the launchers in scripts/ beside this SKILL.md" in flat("../SKILL.md")

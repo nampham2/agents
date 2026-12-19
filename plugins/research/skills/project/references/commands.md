@@ -33,7 +33,8 @@ research-project update <project-dir> - --expected-revision 0 --json
   "effect":{"kind":"local_write","description":"Edit parser"},
   "spec_refs":["In scope"],
   "outputs":[{"root":"target","path":"src/parser.py","required":true},
-    {"root":"target","path":"tests/test_parser.py","required":true}]
+    {"root":"target","path":"tests/test_parser.py","required":true},
+    {"root":"workspace","path":"artifacts/architecture.md"}]
 }]}
 ```
 
@@ -68,7 +69,7 @@ research-project append <project-dir> finding --task T01 --body-file -
 research-project append <project-dir> friction --kind gate-refusal --pointer <ref> --body-file -
 ```
 
-Append friction when an instruction, reference or gate got in the way. `--entry-id` makes retries
+Append friction when an instruction, reference or gate hindered the work. `--entry-id` makes retries
 idempotent.
 
 ## Evidence and effects

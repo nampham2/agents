@@ -9,7 +9,7 @@ key. Change a value only on the user's words, in any status but `DONE` and `CANC
 
 ## Review risk
 
-The coordinator proposes a level at planning and the user confirms it with the planning
+The coordinator proposes a level at planning and the user confirms it with the alignment
 confirmation. Write down three reasons: consequence if wrong, reversibility, interface change.
 `high` when any reason is strong (a costly failure, hard to undo, or a change to an interface
 others rely on); `low` when the plan effort is low and no reason is strong; otherwise `standard`.

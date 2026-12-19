@@ -195,9 +195,18 @@ class TestRequiredBy:
         # is refused (R-OPT5).
         schema = workflows.input_schema("settings")
         assert "confirmation" in schema["required"]
-        assert schema["required_by"] == {"opt_in_text": ["expected_revision", "id", "opt_in_text", "options"]}
-        assert set(schema["required_by"]["opt_in_text"]) == workflows.OPT_IN_KEYS - {"tokens"}
+        # The opt-in path never reads `id` (goldfish_02 finding 2), so the variant does not demand it.
+        assert schema["required_by"] == {"opt_in_text": ["expected_revision", "opt_in_text", "options"]}
+        assert set(schema["required_by"]["opt_in_text"]) == workflows.OPT_IN_KEYS - {"tokens", "id"}
         assert set(schema["required_by"]["opt_in_text"]) <= set(schema["allowed"])
+        # Unlike an operation or kind variant, this one is not a superset of `required`: the note says so.
+        assert "a required_by variant named by a bare key replaces required when the request has that key" in (
+            schema["note"]
+        )
+
+    def test_only_a_bare_key_variant_carries_the_replacing_note(self) -> None:
+        for action in ("confirm", "gates", "worktree"):
+            assert "replaces required" not in workflows.input_schema(action)["note"], action
 
     def test_the_table_matches_the_vocabulary_the_runtime_accepts(self, project: Path) -> None:
         # The variant names are the discriminator values, so a renamed operation or kind cannot

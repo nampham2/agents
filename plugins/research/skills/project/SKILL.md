@@ -74,9 +74,9 @@ even with zero question rounds. Write these sections under
 
 Save spec sections, decisions, drafts and continuation with `workflow ... round`. Use `workflow ...
 confirm` for actual agreement, against the proposal token and after a current [Goldfish
-review](references/goldfish-review.md). Record requirements/planning agreement and `Status:
-agreed` before planning; reuse current agreement on resume; reopen affected choices on missing
-records or material changes.
+review](references/goldfish-review.md). Record alignment confirmation and `Status: agreed` before
+planning; reuse current agreement on resume; reopen affected choices on missing records or material
+changes.
 
 ## Plan tasks
 

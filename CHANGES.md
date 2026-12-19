@@ -4,24 +4,40 @@
 
 ### 0.62.0 less bureaucracy: one alignment confirmation and a coherent policy-8 path
 
-- Alignment asks once: one message carries the requirements, plan, delivery target, worktree, merge
-  method, gate commands and tags, and one `confirm` of kind `alignment` records the reply. The
-  agent picks the 1 to 5 tags and names them there; the user can change them.
-- `gates.md` and the gate hint (`gate_words`) state the order: confirm the alignment, add the
-  tasks, record the worktree, then approve the gates with `tokens.spec`. The `ALIGNING` refusal of
-  `gates` names that next step. Nothing refused before is accepted now.
-- `workflow settings --schema` prints the `opt_in_text` variant, which needs no `confirmation`.
+- Alignment asks once: one message carries the requirements and design, the delivery target, the
+  worktree path and branch, the push, the draft MR with its one approval, the merge method and the
+  tags, and one `confirm` of kind `alignment` records the reply. The agent picks the 1 to 5 tags
+  and names them there; the user can change them. Gate approval stays a separate step.
+- `gates.md` states the order: confirm the alignment, add the tasks, record the worktree, then
+  approve the gates with the user's words and `tokens.spec`. The gate hint (`gate_words`) names the
+  tasks and `tokens.spec`, not the worktree. The `ALIGNING` refusal of `gates` names that next
+  step. Nothing refused before is accepted now.
+- `workflow settings --schema` prints the `opt_in_text` variant, which needs no `confirmation` and
+  no `id`; its note says that a variant named by a bare key replaces `required`.
+- The `outside-write` refusal of `task finish` names a remedy the tool accepts: revert the path or
+  list it in the task's outputs, and where outputs are locked after start, skip the task and add
+  one that lists the path.
+- `goldfish-review.md` is rewritten around the two gates of the default path (the combined spec and
+  planning round before the alignment confirmation, the diff round); the rules below policy 8 stay
+  in `review-risk.md`.
+- `lightweight.md` loses its copy of the standing-consent gate rule and the sentence that
+  `local_only` exemptions cannot occur at policy 7 and later, with their two test pins; the rule
+  stays in `gates.md`.
+- `grill.md` no longer asks for a hand-written decision entry for the confirmation: `workflow
+  confirm` records it.
 - Lightweight mode respects a `pr` delivery target: it owes no merge or release there.
 - The launchers are in `scripts/` beside `SKILL.md` (on `PATH` through the plugin `bin/`); the
   skill and its README say so.
-- `task-workers.md` states that the tool records the worker events at policy 8.
+- `task-workers.md` states that the tool records the worker events at policy 8 in coordinator
+  mode; otherwise `workflow worker-event` records them.
 - Coherence fixes from a fresh read of the default path: `commands.md` names `spec_refs` as
   required from policy 5 and its example lists the test file; `modes.md` states that `task finish`
   refuses a changed path outside the task's `outputs`; a worker may edit the design file when it
   is a task output; `amend` and `waive` take target `planning` at policy 8; the worktree `remove`
   refusal is scoped to automated and lightweight mode; the clean-up question waits for a merge only
   where the target owes one; routine corrections reuse the worker.
-- The scenario word ceilings are lowered to the new measurements.
+- The scenario word ceilings are lowered to the new measurements. The instruction tree went from
+  41,720 to 41,725 words, and nine scenario budgets have zero headroom.
 - Not adopted: dropping the replan flag of `task finish` and moving the policy history out.
 
 ### 0.61.1 policy-8 opt-in: lightweight turns on at policy 8

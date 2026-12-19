@@ -59,10 +59,10 @@ run asked for as `full` reads the cache.
 ## Workflow
 
 1. `gate-discover`.
-2. Show the user the commands; the alignment message may carry them, and its reply then approves
-   them. Run `gates` approve with the user's own words in `confirmation` once the tasks exist (the
-   project is in `PLANNING`) and the worktree is recorded: the tool refuses it in `ALIGNING`. The
-   `gate_words` of the `confirm` result say whether approval is still owed.
+2. Show the user the commands. Run `gates` approve with the user's own words in `confirmation`
+   once the tasks exist (the project is in `PLANNING`) and the worktree is recorded: the tool
+   refuses it in `ALIGNING`. The `gate_words` of the `confirm` result say whether approval is still
+   owed.
 3. `task start`, then the work.
 4. `gate-run` for the task.
 5. `task finish`.

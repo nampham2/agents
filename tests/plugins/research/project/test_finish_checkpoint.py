@@ -164,6 +164,13 @@ def test_an_uncommitted_change_outside_the_outputs_refuses_completion(tmp_path: 
     with pytest.raises(WorkspaceError) as caught:
         _finish(project, "T02")
     assert "outside-write" in str(caught.value) and "other.txt" in str(caught.value)
+    # The remedy is one the tool accepts: outputs are locked after start on a gated project.
+    message = next(line for line in str(caught.value).splitlines() if "outside-write" in line)
+    assert message.endswith(
+        "outside task T02's write scope; revert it or list it in the task's outputs (where outputs are locked "
+        "after start, skip the task and add one that lists the path)"
+    )
+    assert "move it into" not in message
 
 
 def test_a_committed_change_outside_the_outputs_refuses_completion(

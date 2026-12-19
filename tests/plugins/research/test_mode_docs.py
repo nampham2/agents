@@ -374,7 +374,10 @@ TOOL_RULES = {
     "standing-written": "Never write a standing: source yourself: the tool refuses it.",
     "decide": "It takes no assessor: you rate your own confidence.",
     "design-exempt": "the design round is exempt: waive it with a reason and standing consent.",
-    "spec-planning": "one combined round reviews both at policy 8 (one each below it), with at most one re-audit",
+    "spec-planning": (
+        "one combined round reviews both at policy 8, with at most one re-audit (below it one round and one "
+        "re-audit each)"
+    ),
     "fix-only": "Under standing consent every Blocker and Major is FIX.",
     "no-waiver": "The tool refuses a waiver of the spec, planning or diff review.",
     "diff-cap": "The final diff round is combined and has at most 3 rounds: the first and 2 re-audits.",

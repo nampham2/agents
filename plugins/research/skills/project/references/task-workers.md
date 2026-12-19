@@ -36,8 +36,8 @@ stopping is unavailable or delegation is prohibited, continue inline; do not lau
 workaround. At policy 6 the coordinator also follows [modes.md](modes.md): each task needs a
 completed worker attempt.
 
-At policy 8 the tool records `intent` at `task start` and `completed` at `task finish`
-([modes.md](modes.md)); add the host handle as a task finding. Below policy 8 use
+At policy 8 in coordinator mode the tool records `intent` at `task start` and `completed` at `task
+finish` ([modes.md](modes.md)); add the host handle as a task finding. Otherwise use
 [`workflow worker-event`](automation-execution.md) for launch intent (at policy 4 keep the returned
 `attempt_id`), then the observed host handle/outcome in `tasks/<id>.md`. Keep this a current
 recovery note. Native workers are not tracked by `execution_active`; never overlap legacy
@@ -68,8 +68,8 @@ assess partial results against revised criteria.
 Inspect results and relevant artifacts. Run required acceptance checks through `record-evidence`;
 reuse existing recorded evidence only when command, scope and checked outputs remain applicable.
 A worker summary is not command evidence. Avoid duplicate exploratory checks. Mark `DONE` only
-after acceptance and, below policy 8, record the worker as finished/stopped. Reuse a worker for
-corrections to its assignment; use a fresh agent for a distinct task.
+after acceptance and, unless the tool recorded it, record the worker as finished/stopped. Reuse a
+worker for corrections to its assignment; use a fresh agent for a distinct task.
 
 On resume or cancellation, inspect the recorded handle and partial outputs. Establish that the
 worker and its commands stopped before takeover or redispatch. An unobserved launch does not prove
