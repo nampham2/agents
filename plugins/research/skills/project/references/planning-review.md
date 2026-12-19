@@ -115,8 +115,8 @@ Persist each review round before waiting or starting dependent work ([durable-co
 (durable-context.md)). Save rejected alternatives with the plan; keep unanswered questions and the
 revision awaiting confirmation in the continuation note.
 
-Append dated decisions for consequential changes and a confirmation entry naming the agreed
-requirements and planning revision, effort assumptions and the user's actual response. Use the
+Append dated decisions for consequential changes yourself; `workflow confirm` writes the
+confirmation entry with the review identifier and the user's actual response. Use the
 review identifier (`goldfish_NN`) in `planning.md`, its spec link and the decisions, so approval
 cannot be reused for another proposal; a later substantive edit makes the confirmation stale. The
 planning confirmation defaults to the latest passing planning round's id; an explicit id wins.
@@ -127,7 +127,7 @@ missing or draft document is not a completed gate. A project with no recorded ag
 alignment before new planning or implementation. Pause affected work beyond `ALIGNING`. Validation
 warns when a `PLANNING`, `EXECUTING` or `REVIEW` project lacks an agreed planning document; a
 project created on or after the gate cutoff cannot leave `ALIGNING` until its spec, agreed planning
-document and both confirmations are recorded. Neither proves agreement. The gate is separate from
-the delivery `review` state; never mark that accepted or fabricate review files.
+document and the alignment confirmation's two records exist. Neither proves agreement. The gate is
+separate from the delivery `review` state; never mark that accepted or fabricate review files.
 
 Agreement grants no destructive or external-action authorization.

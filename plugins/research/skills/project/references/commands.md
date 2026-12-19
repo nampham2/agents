@@ -27,7 +27,7 @@ research-project update <project-dir> - --expected-revision 0 --json
 
 ```json
 {"status":"PLANNING","tasks":[{
-  "id":"T01","name":"Fix parser",
+  "id":"T02","name":"Fix parser",
   "success_criteria":"Malformed input yields a finding, no crash",
   "verification":"Run tests",
   "effect":{"kind":"local_write","description":"Edit parser"},

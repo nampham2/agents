@@ -61,7 +61,7 @@ and agreement are completed before new planning or affected implementation. Vali
 project in `PLANNING`, `EXECUTING`, or `REVIEW` lacks an agreed `planning.md`; it cannot verify
 conversational agreement, and legacy projects stay valid. A project created on or after the gate
 cutoff is refused the move out of `ALIGNING` until its specification is filled, its planning
-document is agreed and `workflow confirm` recorded both confirmations; its tasks also carry
+document is agreed and the one alignment `workflow confirm` wrote both records; its tasks also carry
 `started_at` and `finished_at`, which an older launcher cannot read.
 
 A repository target needs a user-confirmed, recorded worktree before the first write; see
