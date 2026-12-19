@@ -70,7 +70,7 @@ directory placement. Keep these surfaces aligned:
 | Host | Repository catalog | Plugin manifest | Command entry |
 | --- | --- | --- | --- |
 | Claude Code | `.claude-plugin/marketplace.json` | `plugins/research/.claude-plugin/plugin.json` | `plugins/research/bin/` on `PATH` |
-| Pi | `package.json` `pi.skills` | `package.json` `pi.skills` | launcher beside the loaded project skill |
+| Pi | `package.json` `pi.skills` | `package.json` `pi.skills` | launcher in `scripts/` beside the loaded project `SKILL.md` |
 
 - A shared plugin change must work in Claude Code and Pi. Test every affected host surface;
   success in one host does not imply compatibility with the other. Testing the Pi surface means

@@ -1478,6 +1478,13 @@ def test_the_confirmation_carries_the_gate_words(
     assert confirm_alignment(project, draft(project))["gate_words"] == expected
 
 
+def test_the_gate_words_ask_names_the_order_and_the_spec_token() -> None:
+    # 2026-12-19-002 friction: the ask sent the reader to `gates` approve while the project was still ALIGNING,
+    # and did not say that the approval appends to spec.md.
+    assert "once the tasks exist (the project is in PLANNING)" in GATE_WORDS_ASK
+    assert "tokens.spec" in GATE_WORDS_ASK
+
+
 def test_a_stale_journal_token_refuses_the_confirm_before_it_writes(project: Path) -> None:
     current = draft(project)
     with pytest.raises(WorkspaceError, match="planning"):

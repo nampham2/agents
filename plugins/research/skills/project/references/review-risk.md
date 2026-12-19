@@ -9,7 +9,7 @@ key. Change a value only on the user's words, in any status but `DONE` and `CANC
 
 ## Review risk
 
-The coordinator proposes a level at planning and the user confirms it with the planning
+The coordinator proposes a level at planning and the user confirms it with the alignment
 confirmation. Write down three reasons: consequence if wrong, reversibility, interface change.
 `high` when any reason is strong (a costly failure, hard to undo, or a change to an interface
 others rely on); `low` when the plan effort is low and no reason is strong; otherwise `standard`.
@@ -24,11 +24,12 @@ others rely on); `low` when the plan effort is low and no reason is strong; othe
 
 The tool refuses any other stage list. A delta or re-audit round follows the same table. At policy
 8 one round reviews both spec and planning (open it for `planning`); the table applies to it as to
-any round, and below policy 8 each target has its own round. The risk
-at `close` decides the outcome, and a design or diff round opened below `high` cannot close once
-the risk is `high`: open a new round. At `low`, a Major in a design or diff round neither forces a
-re-audit nor needs an `artifact` for a `FIX` on an unchanged target; it closes as `accepted` with
-no confirmation, unless it is contested or escalated.
+any round. Below policy 8 each target has its own round: `spec` before the requirements
+confirmation, `planning` before the planning confirmation and `design` before the first code task.
+The risk at `close` decides the outcome, and a design or diff round opened below `high` cannot
+close once the risk is `high`: open a new round. At `low`, a Major in a design or diff round
+neither forces a re-audit nor needs an `artifact` for a `FIX` on an unchanged target; it closes as
+`accepted` with no confirmation, unless it is contested or escalated.
 
 ## Stages at policy 0 to 2
 
@@ -51,9 +52,10 @@ a review, until a later round passes.
 
 After a passing close, an explicit edit to the spec or planning needs no new round when it is
 editorial or a reviewer asked for it. Run `workflow goldfish` with `operation: amend`, `target`
-(`spec` or `planning`), `kind` (`editorial` or `reviewer-requested`) and `reason`. The tool reads
-the current text itself and writes a new round that reuses the last passing one. It refuses design
-and diff, a target with no passing review, text that matches the reviewed round, and a target
+(`planning` at policy 8, for `waive` too; below it `spec` or `planning`), `kind` (`editorial` or
+`reviewer-requested`) and `reason`. The tool reads the current text itself and writes a new round
+that reuses the last passing one. It refuses design and diff, a target with no passing review,
+text that matches the reviewed round, and a target
 holding any waiver that is not an amendment since its last review. It needs the user's
 `confirmation` (`source`, `response`; the coordinator supplies the words, so the tool cannot check
 them) in three cases: the review risk is `high`; the project's `review_fallback` is not

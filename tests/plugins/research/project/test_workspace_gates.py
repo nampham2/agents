@@ -678,8 +678,13 @@ class TestApprove:
         state = raw_state(project)
         state["worktrees"] = [worktree_entry(repo)]
         write_state(project, state)
-        with pytest.raises(WorkspaceError, match="ALIGNING"):
+        with pytest.raises(WorkspaceError) as caught:
             approve(project, [LINT])
+        assert str(caught.value) == (
+            "gates change needs a PLANNING, EXECUTING or REVIEW project; this one is ALIGNING"
+            "; confirm the alignment and add the tasks, then approve"
+        )
+        assert "gates" not in raw_state(project)
 
     def test_a_closed_project_keeps_its_gates(self, documented: "tuple[Path, Path]") -> None:
         project, _ = documented
@@ -687,8 +692,10 @@ class TestApprove:
         state["status"] = "CANCELLED"
         state["cancellation_reason"] = "stopped"
         write_state(project, state)
-        with pytest.raises(WorkspaceError, match="CANCELLED"):
+        with pytest.raises(WorkspaceError) as caught:
             approve(project, [LINT])
+        # Only ALIGNING has a next step: a closed project is told its status and nothing more.
+        assert str(caught.value) == "gates change needs a PLANNING, EXECUTING or REVIEW project; this one is CANCELLED"
 
 
 def remove(project: Path, ids: Any, identity: str = "gr", **extra: Any) -> dict[str, Any]:

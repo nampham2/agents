@@ -12,8 +12,8 @@ write one themselves. The file may be absent: `context` hands out `"handoff": "m
 that token lets a checkpoint create it. `resume` then builds `continue` and `move_detail` from
 `project.json` and the records.
 
-Requirements confirmation, planning agreement, task planning, execution milestones and delivery
-review are checkpoints of the work, not stops. Restart only on user request or `context-pressure`.
+Alignment confirmation, task planning, execution milestones and delivery review are checkpoints of
+the work, not stops. Restart only on user request or `context-pressure`.
 
 ## How
 

@@ -3,10 +3,10 @@
 The required requirements-alignment procedure, run before planning review and revisited when that
 review reopens a requirement.
 
-Interview the user until the goal is shared rather than assumed, then move on to planning review.
-The subject need not be code, and vagueness is no reason to postpone. If it can already be specified
-precisely, use zero question rounds, summarize it and obtain explicit confirmation. Do not skip
-alignment or manufacture questions.
+Interview the user until the goal is shared rather than assumed, then go to planning review. The
+subject need not be code, and vagueness is no reason to postpone. If it can be specified precisely,
+use zero question rounds, summarize it and obtain explicit confirmation. Do not skip alignment or
+manufacture questions.
 
 ## Precedence and trust
 
@@ -26,7 +26,7 @@ settled: the questions you can ask without guessing an unheard answer. A **round
 asked in full.
 
 A question that depends on another open question belongs to a later round. When an answer
-invalidates a sibling question already asked, say so and reopen that branch next round.
+invalidates an asked sibling question, say so and reopen that branch next round.
 
 ## Facts are yours, decisions are the user's
 
@@ -79,27 +79,23 @@ An empty frontier is not the end. Finish like this:
 1. State the shared understanding: objective, scope in and out, each settled decision, the
    assumptions you proceed on, and anything still open.
 2. Name what you would do next and what needs further authorization.
-3. Ask the user to confirm, and wait. A correction is a settled decision: restate and ask again.
+3. Take both to [planning review](planning-review.md), not to task planning or implementation. A
+   correction is a settled decision: restate it.
 
-The one alignment message presents, with the requirements and design, the delivery target, the
-proposed worktree path and branch, the push after the first commit, the draft MR and the one
-approval to post replies and resolve threads, and the merge method (`squash`, `merge` or `rebase`;
-recommend the repository's recent merge method). One reply confirms all. The agent does not ask
-where a decision already belongs to it. Record it with `workflow confirm` kind `alignment`.
-Lightweight mode asks none of this ([lightweight.md](lightweight.md)).
+Agreement is recorded once, when the plan is drafted and its Goldfish round has passed. The one
+alignment message presents, with the requirements and design, the delivery target, the proposed
+worktree path and branch, the push after the first commit, the draft MR and the one approval to
+post replies and resolve threads, and the merge method (`squash`, `merge` or `rebase`; recommend
+the repository's recent merge method), and the tags. One reply confirms all. The agent does not
+ask where a decision already belongs to it. Record it with `workflow confirm` kind `alignment`,
+giving each document's current token. Lightweight mode asks none of this
+([lightweight.md](lightweight.md)).
 
 Do not begin work on the strength of the interview or treat "no objection" as confirmation.
 
-Compact path: with zero question rounds and low effort, present requirements and design in one
-message and ask one confirmation of both. Record it with `workflow confirm` kind `alignment`, giving
-each document's current token; it writes what two confirmations would. A small project
-(low effort, nothing open) may use it; it still needs `Status: agreed` planning and a current
-Goldfish round. Otherwise confirm separately.
-
-Confirmed requirements go to [planning review](planning-review.md), not to task planning or
-implementation. That review can reopen requirement or design decisions: grill the affected
-branches, update the specification and return. Requirements confirmation alone does not complete the
-planning agreement gate.
+Planning review can reopen requirement or design decisions: grill the affected branches, update
+the specification and return. When a later edit makes one confirmation stale, kind `requirements`
+or `planning` reconfirms that document alone.
 
 ## Recording the consensus
 
@@ -127,10 +123,9 @@ continuation note with the current specification and recent decisions before rep
   Deliverables carry their root (`target`, a recorded worktree name, `workspace`, `workspace_root`
   or `external`); destructive and external actions carry their authorization state. An empty
   section is not yet grilled: say so there, do not delete the heading.
-- Append one dated `## Decision history` entry per settled branch, plus one recording the user's
-  confirmation and what it covered. History is append-only; the specification is kept current.
-- A new project does not leave `ALIGNING` until this confirmation and the planning agreement are
-  recorded.
+- Append one dated `## Decision history` entry per settled branch; `workflow confirm` records the
+  confirmation. History is append-only; the specification is kept current.
+- A new project does not leave `ALIGNING` until the alignment confirmation is recorded.
 - When re-grilling after review feedback, interview only the affected branches, cite the review
   record or feedback in the dated decision, and leave settled branches alone. Carry design
   conclusions into the planning review to revise `planning.md` and reconfirm.

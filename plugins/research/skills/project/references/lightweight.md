@@ -3,7 +3,7 @@
 Read this when `options.mode` is `lightweight`, or when the opt-in prompt asks for it. Lightweight
 runs a project from `start` to `DONE` with no user stop. The opt-in prompt is the one user record;
 every record needing the user's words cites it. Personas: [worker-personas.md](worker-personas.md).
-Refusal texts: [refusals.md](refusals.md).
+Refusals: [refusals.md](refusals.md).
 
 ## Mode and opt-in
 
@@ -20,7 +20,8 @@ research-project start --create --mode lightweight --opt-in-text "<prompt>"
 Give both flags or neither. `start` without `--create` resumes a project and opts it in.
 Mid-project, in any phase, send `workflow settings` with `options` `{"mode": "lightweight"}` and
 `opt_in_text`. A project at policy 7 or later opts in directly. A policy-6 project moves to policy 7
-first, with the prompt as its words. A project below policy 6 cannot opt in.
+first, with the prompt as its words. A project below policy 6 cannot opt in. The user's earlier
+decisions stand.
 
 The tool stores the prompt as `opt_in`: `id` (`optin-<n>`), `text`, `sha256`, `recorded_at` and
 `revision`. It sets `review_risk` to `standard` and quotes the prompt in a dated decision of
@@ -45,7 +46,7 @@ agent text. The host must not resume a run with the prompt after a user turned l
 ## Standing consent
 
 Where a gate needs the user's words, send `{"standing": "<opt-in id>"}` and no `source` or
-`response`. The forms:
+`response`:
 
 - A nested `confirmation`: `{"standing": "optin-1"}`.
 - `confirm`: a top-level `standing`.
@@ -55,11 +56,8 @@ Where a gate needs the user's words, send `{"standing": "<opt-in id>"}` and no `
 The tool checks lightweight is on and the opt-in is unchanged. It stores `source`
 `standing:<id>`. Never write a `standing:` source yourself: the tool refuses it. A standing
 confirmation in `settings` cannot change options: turning lightweight on needs a new `opt_in_text`.
-Under standing consent you approve a gate command only when it is a `gate-discover` command, or the
-command already approved under its id, plus safe extra arguments (R-GATE6; weakening options are
-refused), and you waive no gate except `no-repository` (R-GATE5). This check guards only an agent
-that does not edit the repository. `local_only` exemptions cannot occur at policy 7 and later. The
-tool refuses a new `local_only` exemption at policy 2 and above.
+Gate approval, removal and waiver under standing consent: [gates.md](gates.md) (R-GATE5, R-GATE6,
+R-GATE8). The tool refuses a new `local_only` exemption at policy 2 and above.
 
 ## Before the project
 
@@ -71,8 +69,10 @@ tool refuses a new `local_only` exemption at policy 2 and above.
 
 ## Stops removed and stops that stay
 
-- Alignment: no grill rounds. Record requirements, planning and alignment confirmations with
-  standing consent.
+Lightweight removes these stops:
+
+- Alignment: no grill rounds. Record one `confirm` kind `alignment` with standing consent after the
+  review round; it carries the delivery target.
 - Execution: worktree, gate approval and re-approval, external and destructive authorization,
   replan, task-accept, task-change, scope change, retarget, `accept_dirty`, cancel, maintenance.
 - Closure: version bump, merge, worktree keep, project commit, project-close.
@@ -86,8 +86,8 @@ These stops stay:
 - Worktree `remove` stays refused. Keep every worktree: record `close` with decision `keep` and
   standing consent.
 - The final diff review is never waived.
-- A host with no fresh agents ends the run `blocked` at the first need for one, the spec round
-  included. Name the fix command.
+- A host with no fresh agents ends the run `blocked` at the first need for one, the alignment
+  round included. Name the fix command.
 - If `gh` or `glab` is not logged in, end the run `blocked` with the fix command.
 
 On `context-pressure` write the checkpoint and the resume prompt; the automation agent opens the
@@ -109,17 +109,17 @@ Review risk stays `standard`, so rounds are `combined`
 
 - Under standing consent every Blocker and Major is `FIX`. The tool refuses `CONTEST` and
   `ESCALATE` on one. A `Nit` may be `DECLINE`.
-- Spec and planning: one combined round and at most one re-audit each. Only a Blocker forces a
-  re-audit of the spec or planning. A Blocker that the re-audit reports closes
-  `accepted-residual`.
-- Design: write `artifacts/architecture.md` yourself. At policy 8 it is on request only. The design
-  round is exempt: waive it with a reason and standing consent. See
+- Spec and planning: one combined round reviews both at policy 8, with at most one re-audit (below
+  it one round and one re-audit each). Only a Blocker forces a re-audit of the spec or planning. A
+  Blocker that the re-audit reports closes `accepted-residual`.
+- Design: write `artifacts/architecture.md` yourself. At policy 8 no design round is owed. Below
+  it the design round is exempt: waive it with a reason and standing consent. See
   [design-document.md](design-document.md).
 - The tool refuses a waiver of the spec, planning or diff review.
 - No Goldfish round and no assessor runs during execution.
 - A round open at turn-on closes under the rules in force at its close.
 - The final diff round is combined and has at most 3 rounds: the first and 2 re-audits. After round
-  3 an open Blocker or Major closes `accepted-residual` and the project merges.
+  3 an open Blocker or Major closes `accepted-residual` and delivery continues.
 - The advisory at round 5 (8 for diff) is answered by standing consent. Stop at
   `accepted-residual` and record why.
 
@@ -167,7 +167,8 @@ standing consent write no entry.
   enforce this order. Then record the merge. A trailing non-code task that changes the tree needs a
   new code task for a full run: `gate-run` refuses non-code tasks.
 - Set the delivery target to `release` when the repository's agent instruction files require a
-  release record, else `merged` with a remote, else `local`. For `release`, bump the version as the
-  repository requires and record the release.
-- Merge each MR after green CI. Merge with the repository default method, read from its recent
-  merges, else `squash`.
+  release record, else `merged` with a remote, else `local`. A target the user named wins: `pr` ends
+  at the draft MR and the user merges. For `release`, bump the version as the repository requires
+  and record the release.
+- Merge each MR after green CI where the target is `merged` or `release`. Merge with the repository
+  default method, read from its recent merges, else `squash`.

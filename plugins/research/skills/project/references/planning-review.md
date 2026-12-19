@@ -22,9 +22,8 @@ and algorithm design belongs to the design document.
 Lead with one Mermaid dependency diagram of the work breakdown, labeled with real names and paths,
 then prose. Walk the user through success and failure scenarios. Update diagrams with the plan.
 
-For low effort with nothing open, lists may replace the diagram, and the proposal may use the
-combined `alignment` confirmation in [grill.md](grill.md). Medium and high effort keep full
-coverage and separate confirmations.
+For low effort with nothing open, lists may replace the diagram. Medium and high effort keep full
+coverage. Every proposal is confirmed by the one alignment message of [grill.md](grill.md).
 
 ## Make effort reviewable
 
@@ -55,9 +54,9 @@ needs shared acceptance and a validation or contingency approach.
    affected branches and keep decisions that hold.
 3. Update requirements, plan, scenarios and effort together, say what changed and which
    confirmations it invalidates, then review the affected parts.
-4. When the plan is coherent and feasible, summarize it with assumptions and accepted residual
-   uncertainty, and ask the user to confirm this version as the basis for task planning. Wait:
-   silence, a draft, or requirements-only confirmation is not planning agreement.
+4. When the plan is coherent and feasible and its Goldfish round has passed, summarize it with
+   assumptions and accepted residual uncertainty, and ask the user to confirm requirements and plan
+   in the one alignment message. Wait: silence or a draft is not agreement.
 5. Record the confirmation and its scope and finalize `planning.md`; only then hand it to task
    planning.
 
@@ -100,9 +99,9 @@ stand without the chat, with these sections (`Template: v1`):
 
 **Design task.** When any task writes code (`local_write` with a `target` or named-root output that
 is not `.md`, `.rst` or `.txt`), the first task is the design task: no dependencies, output
-`artifacts/architecture.md` under root `workspace`. Every later code task's success criteria include
-"update `artifacts/architecture.md` and its status row". Validation warns, never blocks, when the
-document is missing, lacks a section or lacks a row for a `DONE` code task.
+`artifacts/architecture.md` under root `workspace`. Every later code task lists it in `outputs`,
+with the success criterion "update `artifacts/architecture.md` and its status row". Validation
+warns, never blocks, on a missing document, section or row for a `DONE` code task.
 
 Preserve the seven specification sections: link the planning revision and summarize its key
 constraints under `Constraints and important assumptions`; list `planning.md` as a `workspace`
@@ -116,8 +115,8 @@ Persist each review round before waiting or starting dependent work ([durable-co
 (durable-context.md)). Save rejected alternatives with the plan; keep unanswered questions and the
 revision awaiting confirmation in the continuation note.
 
-Append dated decisions for consequential changes and a confirmation entry naming the agreed
-requirements and planning revision, effort assumptions and the user's actual response. Use the
+Append dated decisions for consequential changes yourself; `workflow confirm` writes the
+confirmation entry with the review identifier and the user's actual response. Use the
 review identifier (`goldfish_NN`) in `planning.md`, its spec link and the decisions, so approval
 cannot be reused for another proposal; a later substantive edit makes the confirmation stale. The
 planning confirmation defaults to the latest passing planning round's id; an explicit id wins.
@@ -128,7 +127,7 @@ missing or draft document is not a completed gate. A project with no recorded ag
 alignment before new planning or implementation. Pause affected work beyond `ALIGNING`. Validation
 warns when a `PLANNING`, `EXECUTING` or `REVIEW` project lacks an agreed planning document; a
 project created on or after the gate cutoff cannot leave `ALIGNING` until its spec, agreed planning
-document and both confirmations are recorded. Neither proves agreement. The gate is separate from
-the delivery `review` state; never mark that accepted or fabricate review files.
+document and the alignment confirmation's two records exist. Neither proves agreement. The gate is
+separate from the delivery `review` state; never mark that accepted or fabricate review files.
 
 Agreement grants no destructive or external-action authorization.

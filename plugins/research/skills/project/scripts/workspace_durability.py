@@ -520,8 +520,8 @@ R2 = (
     "use 'task finish --replan none' or '--replan changed' with --replan-reason \"<one line>\""
 )
 OUTSIDE_WRITE = (
-    "outside-write: {path} changed in {repo} outside task {task}'s write scope; move it into the task's "
-    "outputs or revert it"
+    "outside-write: {path} changed in {repo} outside task {task}'s write scope; revert it or list it in the "
+    "task's outputs (where outputs are locked after start, skip the task and add one that lists the path)"
 )
 K1 = (
     "coordinator mode: effect.kind cannot change from {old} to {new} once the task has an assignment "

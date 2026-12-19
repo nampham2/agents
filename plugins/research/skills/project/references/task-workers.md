@@ -36,9 +36,11 @@ stopping is unavailable or delegation is prohibited, continue inline; do not lau
 workaround. At policy 6 the coordinator also follows [modes.md](modes.md): each task needs a
 completed worker attempt.
 
-Use [`workflow worker-event`](automation-execution.md) for launch intent (at policy 4 keep the
-returned `attempt_id`), then the observed host handle/outcome in `tasks/<id>.md`. Keep this a
-current recovery note. Native workers are not tracked by `execution_active`; never overlap legacy
+At policy 8 in coordinator mode the tool records `intent` at `task start` and `completed` at `task
+finish` ([modes.md](modes.md)); add the host handle as a task finding. Otherwise use
+[`workflow worker-event`](automation-execution.md) for launch intent (at policy 4 keep the returned
+`attempt_id`), then the observed host handle/outcome in `tasks/<id>.md`. Keep this a current
+recovery note. Native workers are not tracked by `execution_active`; never overlap legacy
 owners or edit a worker's assigned files concurrently.
 
 ## Worker instructions
@@ -66,8 +68,8 @@ assess partial results against revised criteria.
 Inspect results and relevant artifacts. Run required acceptance checks through `record-evidence`;
 reuse existing recorded evidence only when command, scope and checked outputs remain applicable.
 A worker summary is not command evidence. Avoid duplicate exploratory checks. Mark `DONE` only
-after acceptance and record the worker as finished/stopped. Reuse a worker for corrections to its
-assignment; use a fresh agent for a distinct task.
+after acceptance and, unless the tool recorded it, record the worker as finished/stopped. Reuse a
+worker for corrections to its assignment; use a fresh agent for a distinct task.
 
 On resume or cancellation, inspect the recorded handle and partial outputs. Establish that the
 worker and its commands stopped before takeover or redispatch. An unobserved launch does not prove
@@ -92,7 +94,7 @@ shows as a `notes` entry. The packet size warning is always on at policy 5.
 
 ## Worker packets
 
-At policy 5 a task names what its worker needs: `spec_refs` (exact `###` headings under
+From policy 5 a task names what its worker needs: `spec_refs` (exact `###` headings under
 `## Current specification`, at least one) and `decision_refs` (`research-entry` IDs). Write them in
 the task patch of `update`; an edit bumps `assignment_counter`. `context --worker --task Tn`
 returns the complete `packet`: the referenced sections and decision bodies, acceptance, dependency

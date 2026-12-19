@@ -1,6 +1,6 @@
 # Lifecycle automation
 
-Use launchers beside the loaded skill, else `PATH`; substitute the resolved
+Use the launchers `SKILL.md` names, else `PATH`; substitute the resolved
 executable for `research-project`, never a Python module.
 
 ```sh

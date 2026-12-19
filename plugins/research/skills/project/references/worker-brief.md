@@ -12,7 +12,7 @@ Read first: <design sections and planning decisions by number, with file:line po
 Failing-first tests: <test paths and names; run them against the unchanged code and keep the output>.
 Rules: the complexity rule, the scope rule and the line width rule of worker-brief.md.
 Do not: commit, push, stash, check out in another checkout, run research-project commands, edit the
-design file, delegate.
+design file unless it is a task output, delegate.
 Checks: <changed-scope tests and the lint and type commands; full suite only on the last code task>.
 Report: changed paths, actual exit codes, the complexity of every touched function, unresolved
 issues.

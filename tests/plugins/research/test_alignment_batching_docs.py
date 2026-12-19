@@ -50,3 +50,19 @@ def test_pull_requests_merge_quote_and_its_staleness() -> None:
         "name the method. Then ask again after readiness."
     ) in text
     assert "This is a prose rule: no tool gate checks it." in text
+
+
+def test_the_default_path_has_one_confirmation_and_one_order() -> None:
+    """Project 2026-12-19-002: one alignment confirmation, the gate order and the policy-8 worker events."""
+    grill = flat("grill.md")
+    assert "Agreement is recorded once" in grill
+    assert "Compact path" not in grill
+    assert "confirm separately" not in grill
+    planning = flat("planning-review.md")
+    assert "Every proposal is confirmed by the one alignment message" in planning
+    assert "separate confirmations" not in planning
+    gates = flat("gates.md")
+    assert "the tool refuses it in ALIGNING" in gates
+    assert "tokens.spec" in gates
+    assert "At policy 8 in coordinator mode the tool records intent at task start" in flat("task-workers.md")
+    assert "Use the launchers in scripts/ beside this SKILL.md" in flat("../SKILL.md")

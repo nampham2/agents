@@ -15,8 +15,9 @@ Send each with `research-project workflow <project-dir> <action> -`. Add `--sche
 | `gates` | `operation` (`approve` or `waive`), the user's `confirmation` (`source`, `response`) | `approve` adds `commands`, each `{id, kind, argv}` with `kind` `lint`, `types`, `tests` or `format` and the optional keys of [Scope](#scope), and `remove`, a list of command ids to drop; one of the two is needed. `waive` adds `kinds` and `reason`. |
 | `gate-run` | `task`, optional `scope` | Runs the approved commands in parallel, the diff scan, diff coverage and complexity. Writes `observability/<task>.json` and a finding. Its result carries `exit_code` and `output`, and `cached: true` on a cache hit. |
 
-`gate-run` needs no `expected_revision`; `gates` does. `gate-run` takes `task` and an optional
-`scope` that overrides the command's scope for one run.
+`gate-run` needs no `expected_revision`; `gates` does, with `tokens.spec`, because it appends a
+decision to `spec.md`. `gate-run` takes `task` and an optional `scope` that overrides the command's
+scope for one run.
 
 ## Scope
 
@@ -58,7 +59,10 @@ run asked for as `full` reads the cache.
 ## Workflow
 
 1. `gate-discover`.
-2. Show the user the commands. Run `gates` approve with the user's own words in `confirmation`.
+2. Show the user the commands. Run `gates` approve with the user's own words in `confirmation`
+   once the tasks exist (the project is in `PLANNING`) and the worktree is recorded: the tool
+   refuses it in `ALIGNING`. The `gate_words` of the `confirm` result say whether approval is still
+   owed.
 3. `task start`, then the work.
 4. `gate-run` for the task.
 5. `task finish`.

@@ -1,7 +1,7 @@
 # Merge requests and delivery
 
 Read this before a review ask, test deploy and repository closure. An MR is a GitHub pull
-request or a GitLab merge request.
+request or GitLab merge request.
 
 ## Before asking for review or deploying a test
 
@@ -41,11 +41,11 @@ An alpha version never merges to main.
 
 ## Clean up
 
-1. Ask only after the merge is recorded.
+1. Ask only after the merge is recorded, where the target owes one.
 2. Run `workflow ... readiness`; record each worktree's `missing` delivery records. Show
    `git status --short --branch`; ask whether to commit (only when asked), keep or remove.
-3. The diff Goldfish round before the first closure and every remove follows the target table in
-   worktrees.md. A declined local merge needs none, and with its branch gone the latest passed round
+3. The diff Goldfish round before the first closure and every remove follows the table in
+   worktrees.md. A declined local merge needs none; with its branch gone the latest passed round
    stands. Record the answer:
 
    ```json
@@ -64,8 +64,8 @@ An alpha version never merges to main.
 
 ## Commit the project
 
-Do this after `finalize` and its report, except under target `research` or `local`, where no commit
-is required.
+Do this after `finalize` and its report, except under target `research` or `local`, which need
+none.
 
 1. Run `git -C <workspace-root> status --short`. Stop if a path outside the project folder
    changed or the workspace root is no repository.
