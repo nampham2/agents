@@ -1,16 +1,17 @@
 # Lightweight mode
 
-Read this when `options.mode` is `lightweight`, or when the prompt that starts or instructs the run
-asks for it. Lightweight runs a project from `start` to `DONE` with no user stop. The opt-in prompt
-is the one user record, and every record that would need the user's words cites it. Personas:
-[worker-personas.md](worker-personas.md). Refusal texts: [refusals.md](refusals.md).
+Read this when `options.mode` is `lightweight`, or when the opt-in prompt asks for it. Lightweight
+runs a project from `start` to `DONE` with no user stop. The opt-in prompt is the one user record;
+every record needing the user's words cites it. Personas: [worker-personas.md](worker-personas.md).
+Refusal texts: [refusals.md](refusals.md).
 
 ## Mode and opt-in
 
-`options.mode` takes `normal` (the default) or `lightweight` at policy 7. The tool refuses
-`options.automated` at policy 7 and offers no automated mode. Lightweight needs `coordinator` on.
+`options.mode` takes `normal` (the default) or `lightweight` at policy 7 and later. The tool
+refuses `options.automated` at policy 7 and later; it offers no automated mode. Lightweight needs
+`coordinator` on.
 
-Turn it on with the prompt that opted in, quoted verbatim:
+Turn it on with the prompt that opted in, verbatim:
 
 ```sh
 research-project start --create --mode lightweight --opt-in-text "<prompt>"
@@ -18,8 +19,8 @@ research-project start --create --mode lightweight --opt-in-text "<prompt>"
 
 Give both flags or neither. `start` without `--create` resumes a project and opts it in.
 Mid-project, in any phase, send `workflow settings` with `options` `{"mode": "lightweight"}` and
-`opt_in_text`. A policy-6 project moves to policy 7 first, with the prompt as its words. A project
-below policy 6 cannot opt in.
+`opt_in_text`. A project at policy 7 or later opts in directly. A policy-6 project moves to policy 7
+first, with the prompt as its words. A project below policy 6 cannot opt in.
 
 The tool stores the prompt as `opt_in`: `id` (`optin-<n>`), `text`, `sha256`, `recorded_at` and
 `revision`. It sets `review_risk` to `standard` and quotes the prompt in a dated decision of
@@ -29,15 +30,15 @@ conflict, not a migration refusal. The tool refuses blank text, `<!--` and a lin
 `#`.
 
 A later prompt turns it off: `options.mode` `normal` with the user's words. A turn-on through
-`settings` needs a new `opt_in_text`: the user's words alone do not re-enable an old opt-in. From
-that revision each gate needs the user's words again. `migrate-policy --to 7` turns `automated` into
-`mode` `normal` and grants no consent.
+`settings` needs a new `opt_in_text`: the user's words alone do not re-enable an old opt-in. After
+that each gate needs the user's words again. `migrate-policy --to 7` turns `automated` into `mode`
+`normal` and grants no consent.
 
 ### Trust rule
 
 The CLI cannot tell a prompt the host sent from text you wrote. Never write an opt-in yourself.
 Quote only, verbatim, the prompt that started or instructed the run. The `sha256` catches an
-accidental edit, not a forgery. The spec stores the prompt, so senders keep secrets out of it. A
+accidental edit, not a forgery. The spec stores the prompt, so keep secrets out of it. A
 replayed prompt after a turn-off writes a new opt-in, because the CLI cannot tell host text from
 agent text. The host must not resume a run with the prompt after a user turned lightweight off.
 
@@ -51,14 +52,14 @@ Where a gate needs the user's words, send `{"standing": "<opt-in id>"}` and no `
 - `authorize`: `"source": {"standing": "optin-1"}` inside `authorization`.
 - `follow-up --agreement standing:<opt-in id>`: the tool stores a citation, not words.
 
-The tool checks that lightweight is on and the opt-in is unchanged. It stores `source`
+The tool checks lightweight is on and the opt-in is unchanged. It stores `source`
 `standing:<id>`. Never write a `standing:` source yourself: the tool refuses it. A standing
 confirmation in `settings` cannot change options: turning lightweight on needs a new `opt_in_text`.
 Under standing consent you approve a gate command only when it is a `gate-discover` command, or the
 command already approved under its id, plus safe extra arguments (R-GATE6; weakening options are
 refused), and you waive no gate except `no-repository` (R-GATE5). This check guards only an agent
-that does not edit the repository. `local_only` exemptions cannot occur at policy 7. The tool
-refuses a new `local_only` exemption at policy 2 and above.
+that does not edit the repository. `local_only` exemptions cannot occur at policy 7 and later. The
+tool refuses a new `local_only` exemption at policy 2 and above.
 
 ## Before the project
 
@@ -70,9 +71,7 @@ refuses a new `local_only` exemption at policy 2 and above.
 
 ## Stops removed and stops that stay
 
-Lightweight removes these stops.
-
-- Alignment: no grill rounds. Record the requirements, planning and alignment confirmations with
+- Alignment: no grill rounds. Record requirements, planning and alignment confirmations with
   standing consent.
 - Execution: worktree, gate approval and re-approval, external and destructive authorization,
   replan, task-accept, task-change, scope change, retarget, `accept_dirty`, cancel, maintenance.
@@ -96,22 +95,22 @@ next session. See [stopping.md](stopping.md).
 
 ## Decisions
 
-At policy 7, `workflow decide` takes `by` `agent` and the kinds `task-change`, `replan`,
+At policy 7 and later, `workflow decide` takes `by` `agent` and the kinds `task-change`, `replan`,
 `task-accept` and `project-close`. Send 1 to 20 `evidence` pointers, a `confidence` from 0 to 1 and
 a `proposer`. It takes no assessor: you rate your own confidence. Each record is a `decision` that
-cites the opt-in. Normal mode records none, and its choices behave as with `automated` off. The
-replan, task-change and project-close gates read the records since the last turn-off. `task-accept`
-binds no gate ([modes.md](modes.md)).
+cites the opt-in. Normal mode records none; its choices behave as with `automated` off. The replan,
+task-change and project-close gates read the records since the last turn-off. `task-accept` binds no
+gate ([modes.md](modes.md)).
 
 ## Reviews
 
-Review risk stays `standard`, so every round is `combined`
+Review risk stays `standard`, so rounds are `combined`
 ([goldfish-review.md](goldfish-review.md)). Close each round with standing consent.
 
 - Under standing consent every Blocker and Major is `FIX`. The tool refuses `CONTEST` and
   `ESCALATE` on one. A `Nit` may be `DECLINE`.
 - Spec and planning: one combined round and at most one re-audit each. Only a Blocker forces a
-  re-audit of the spec or planning. A Blocker that the re-audit still reports closes
+  re-audit of the spec or planning. A Blocker that the re-audit reports closes
   `accepted-residual`.
 - Design: write `artifacts/architecture.md` yourself. At policy 8 it is on request only. The design
   round is exempt: waive it with a reason and standing consent. See
@@ -127,7 +126,7 @@ Review risk stays `standard`, so every round is `combined`
 After `finalize`, run `follow-up --agreement standing:<opt-in id>` once. One follow-up project per
 source carries every residual. The tool accepts `follow-up --agreement standing:<opt-in id>` for any
 `DONE` lightweight source. Creating only the residual project is a rule for you: the tool does not
-check it. It stays in `ALIGNING`, and nobody starts it. Decline the reflection
+check it. It stays in `ALIGNING`; nobody starts it. Decline the reflection
 follow-up items: list them in the handover and write no `Follow-up` bullets. The tool carries those
 bullets into the follow-up project ([tags-and-follow-up.md](tags-and-follow-up.md)).
 
@@ -159,10 +158,10 @@ standing consent write no entry.
   start the next ready task. Only the merge waits for green CI. A red run adds a fix task. Targets
   `local` and `research` are never pushed.
 - Gates run at `changed` scope for each task ([gates.md](gates.md)). Run the changed-scope tests of
-  each task, and the full run before the merge and before project-close. A policy 7 project needs a
-  passing `full` gate run on the current tree before a merge record and before it becomes `DONE`
-  (see the gate-scope rows of `refusals.md`). This holds in both modes, new normal-mode projects
-  too. The final gate is not a plan-level verify task.
+  each task, and the full run before the merge and before project-close. A policy 7 or later project
+  needs a passing `full` gate run on the current tree before a merge record and before it becomes
+  `DONE` (see the gate-scope rows of `refusals.md`). This holds in both modes, new normal-mode
+  projects too. The final gate is not a plan-level verify task.
 - Closure sequence. The version bump belongs to the last code task. Run `gate-run` at `full` after
   the bump and before `gh pr merge`: the merge record gate blocks only the record. The tool does not
   enforce this order. Then record the merge. A trailing non-code task that changes the tree needs a

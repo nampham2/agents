@@ -364,8 +364,8 @@ PROSE_RULES = {
 }
 # The tool-backed rules of lightweight.md, stated once each so a reader finds them in one place.
 TOOL_RULES = {
-    "mode": "options.mode takes normal (the default) or lightweight at policy 7.",
-    "automated-refused": "The tool refuses options.automated at policy 7 and offers no automated mode.",
+    "mode": "options.mode takes normal (the default) or lightweight at policy 7 and later.",
+    "automated-refused": "The tool refuses options.automated at policy 7 and later; it offers no automated mode.",
     "opt-in-start": 'start --create --mode lightweight --opt-in-text "<prompt>"',
     "opt-in-midproject": (
         'Mid-project, in any phase, send workflow settings with options {"mode": "lightweight"} and opt_in_text.'
@@ -375,7 +375,7 @@ TOOL_RULES = {
     "turn-off": "A later prompt turns it off: options.mode normal with the user's words.",
     "standing-form": 'Where a gate needs the user\'s words, send {"standing": "<opt-in id>"}',
     "standing-written": "Never write a standing: source yourself: the tool refuses it.",
-    "local-only": "local_only exemptions cannot occur at policy 7.",
+    "local-only": "local_only exemptions cannot occur at policy 7 and later.",
     "decide": "It takes no assessor: you rate your own confidence.",
     "design-exempt": "The design round is exempt: waive it with a reason and standing consent.",
     "spec-planning": "one combined round and at most one re-audit each",
@@ -389,7 +389,7 @@ TOOL_RULES = {
     "ledger": "Record each dangerous action with workflow dangerous",
     "ledger-render": "finalize renders the ledger as ## Dangerous actions in the handover",
     "cancel-ledger": "cancel needs a dangerous_id that names any earlier scope entry of the ledger.",
-    "full-run": "A policy 7 project needs a passing full gate run on the current tree before a merge record",
+    "full-run": "A policy 7 or later project needs a passing full gate run on the current tree before a merge record",
     "remove-refused": "Worktree remove stays refused.",
 }
 
@@ -510,7 +510,7 @@ def test_the_skill_readme_and_agents_name_lightweight() -> None:
 
 REFUSAL_FRAGMENTS = (
     "start --mode lightweight and --opt-in-text go together", "is blank; it must be non-empty text",
-    "an opt-in request takes only id, expected_revision", "an opt-in needs policy_version 6 or 7",
+    "an opt-in request takes only id, expected_revision", "an opt-in needs policy_version 6 or later",
     "the opt-in stopped: the migration to policy 7 was refused:", "standing consent needs options.mode lightweight",
     "the opt-in text no longer matches its sha256", "a source starting with 'standing:' is written by the tool",
     "standing consent replaces source and response",
