@@ -688,7 +688,7 @@ def _newly_skipped(previous: dict[str, Any], tasks: list[Any]) -> list[str]:
 def decision_mode_gate_errors(
     project: Path, previous: dict[str, Any], candidate: dict[str, Any], action: "str | None" = None,
 ) -> list[str]:
-    """The decision gates of a lightweight commit at policy 7: a task newly SKIPPED and the project newly DONE.
+    """The decision gates of a lightweight commit at policy 7 or later: a task newly SKIPPED and the project newly DONE.
 
     The sibling of `mode_gate_errors`, which stays the policy-6 path, with the rules of its skip and close checks: a
     skip needs a valid `task-change` decision for `skip` read from the state before (except under `cancel` and

@@ -167,15 +167,15 @@ decide` writes: `id`, `kind`, `subject`, `options`, `choice`, `evidence`, `confi
 `maintenance`; absent reads as zero. The worker packet has the key `persona`: the absolute path of
 the coding worker persona for a code task, else null.
 
-At policy 7 `options` has `coordinator`, and `mode` (`normal` or `lightweight`, default `normal`),
-and refuses `automated` and `delegating`. `migrate-policy --to 7` deletes `automated` and writes
-`mode` `normal`; it carries no consent. `opt_in` is `{id, text, sha256, recorded_at, revision}` and
-`lightweight` needs it and `coordinator`; [lightweight.md](lightweight.md) says how it is written.
-`dangerous_actions` is a list of `{id, category, action, evidence, undo, recorded_at, revision,
-standing}` written by `workflow dangerous`, and `finalize` renders it. A record citing the opt-in
-has `source` `standing:<id>`. An approved gate command may carry `scope`, `accepts_paths` and
+At policy 7 and later `options` has `coordinator`, and `mode` (`normal` or `lightweight`, default
+`normal`), and refuses `automated` and `delegating`. `migrate-policy --to 7` deletes `automated` and
+writes `mode` `normal`; it carries no consent. `opt_in` is `{id, text, sha256, recorded_at,
+revision}` and `lightweight` needs it and `coordinator`; [lightweight.md](lightweight.md) says how
+it is written. `dangerous_actions` is a list of `{id, category, action, evidence, undo, recorded_at,
+revision, standing}` written by `workflow dangerous`, and `finalize` renders it. A record citing the
+opt-in has `source` `standing:<id>`. An approved gate command may carry `scope`, `accepts_paths` and
 `tests_dir` ([gates.md](gates.md)); a gate run record may carry `scope` and `selected`.
-`mode_counters.automated_off` counts the turn-offs of lightweight at policy 7.
+`mode_counters.automated_off` counts the turn-offs of lightweight at policy 7 and later.
 
 The optional v4 `reads` list stays accepted for compatibility and input documentation; it no
 longer controls dispatch, and at policy 5 it names paths a recorded check fingerprints.

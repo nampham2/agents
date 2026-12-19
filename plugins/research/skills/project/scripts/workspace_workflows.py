@@ -287,7 +287,7 @@ DECIDE_REQUIRED_BY = {
     "by=user": frozenset({"confirmation", "options"}),
     **{f"by=user,kind={kind}": frozenset({"confirmation"}) for kind in DECISION_CHOICES},
 }
-# The ledger of dangerous actions (policy 7): every key of a `workflow dangerous` request is needed.
+# The ledger of dangerous actions (policy 7 or later): every key of a `workflow dangerous` request is needed.
 DANGEROUS_REQUIRED = frozenset({"category", "action", "evidence", "undo"})
 # P5: what a BLOCKED task waits for; no operation, no variants and no clear (leaving BLOCKED ends it).
 WAIT_REQUIRED = frozenset({"task", "on"})
@@ -680,7 +680,7 @@ REMOVE_REFUSED_LIGHTWEIGHT = (
 
 
 def _remove_refusal(state: dict[str, Any]) -> str:
-    """The refusal text of a `remove` record: the lightweight one at policy 7, else the policy-6 text."""
+    """The refusal text of a `remove` record: the lightweight one at policy 7 or later, else the policy-6 text."""
     return REMOVE_REFUSED_LIGHTWEIGHT if project_mode(state) == "lightweight" else REMOVE_REFUSED
 
 
@@ -1380,8 +1380,8 @@ def _decide(
 
 LIGHTWEIGHT_KINDS = ("task-change", "replan", "task-accept", "project-close")
 DECIDE_NORMAL_MODE = (
-    "decide at policy 7 records the agent's judgment in lightweight mode only; this project is in normal mode, "
-    "where the choice is the user's: ask them, or turn lightweight on with an opt-in"
+    "decide at policy 7 or later records the agent's judgment in lightweight mode only; this project is in "
+    "normal mode, where the choice is the user's: ask them, or turn lightweight on with an opt-in"
 )
 DECIDE_BY_AGENT = (
     "lightweight decide records the agent's own judgment: by must be agent; the user's words go through the "
@@ -1499,7 +1499,7 @@ def _lightweight_judged(state: dict[str, Any], subject: Any, tasks: dict[str, An
 
 
 def _decide_by_mode(project: Path, action: str, request: dict[str, Any], state: dict[str, Any]) -> "Built | None":
-    """`decide` at policy 7: refused in normal mode, the agent's own record in lightweight mode.
+    """`decide` at policy 7 or later: refused in normal mode, the agent's own record in lightweight mode.
 
     Below policy 7 it returns None and the shared build keeps the automated path.
     """
@@ -1521,7 +1521,7 @@ def _decide_by_mode(project: Path, action: str, request: dict[str, Any], state: 
 
 
 DANGEROUS_POLICY = (
-    "workflow dangerous needs policy_version 7; this project is at policy {policy}. Run migrate-policy --to 7"
+    "workflow dangerous needs policy_version 7 or later; this project is at policy {policy}. Run migrate-policy --to 7"
 )
 DANGEROUS_CATEGORY = "category must be one of: " + ", ".join(DANGEROUS_CATEGORIES)
 DANGEROUS_UNDO = "undo must say how to reverse the action; send the steps that undo it, not blank text"
@@ -1541,7 +1541,7 @@ def _dangerous_text(value: object, key: str, limit: int) -> str:
 
 
 def _dangerous(project: Path, action: str, request: dict[str, Any], state: dict[str, Any]) -> "Built | None":
-    """`workflow dangerous`: one entry of the `dangerous_actions` ledger, in both modes at policy 7.
+    """`workflow dangerous`: one entry of the `dangerous_actions` ledger, in both modes at policy 7 or later.
 
     Refused below policy 7 (R-DNG1), for an unknown category (R-DNG2), a blank undo (R-DNG3), text that could forge
     a marker or a heading (R-DNG4) and an evidence pointer that does not resolve.
@@ -2484,8 +2484,9 @@ def _variant_required(project: Path, action: str, request: Any) -> frozenset[str
 
 
 def _adjusted_required(project: Path, action: str, request: Any, required: frozenset[str]) -> frozenset[str]:
-    """`required` without the keys a policy-7 form replaces: a `confirm` with `standing` sends no source or response,
-    and `decide` at policy 7 has no assessor; `dangerous` needs all four of its keys."""
+    """`required` without the keys a policy-7-or-later form replaces: a `confirm` with `standing` sends no
+    source or response, and `decide` at policy 7 or later has no assessor; `dangerous` needs all four of its
+    keys."""
     if action == "confirm" and isinstance(request, dict) and "standing" in request:
         return required - NESTED_INPUTS["confirmation"][1]
     if action == "decide" and _stored_policy(project) >= 7:

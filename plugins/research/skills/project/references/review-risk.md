@@ -76,7 +76,7 @@ substantive change.
 | `reports` | off | the `report` action returns a notice and writes nothing |
 | `coordinator` | on | policy 6; off: `task finish` needs no worker attempt or replan |
 | `automated` | off | policy 6 only; needs `coordinator`; refused at policy 7 |
-| `mode` | `normal` | policy 7; `lightweight` needs `coordinator` and an opt-in |
+| `mode` | `normal` | policy 7 and later; `lightweight` needs `coordinator` and an opt-in |
 | `delegating` | off | policy 5 only; `coordinator` replaces it at policy 6 |
 
 Other keys are refused, an empty object too. Refusals: `options.coordinator needs policy_version 6`

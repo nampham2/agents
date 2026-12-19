@@ -45,7 +45,7 @@ text with another names both causes.
 | mode needs coordinator | `options.mode lightweight needs options.coordinator; turn coordinator on` | turn `coordinator` on, or turn lightweight off |
 | mode needs opt-in | `options.mode lightweight needs an opt_in record` | turn it on with `opt_in_text` through `workflow settings` |
 | mode value | `options.mode must be one of ...` | send one of the two values |
-| automated at 7 | `... ends at policy_version <n>; this project is at policy_version <n>` | drop `automated`; at policy 7 use `options.mode` |
+| automated at 7 | `... ends at policy_version <n>; this project is at policy_version <n>` | drop `automated`; at policy 7 or later use `options.mode` |
 | R-STD1 | `standing consent needs options.mode lightweight; this project is in normal mode` | send the user's words, or turn lightweight on with an opt-in |
 | R-STD2 | `standing consent names <id>, but ...; cite the current opt_in id` | send the id that the text names |
 | R-STD3 | `the opt-in text no longer matches its sha256; standing consent is refused until a new opt-in is recorded` | end the run `blocked`; a new prompt makes a new opt-in |
@@ -60,13 +60,13 @@ text with another names both causes.
 | R-MIG3 | `--target is read only with --to 2; policy 7 keeps the delivery target` | drop `--target` from `--to 7` |
 | R-LW1 | `workflow cancel and maintenance need the user's consent in lightweight mode` | send `confirmation` with the standing form or the user's words |
 | R-OPT14 | `turning options.mode lightweight on needs a new opt-in prompt: send workflow settings with opt_in_text` | send `workflow settings` with `opt_in_text`, the prompt that opted in |
-| R-DEC1 | `decide at policy 7 records the agent's judgment in lightweight mode only` | ask the user, or turn lightweight on with an opt-in |
+| R-DEC1 | `decide at policy 7 or later records the agent's judgment in lightweight mode only` | ask the user, or turn lightweight on with an opt-in |
 | R-DEC2 | `lightweight decide records the agent's own judgment: by must be agent` | send `by` `agent` |
 | R-DEC3 | `lightweight decide takes kind` | send one of the four kinds |
 | R-DEC4 | `lightweight decide takes no assessor` | drop `assessor` |
 | R-DEC6 | `an agent record carries no confirmation` | drop `confirmation` |
-| lightweight prefix | `lightweight mode needs a valid decision: ` | every row of the `needs a valid decision` kind starts with this text at policy 7 |
-| R-DNG1 | `workflow dangerous needs policy_version 7; this project is at policy <n>. Run migrate-policy --to 7` | migrate a policy-6 project first |
+| lightweight prefix | `lightweight mode needs a valid decision: ` | every row of the `needs a valid decision` kind starts with this text at policy 7 or later |
+| R-DNG1 | `workflow dangerous needs policy_version 7 or later; this project is at policy <n>. Run migrate-policy --to 7` | migrate a policy-6 project first |
 | R-DNG2 | `category must be one of:` | send a category from the list |
 | R-DNG3 | `undo must say how to reverse the action` | send the steps that undo it |
 | R-DNG5 | `workflow cancel needs dangerous_id naming a 'scope' entry` | record a `scope` entry with `workflow dangerous`, then send its id |
@@ -83,5 +83,5 @@ text with another names both causes.
 | R-GATE2 | `... scope must be changed or full` | fix the approved command; the same row covers the two texts below |
 | R-GATE2 | `... accepts_paths must be true or false` | send a boolean |
 | R-GATE2 | `... tests_dir must be a relative directory with no '..' part` | send a relative directory |
-| R-GATE3 | `gate-scope: a policy 7 project needs a passing gate run with scope full` | run `gate-run` at `full` on the current tree, then record the merge |
-| R-GATE4 | `gate-scope: a policy 7 project needs a passing gate run with scope full` | a change after the last code task needs a new code task whose run is `full` |
+| R-GATE3 | `gate-scope: a project at policy 7 or later needs a passing gate run with scope full` | run `gate-run` at `full` on the current tree, then record the merge |
+| R-GATE4 | `gate-scope: a project at policy 7 or later needs a passing gate run with scope full` | a change after the last code task needs a new code task whose run is `full` |
