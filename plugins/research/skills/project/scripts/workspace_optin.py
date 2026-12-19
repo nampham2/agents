@@ -1,4 +1,4 @@
-"""The lightweight opt-in (policy 7) and the standing consent it gives.
+"""The lightweight opt-in (policy 7 or later) and the standing consent it gives.
 
 One prompt turns lightweight mode on. Its text is stored verbatim as `opt_in` with its sha256, and while the mode
 is on each tool gate that needs the user's words accepts `{"standing": "<opt-in id>"}` instead. The normalizer

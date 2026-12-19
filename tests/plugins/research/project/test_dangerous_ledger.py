@@ -40,7 +40,7 @@ from tests.plugins.research.project.test_options import finalize
 
 COUNTER = itertools.count(1)
 STANDING = {"standing": "optin-1"}
-R_DNG1 = "workflow dangerous needs policy_version 7; this project is at policy 6"
+R_DNG1 = "workflow dangerous needs policy_version 7 or later; this project is at policy 6"
 R_DNG2 = "category must be one of: " + ", ".join(fields.DANGEROUS_CATEGORIES)
 R_DNG3 = "undo must say how to reverse the action"
 R_DNG5 = "needs dangerous_id naming a 'scope' entry"

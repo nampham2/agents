@@ -57,7 +57,10 @@ STALE = PREFIX + "the '{k}' decision for {s} is stale, {s} changed after it was 
 OTHER = PREFIX + "the agent's decision for {s} chose '{x}', not '{c}'"
 SKIP = {"k": "task-change", "s": "T02", "c": "skip"}
 CLOSE = {"k": "project-close", "s": "project", "c": "close"}
-NORMAL = "decide at policy 7 records the agent's judgment in lightweight mode only; this project is in normal mode"
+NORMAL = (
+    "decide at policy 7 or later records the agent's judgment in lightweight mode only; this project is in "
+    "normal mode"
+)
 
 
 @pytest.fixture

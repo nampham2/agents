@@ -119,7 +119,7 @@ SETTINGS_FIELDS = ("review_risk", "review_fallback", "options")
 # `tags`, `policy_version` and `delivery_target` are v4 only: schema v3 shares PROJECT_FIELDS and stays closed to them.
 # Policy 6: the records of `workflow decide` and the two counters `settings` and `maintenance` write.
 MODE_PROJECT_FIELDS = ("automated_decisions", "mode_counters")
-# Policy 7: the lightweight opt-in record (written by `settings`) and the dangerous-action ledger.
+# Policy 7 or later: the lightweight opt-in record (written by `settings`) and the dangerous-action ledger.
 LIGHTWEIGHT_PROJECT_FIELDS = ("opt_in", "dangerous_actions")
 PROJECT_V4_FIELDS = PROJECT_FIELDS | {
     "execution", "tags", "policy_version", "delivery_target", "gates", *SETTINGS_FIELDS, *MODE_PROJECT_FIELDS,
@@ -590,9 +590,9 @@ def needs_merge(entry: object) -> bool:
 
 # The policy a new project starts at: target-based delivery. `allocate_project` reads it at call time and
 # writes it to `policy_version`; None starts a project with no policy (derived from `created`). Production
-# starts at 7: policy 3 (policy 2's target rules, the Goldfish gates always on, the optional policies) plus
+# starts at 8: policy 3 (policy 2's target rules, the Goldfish gates always on, the optional policies) plus
 # the durable task fields (policy 4), the packet reference fields (policy 5), the mode options `coordinator`
-# and `automated` (policy 6), and `mode` in place of `automated` (policy 7). The test suite moves it to None
+# and `automated` (policy 6), and `mode` in place of `automated` (policy 7 and later). The test suite moves it to None
 # because it also moves the date cutoffs, so its projects would otherwise need a delivery target to leave ALIGNING.
 NEW_PROJECT_POLICY: "int | None" = 8
 # Whether a new project starts with the gate profile on: `allocate_project` writes `gates` as enabled, with no
@@ -602,7 +602,7 @@ NEW_PROJECT_POLICY: "int | None" = 8
 NEW_PROJECT_GATES = os.environ.get("RESEARCH_NEW_PROJECT_GATES") != "0"
 DELIVERY_TARGETS = ("research", "local", "pr", "merged", "release")
 POLICY_VERSIONS = (0, 1, 2, 3, 4, 5, 6, 7, 8)
-# The values of `options.mode`, the one string option (policy 7).
+# The values of `options.mode`, the one string option (policy 7 or later).
 MODES = ("normal", "lightweight")
 DEFAULT_OPTIONS: "dict[str, bool | str]" = {
     "style_advice": True, "memory_staging": True, "reports": False, "delegating": False,
@@ -695,12 +695,13 @@ def automated_enabled(state: dict[str, Any]) -> bool:
 
 
 def project_mode(state: dict[str, Any]) -> str:
-    """The project's mode: `lightweight` only at policy 7 with that value stored, else `normal`."""
+    """The project's mode: `lightweight` at policy 7 or later with that value stored, else `normal`."""
     return "lightweight" if project_options(state).get("mode") == "lightweight" else "normal"
 
 
 def decision_mode_enabled(state: dict[str, Any]) -> bool:
-    """Whether the agent records its own decisions: automated mode at policy 6, or lightweight mode at policy 7."""
+    """Whether the agent records its own decisions: automated mode at policy 6, or lightweight mode at
+    policy 7 or later."""
     return automated_enabled(state) or project_mode(state) == "lightweight"
 
 
@@ -3341,14 +3342,14 @@ def _validate_settings(state: dict[str, Any], policy: "int | None", report: Vali
 
 
 def _validate_mode_fields(state: dict[str, Any], report: ValidationReport) -> None:
-    """Policy 7: `opt_in` and `dangerous_actions` need it, with their shapes; lightweight needs coordinator and an
-    opt-in. Malformed values are findings, never exceptions."""
+    """Policy 7 or later: `opt_in` and `dangerous_actions` need it, with their shapes; lightweight needs
+    coordinator and an opt-in. Malformed values are findings, never exceptions."""
     from workspace_optin import dangerous_errors, opt_in_errors
 
     policy, valid = _policy_value(state)
     for name in LIGHTWEIGHT_PROJECT_FIELDS:
         if name in state and not (valid and policy >= 7):
-            report.errors.append(f"project: {name} needs policy_version 7")
+            report.errors.append(f"project: {name} needs policy_version 7 or later")
     if "opt_in" in state:
         report.errors.extend(f"project: {text}" for text in opt_in_errors(state["opt_in"], state))
     if "dangerous_actions" in state:
@@ -7399,7 +7400,8 @@ def transition_gate_errors(
 
 
 def _done_gate_errors(project_dir: Path, previous: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
-    """The full-run rule of a project that becomes DONE in `candidate` (policy 7; the rule lives in the gates)."""
+    """The full-run rule of a project that becomes DONE in `candidate` (policy 7 or later; the rule lives in
+    the gates)."""
     import workspace_gates
 
     if not isinstance(candidate, dict) or candidate.get("status") != "DONE" or previous.get("status") == "DONE":
