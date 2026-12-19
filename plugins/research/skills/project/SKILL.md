@@ -27,8 +27,8 @@ checkpoint. Never end a turn by asking whether to continue. Restart on user requ
 `context-pressure`: checkpoint, supply a resume prompt, stop; the user opens the new session.
 Read [session-handoff.md](references/session-handoff.md) to checkpoint or recover.
 
-Use the launchers beside this `SKILL.md`, else `PATH`. Never search caches, infer the plugin root
-from cwd, or call modules directly.
+Use the launchers in `scripts/` beside this `SKILL.md`, else `PATH`. Never search caches, infer the
+plugin root from cwd, or call modules directly.
 
 Use the supplied workspace, else `$RESEARCH_WORKSPACE`, else `find-roots`. State a unique root; ask
 if none or several exist (lightweight: end blocked). New roots need the user's location and `init
@@ -57,9 +57,9 @@ warnings; never initialize or commit repositories implicitly. Read
 
 Review [lessons](references/memory-operations.md) before agreement; reassess after direction
 changes; resolve staged lessons at closure. Every project requires [grill](references/grill.md),
-then [planning review](references/planning-review.md), before planning. Clear requirements need
-confirmation even with zero question rounds; the alignment confirmation also records the delivery
-target ([worktrees.md](references/worktrees.md)). Write these sections under
+then [planning review](references/planning-review.md), before planning. One alignment confirmation
+covers requirements, planning and the delivery target ([worktrees.md](references/worktrees.md)),
+even with zero question rounds. Write these sections under
 `## Current specification`, in order:
 
 ```markdown

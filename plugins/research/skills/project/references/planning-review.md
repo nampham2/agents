@@ -22,9 +22,8 @@ and algorithm design belongs to the design document.
 Lead with one Mermaid dependency diagram of the work breakdown, labeled with real names and paths,
 then prose. Walk the user through success and failure scenarios. Update diagrams with the plan.
 
-For low effort with nothing open, lists may replace the diagram, and the proposal may use the
-combined `alignment` confirmation in [grill.md](grill.md). Medium and high effort keep full
-coverage and separate confirmations.
+For low effort with nothing open, lists may replace the diagram. Medium and high effort keep full
+coverage. Every proposal is confirmed by the one alignment message of [grill.md](grill.md).
 
 ## Make effort reviewable
 
@@ -55,9 +54,9 @@ needs shared acceptance and a validation or contingency approach.
    affected branches and keep decisions that hold.
 3. Update requirements, plan, scenarios and effort together, say what changed and which
    confirmations it invalidates, then review the affected parts.
-4. When the plan is coherent and feasible, summarize it with assumptions and accepted residual
-   uncertainty, and ask the user to confirm this version as the basis for task planning. Wait:
-   silence, a draft, or requirements-only confirmation is not planning agreement.
+4. When the plan is coherent and feasible and its Goldfish round has passed, summarize it with
+   assumptions and accepted residual uncertainty, and ask the user to confirm requirements and plan
+   in the one alignment message. Wait: silence or a draft is not agreement.
 5. Record the confirmation and its scope and finalize `planning.md`; only then hand it to task
    planning.
 

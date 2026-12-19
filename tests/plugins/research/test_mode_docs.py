@@ -274,8 +274,8 @@ PROSE_RULES = {
     "trust-never-write": "Never write an opt-in yourself.",
     "trust-quote": "Quote only, verbatim, the prompt that started or instructed the run.",
     "no-fresh-agents": (
-        "A host with no fresh agents ends the run blocked at the first need for one, the spec round included. Name the "
-        "fix command."
+        "A host with no fresh agents ends the run blocked at the first need for one, the alignment round included. "
+        "Name the fix command."
     ),
     "gh-login": "If gh or glab is not logged in, end the run blocked with the fix command.",
     "seed-push-mr-commit": (
@@ -291,6 +291,9 @@ PROSE_RULES = {
         "Set the delivery target to release when the repository's agent instruction files require a "
         "release record, else merged with a remote, else local."
     ),
+    "user-target": "A target the user named wins: pr ends at the draft MR and the user merges.",
+    "merge-owed": "Merge each MR after green CI where the target is merged or release.",
+    "earlier-decisions": "The user's earlier decisions stand.",
     "context-pressure": (
         "On context-pressure write the checkpoint and the resume prompt; the automation agent opens the next "
         "session."
@@ -344,12 +347,6 @@ PROSE_RULES = {
     "turn-on-new-text": (
         "A turn-on through settings needs a new opt_in_text: the user's words alone do not re-enable an old opt-in."
     ),
-    "gates-standing": (
-        "Under standing consent you approve a gate command only when it is a gate-discover command, or the command "
-        "already approved under its id, plus safe extra arguments (R-GATE6; weakening options are refused), and you "
-        "waive no gate except no-repository (R-GATE5). This check guards only an agent that does not edit the "
-        "repository."
-    ),
     "gate-scope-rows": "see the gate-scope rows of refusals.md",
     "closure-unenforced": "The tool does not enforce this order.",
     "follow-up-standing": (
@@ -375,14 +372,13 @@ TOOL_RULES = {
     "turn-off": "A later prompt turns it off: options.mode normal with the user's words.",
     "standing-form": 'Where a gate needs the user\'s words, send {"standing": "<opt-in id>"}',
     "standing-written": "Never write a standing: source yourself: the tool refuses it.",
-    "local-only": "local_only exemptions cannot occur at policy 7 and later.",
     "decide": "It takes no assessor: you rate your own confidence.",
-    "design-exempt": "The design round is exempt: waive it with a reason and standing consent.",
-    "spec-planning": "one combined round and at most one re-audit each",
+    "design-exempt": "the design round is exempt: waive it with a reason and standing consent.",
+    "spec-planning": "one combined round reviews both at policy 8 (one each below it), with at most one re-audit",
     "fix-only": "Under standing consent every Blocker and Major is FIX.",
     "no-waiver": "The tool refuses a waiver of the spec, planning or diff review.",
     "diff-cap": "The final diff round is combined and has at most 3 rounds: the first and 2 re-audits.",
-    "residual": "After round 3 an open Blocker or Major closes accepted-residual and the project merges.",
+    "residual": "After round 3 an open Blocker or Major closes accepted-residual and delivery continues.",
     "advisory": "The advisory at round 5 (8 for diff) is answered by standing consent.",
     "follow-up": "follow-up --agreement standing:<opt-in id>",
     "one-follow-up": "One follow-up project per source carries every residual.",

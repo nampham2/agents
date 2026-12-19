@@ -10,11 +10,10 @@ lowercase words joined by single hyphens, at most 24 characters. The tools lower
 spaces and underscores into hyphens (`My Tag` becomes `my-tag`), refuse one still not in that
 form, a duplicate or a sixth, and never truncate.
 
-## Ask for tags when you create a project
+## Tags when you create a project
 
-1. Run `start` without `--create`. If it lists candidates, resume one or ask the user which; ask for
-   no tags, because a resumed project keeps its own. In lightweight mode the agent picks the tags
-   from `suggest-tags` ([lightweight.md](lightweight.md)).
+1. Run `start` without `--create`. If it lists candidates, resume one or ask the user which; a
+   resumed project keeps its tags.
 2. If it finds nothing, get suggestions:
 
    ```sh
@@ -22,11 +21,10 @@ form, a duplicate or a sixth, and never truncate.
    ```
 
    Each suggestion has a `tag`, a `source` and up to 5 `projects`; sources are `repository`,
-   `title-similar` and `title-word`. `--limit` is 1 to 50, default 10. A tag the user picks from a
-   suggestion is the user's own choice.
-3. Ask the user for 1 to 5 tags. Offer the suggestions as a pick-list and accept other words. Do
-   not choose the tags yourself.
-4. Create the project with the answer:
+   `title-similar` and `title-word`. `--limit` is 1 to 50, default 10.
+3. Pick 1 to 5 tags, suggestions first, and name them in the alignment message. The user's word
+   changes them, through `tag`.
+4. Create the project with the tags:
 
    ```sh
    research-project start --create --workspace-root <root> --title "<objective>" \
@@ -109,8 +107,8 @@ If the list is empty, say no follow-up is needed and ask nothing. Otherwise:
 1. Show the items and suggest a follow-up project with a proposed title. Show the warnings too.
 2. Wait for the user's answer. A decline stores nothing and ends the matter. Never create it
    without an agreeing answer.
-3. If the source has no tags, ask for 1 to 5 as for any new project (`suggest-tags`, then the
-   user's choice). Otherwise its tags are the default, and `--tag` replaces them.
+3. If the source has no tags, pick 1 to 5 as for any new project. Otherwise its tags are the
+   default, and `--tag` replaces them.
 4. Create it, with the user's own words as the agreement:
 
    ```sh

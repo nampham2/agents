@@ -181,7 +181,7 @@ def test_default_instruction_payload_budget() -> None:
     chain = (*CORE, "automation")
     check_budget("chain", counted(chain), CHAIN_CEILING)
     assert CHAIN_CEILING < 2442
-    ceilings = {"automation-context": 2775, "automation-execution": 3014}
+    ceilings = {"automation-context": 2774, "automation-execution": 3013}
     for reference, ceiling in ceilings.items():
         check_budget(f"chain + {reference}.md", counted((*chain, reference)), ceiling)
     tree = counted(shipped_names())
@@ -190,7 +190,7 @@ def test_default_instruction_payload_budget() -> None:
     check_budget("SKILL.md + references/", tree, INSTRUCTION_TREE_CEILING)
 
 SKILL_DIR = REPO_ROOT / "plugins/research/skills/project"
-CHAIN_CEILING = 2439
+CHAIN_CEILING = 2425
 CORE = ("SKILL", "commands")
 INSTRUCTION_TREE_CEILING = 42_000
 REFERENCE_CEILING = 1_500
@@ -257,15 +257,17 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # deliberate) and to worktrees.md and SKILL.md the first-commit window. Each ceiling is now the
 # measurement: alignment-repository 7260 to 7294, alignment-plain 6520 to 6526, resume 4900 to 5116,
 # alignment-and-handoff 7940 to 8187, material-change-after-resume 8550 to 8776, closure 5710 to 5752.
+# Project 2026-12-19-002 (one alignment confirmation, T02): each ceiling fell to its new measurement, and the chain
+# ceilings with them (chain 2439 to 2425, automation-context 2775 to 2774, automation-execution 3014 to 3013).
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7294),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 6526),
-    "resume": ((*CORE, *RESUME), 5116),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8187),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7225),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 6457),
+    "resume": ((*CORE, *RESUME), 5115),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8118),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8776),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8441),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
-                 "worktrees", "pull-requests", "goldfish-review"), 5752),
+                 "worktrees", "pull-requests", "goldfish-review"), 5745),
 }
 BASELINE = {
     "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843,
@@ -420,6 +422,8 @@ class RowChanges(NamedTuple):
 # Identity of a base row -> why deleting it is intended. Keys are the list-item rows of the sentence
 # ledger in the design (artifacts/architecture.md section 3.4); any other deleted row fails the test.
 INTENDED_ROW_CHANGES: dict[str, str] = {
+    "ask the user to confirm": "grill.md: the requirements ask is the one alignment message (R01)",
+    "ask the user for 1": "tags-and-follow-up.md: the agent picks the tags and names them at alignment (R10)",
     "header title review identifier (a1": "planning-review.md header: the Goldfish round id, not A1/A2 (m0T2XLkc)",
     "a pr merged without a": "goldfish-review.md item 7 moves to pull-requests.md step 4 (T08)",
     "stages policy 3+ follows review-risk.md": "goldfish-review.md item 3 moves to review-risk.md (T11)",
