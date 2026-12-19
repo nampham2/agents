@@ -105,6 +105,22 @@ def test_settings_with_the_prompt_turns_lightweight_on(seven: Path) -> None:
     assert lib.validate_project(seven).valid
 
 
+# --- turn-on at policy 8 ------------------------------------------------------------------------------
+
+
+def test_a_policy_eight_project_opts_in_directly_and_replays(tmp_path: Path) -> None:
+    project = _project(tmp_path, 8)
+    result = opt_in(project)
+    state = _stored(project)
+    assert result["opt_in"] == "optin-1" and result["options"] == {"mode": "lightweight"}
+    assert state["policy_version"] == 8 and state["options"]["mode"] == "lightweight"
+    assert state["review_risk"] == "standard" and state["opt_in"]["text"] == PROMPT
+    assert lib.project_mode(state) == "lightweight" and lib.validate_project(project).valid
+    before = _files(project)
+    assert opt_in(project) == {"replayed": True, "opt_in": "optin-1"}
+    assert _files(project) == before
+
+
 def test_the_same_prompt_again_replays_and_writes_nothing(light: Path) -> None:
     before = _files(light)
     assert opt_in(light) == {"replayed": True, "opt_in": "optin-1"}
@@ -150,9 +166,9 @@ def test_an_opt_in_request_holds_only_its_own_keys(seven: Path, overrides: dict[
     assert _files(seven) == before
 
 
-def test_an_opt_in_needs_policy_six_or_seven(tmp_path: Path) -> None:
+def test_an_opt_in_needs_policy_six_or_later(tmp_path: Path) -> None:
     five = _project(tmp_path, 5)
-    with pytest.raises(WorkspaceError, match="an opt-in needs policy_version 6 or 7; this project is at policy 5"):
+    with pytest.raises(WorkspaceError, match="an opt-in needs policy_version 6 or later; this project is at policy 5"):
         opt_in(five)
 
 
@@ -549,6 +565,24 @@ def test_start_create_with_the_prompt_creates_a_lightweight_project(
     )
     assert code == 0 and again["opt_in"] == {"opt_in": "optin-1", "replayed": True}
     assert _stored(project)["revision"] == state["revision"]
+
+
+def test_start_create_with_the_prompt_at_policy_eight_is_lightweight(
+    roots: tuple[Path, Path], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lib, "NEW_PROJECT_POLICY", 8)
+    workspace, repo = roots
+    code, result, err = start(capsys, workspace, repo, "--create", "--mode", "lightweight", "--opt-in-text", PROMPT)
+    assert code == 0 and result["opt_in"] == {"opt_in": "optin-1", "replayed": False}, err
+    project = Path(result["project_dir"])
+    state = _stored(project)
+    assert state["policy_version"] == 8 and lib.project_mode(state) == "lightweight"
+    assert state["opt_in"]["text"] == PROMPT
+    # Resuming with the same prompt replays the opt-in.
+    code, again, _ = cli(
+        capsys, "start", "--project-dir", str(project), "--mode", "lightweight", "--opt-in-text", PROMPT
+    )
+    assert code == 0 and again["opt_in"] == {"opt_in": "optin-1", "replayed": True}
 
 
 def test_start_resumes_the_one_look_alike_and_opts_it_in(

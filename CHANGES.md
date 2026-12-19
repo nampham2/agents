@@ -2,6 +2,14 @@
 
 ## Releases
 
+### 0.61.1 policy-8 opt-in: lightweight turns on at policy 8
+
+- nRICtVSv: a project at policy 7 or later opts into lightweight mode directly, through `workflow
+  settings` with `opt_in_text` and `start --create --mode lightweight --opt-in-text`. A policy-6
+  project still migrates to policy 7 first and a project below policy 6 is still refused; the refusal
+  now reads `an opt-in needs policy_version 6 or later`, with row R-OPT6 and `lightweight.md` updated
+  to state the rules for policy 7 and later.
+
 ### 0.61.0 follow-up batch: instruction budget, review rounds, gate cache, worker events
 
 - RZqH3Bc3: the instruction tree has a budget check (42,000 words total; 1,500 per reference except

@@ -2389,10 +2389,10 @@ def _opt_in_migration(project: Path, state: dict[str, Any], text: str, expected:
             f"expected_revision must match current state: expected {expected}, found {state['revision']}"
         )
     policy = delivery_rules(state).policy
-    if not started and policy == 7:
+    if not started and policy >= 7:
         return expected
     if not started and policy != 6:
-        raise WorkspaceError(f"an opt-in needs policy_version 6 or 7; this project is at policy {policy}")
+        raise WorkspaceError(f"an opt-in needs policy_version 6 or later; this project is at policy {policy}")
     if started and policy == 7:
         _stale_second_prompt(project, state, text, expected)
     try:
