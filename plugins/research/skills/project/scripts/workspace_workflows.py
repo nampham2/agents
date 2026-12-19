@@ -237,6 +237,11 @@ GATES_REQUIRED_BY = {
     "operation=approve": frozenset(),
     "operation=waive": frozenset({"kinds", "reason"}),
 }
+# A variant named by a bare key applies when the request carries that key. The opt-in is routed
+# before validation (`apply_opt_in`) and takes its own keys: no confirmation.
+REQUIRED_INSTEAD = {
+    "settings": {"opt_in_text": (frozenset({"confirmation"}), frozenset({"opt_in_text", "options"}))},
+}
 CONFIRM_REQUIRED_BY = {
     # A planning confirmation takes its id from the planning round (the pre-rule); the other kinds still
     # name one, because nothing else records the identifier their markers carry.
@@ -312,6 +317,8 @@ def input_schema(action: str) -> dict[str, Any]:
         allowed = COMMON | FIELDS[action]
         required = WRITE_REQUIRED | ALWAYS_REQUIRED.get(action, frozenset())
         variants = {name: sorted(required | keys) for name, keys in REQUIRED_BY.get(action, {}).items()}
+        for name, (dropped, added) in REQUIRED_INSTEAD.get(action, {}).items():
+            variants[name] = sorted((required - dropped) | added)
         note = (
             "write action: further per-action rules are checked when it runs "
             "(see references/automation.md)"
@@ -2106,8 +2113,8 @@ def _finalize_result(project: Path, state: dict[str, Any], request: dict[str, An
 
 
 GATE_WORDS_ASK = (
-    "gates-not-approved: approve the gate commands with `workflow <project-dir> gates` "
-    "(operation approve, or waive) and the user's words"
+    "gates-not-approved: once the tasks exist (the project is in PLANNING), approve the gate commands with "
+    "`workflow <project-dir> gates` (operation approve, or waive), the user's words and tokens.spec"
 )
 
 

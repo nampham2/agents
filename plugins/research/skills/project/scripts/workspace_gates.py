@@ -983,6 +983,8 @@ def gates_discover(project_dir: Path) -> dict[str, Any]:
 # --- approval and waiver --------------------------------------------------------------------------------------
 
 GATE_STATUSES = ("PLANNING", "EXECUTING", "REVIEW")
+# The next step a refused status has, appended to the refusal; a status without one gets none.
+GATE_STATUS_NEXT = {"ALIGNING": "; confirm the alignment and add the tasks, then approve"}
 
 
 def is_pytest(argv: list[str]) -> bool:
@@ -1045,6 +1047,7 @@ def gates_change(
     if state["status"] not in GATE_STATUSES:
         raise WorkspaceError(
             f"gates change needs a PLANNING, EXECUTING or REVIEW project; this one is {state['status']}"
+            + GATE_STATUS_NEXT.get(state["status"], "")
         )
     operation = request.get("operation")
     if operation not in ("approve", "waive"):

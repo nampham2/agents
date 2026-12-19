@@ -187,8 +187,17 @@ class TestRequiredBy:
 
     @pytest.mark.parametrize("action", ACTIONS)
     def test_every_other_action_prints_no_variants(self, action: str) -> None:
-        if action not in ("worktree", "confirm", "goldfish", "worker-event", "effect", "decide", "gates"):
+        if action not in ("worktree", "confirm", "goldfish", "worker-event", "effect", "decide", "gates", "settings"):
             assert workflows.input_schema(action)["required_by"] == {}
+
+    def test_settings_prints_the_opt_in_variant_without_confirmation(self) -> None:
+        # 2026-12-19-002 friction: the schema said `confirmation` is required, and an opt-in that carries it
+        # is refused (R-OPT5).
+        schema = workflows.input_schema("settings")
+        assert "confirmation" in schema["required"]
+        assert schema["required_by"] == {"opt_in_text": ["expected_revision", "id", "opt_in_text", "options"]}
+        assert set(schema["required_by"]["opt_in_text"]) == workflows.OPT_IN_KEYS - {"tokens"}
+        assert set(schema["required_by"]["opt_in_text"]) <= set(schema["allowed"])
 
     def test_the_table_matches_the_vocabulary_the_runtime_accepts(self, project: Path) -> None:
         # The variant names are the discriminator values, so a renamed operation or kind cannot
