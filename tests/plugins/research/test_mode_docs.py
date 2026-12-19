@@ -457,7 +457,7 @@ def test_modes_labels_the_offer_and_the_assessor_as_policy_six_only() -> None:
 def test_the_options_table_and_messages_cover_policy_seven() -> None:
     text = flat("references/review-risk.md")
     assert "| automated | off | policy 6 only; needs coordinator; refused at policy 7 |" in text
-    assert "| mode | normal | policy 7; lightweight needs coordinator and an opt-in |" in text
+    assert "| mode | normal | policy 7 and later; lightweight needs coordinator and an opt-in |" in text
     for message in (
         "options.automated ends at policy_version 6; this project is at policy_version 7",
         "options.mode must be one of normal, lightweight",
@@ -515,7 +515,7 @@ REFUSAL_FRAGMENTS = (
     "standing consent replaces source and response",
     "migrate-policy --to 7 needs policy_version 6", "migrate-policy --to 2 needs --target",
     "workflow cancel and maintenance need the user's consent in lightweight mode",
-    "decide at policy 7 records the agent's judgment in lightweight mode only",
+    "decide at policy 7 or later records the agent's judgment in lightweight mode only",
     "lightweight decide records the agent's own judgment: by must be agent", "lightweight decide takes kind",
     "lightweight decide takes no assessor", "lightweight mode needs a valid decision:",
     "workflow dangerous needs policy_version 7", "category must be one of:", "undo must say how to reverse the action",
@@ -523,7 +523,7 @@ REFUSAL_FRAGMENTS = (
     "lightweight mode refuses a waiver of the", "standing consent allows only FIX on a Blocker or Major",
     "is scope changed and no other code task is open", "scope must be changed or full",
     "accepts_paths must be true or false", "tests_dir must be a relative directory",
-    "gate-scope: a policy 7 project needs a passing gate run with scope full",
+    "gate-scope: a project at policy 7 or later needs a passing gate run with scope full",
     "worktree close: recording remove is refused in lightweight mode",
     "options.mode lightweight needs an opt_in record",
     "turning options.mode lightweight on needs a new opt-in prompt: send workflow settings with opt_in_text",

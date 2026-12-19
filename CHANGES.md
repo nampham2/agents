@@ -37,7 +37,7 @@
   refusal is scoped to automated and lightweight mode; the clean-up question waits for a merge only
   where the target owes one; routine corrections reuse the worker.
 - The scenario word ceilings are lowered to the new measurements. The instruction tree went from
-  41,720 to 41,728 words, and nine scenario budgets have zero headroom.
+  41,739 words at 0.61.2 to 41,747, and nine scenario budgets have zero headroom.
 - Not adopted: dropping the replan flag of `task finish` and moving the policy history out.
 
 ### 0.61.1 policy-8 opt-in: lightweight turns on at policy 8

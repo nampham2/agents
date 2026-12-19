@@ -181,7 +181,7 @@ def test_default_instruction_payload_budget() -> None:
     chain = (*CORE, "automation")
     check_budget("chain", counted(chain), CHAIN_CEILING)
     assert CHAIN_CEILING < 2442
-    ceilings = {"automation-context": 2774, "automation-execution": 3013}
+    ceilings = {"automation-context": 2773, "automation-execution": 3012}
     for reference, ceiling in ceilings.items():
         check_budget(f"chain + {reference}.md", counted((*chain, reference)), ceiling)
     tree = counted(shipped_names())
@@ -190,7 +190,7 @@ def test_default_instruction_payload_budget() -> None:
     check_budget("SKILL.md + references/", tree, INSTRUCTION_TREE_CEILING)
 
 SKILL_DIR = REPO_ROOT / "plugins/research/skills/project"
-CHAIN_CEILING = 2425
+CHAIN_CEILING = 2424
 CORE = ("SKILL", "commands")
 INSTRUCTION_TREE_CEILING = 42_000
 REFERENCE_CEILING = 1_500
@@ -263,15 +263,19 @@ RESUME = ("durable-context", "writing-rules", "session-handoff", "memory-operati
 # two (2 words fewer), so the three scenarios that load it fell to their measurements: resume 5115 to 5113,
 # alignment-and-handoff 8118 to 8116, material-change-after-resume 8441 to 8439. Words added to grill.md, commands.md
 # and lightweight.md are paid for in the same file.
+# The merge of main at 0.61.2 (policy-range wording) took one word from automation.md (926 to 925), which every
+# scenario and the chain load, so each fell by one to its measurement: chain 2425 to 2424, automation-context 2774 to
+# 2773, automation-execution 3013 to 3012, alignment-repository 7225 to 7224, alignment-plain 6457 to 6456, resume
+# 5113 to 5112, alignment-and-handoff 8116 to 8115, material-change-after-resume 8439 to 8438, closure 5745 to 5744.
 SCENARIOS: dict[str, tuple[tuple[str, ...], int]] = {
-    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7225),
-    "alignment-plain": ((*CORE, *ALIGNMENT), 6457),
-    "resume": ((*CORE, *RESUME), 5113),
-    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8116),
+    "alignment-repository": ((*CORE, *ALIGNMENT, "worktrees"), 7224),
+    "alignment-plain": ((*CORE, *ALIGNMENT), 6456),
+    "resume": ((*CORE, *RESUME), 5112),
+    "alignment-and-handoff": ((*CORE, *ALIGNMENT, "worktrees", "session-handoff"), 8115),
     "material-change-after-resume": (
-        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8439),
+        (*CORE, *RESUME, "execution-changes", "grill", "planning-review"), 8438),
     "closure": ((*CORE, "durable-context", "writing-rules", "memory-operations", "memory-promotion", "automation",
-                 "worktrees", "pull-requests", "goldfish-review"), 5745),
+                 "worktrees", "pull-requests", "goldfish-review"), 5744),
 }
 BASELINE = {
     "alignment-repository": 8205, "alignment-plain": 7726, "resume": 5843,

@@ -60,7 +60,7 @@ GIT_TIMEOUT = 120
 
 
 def _merge_needs_full_run(project: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
-    """R-GATE3: a merge record needs a passing `full` gate run on the current tree (policy 7)."""
+    """R-GATE3: a merge record needs a passing `full` gate run on the current tree (policy 7 or later)."""
     if request.get("operation") == "merge" and request.get("merge_state") == "merged":
         errors = full_run_errors(project, state)
         if errors:
@@ -3814,9 +3814,9 @@ def record_warnings(project_dir: Path, state: dict[str, Any]) -> list[str]:
 
 
 FULL_RUN_NEEDED = (
-    "gate-scope: a policy 7 project needs a passing gate run with scope full on the current tree before a merge "
-    'record and before it closes; run gate-run with {"task": "<code task>", "scope": "full"}; a change after the '
-    "last code task needs a new code task whose run is full"
+    "gate-scope: a project at policy 7 or later needs a passing gate run with scope full on the current tree "
+    "before a merge record and before it closes; run gate-run with {\"task\": \"<code task>\", \"scope\": "
+    "\"full\"}; a change after the last code task needs a new code task whose run is full"
 )
 
 
@@ -3850,7 +3850,7 @@ def _has_full_run(project: Path, state: dict[str, Any], gates: dict[str, Any], t
 
 
 def full_run_errors(project: Path, state: dict[str, Any]) -> list[str]:
-    """The full-run rule of a policy-7 project (R-GATE3 before a merge record, R-GATE4 as it becomes DONE).
+    """The full-run rule of a project at policy 7 or later (R-GATE3 before a merge record, R-GATE4 as it becomes DONE).
 
     With gates enabled and a code task present, some code task's newest record must be `scope: full`, passing, and
     describe the target's tree as it is now. `transition_gate_errors` and the `worktree` pre-rule read it.

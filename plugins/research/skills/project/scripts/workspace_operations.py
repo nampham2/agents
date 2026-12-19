@@ -578,7 +578,8 @@ def close_project(
         )
     if modes_enabled(initial):
         # The commit runs the whole gate under the lock, but only after the reflection was saved; the mode rules
-        # are checked here first so a refused close writes nothing (policy 6, and the decision gate of policy 7).
+        # are checked here first so a refused close writes nothing (policy 6, and the decision
+        # gate of policy 7 or later).
         candidate = {**initial, "status": "DONE"}
         errors = mode_gate_errors(project_dir, initial, candidate) + workspace_durability.decision_mode_gate_errors(
             project_dir, initial, candidate

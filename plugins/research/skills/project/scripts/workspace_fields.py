@@ -85,8 +85,9 @@ GATE_WAIVER_KINDS = (*GATE_KINDS, GATE_NO_REPOSITORY)
 GATES_FIELDS = frozenset({"enabled", "commands", "approval", "waiver", "base_commit", "sources"})
 GATES_REQUIRED = frozenset({"enabled", "commands", "approval", "waiver"})
 
-# Lightweight mode (policy 7): the keys of the stored opt-in record and of one dangerous-action ledger entry, and
-# the ledger's closed categories. `workspace_lib` validates them; the writers build them.
+# Lightweight mode (policy 7 or later): the keys of the stored opt-in record and of one
+# dangerous-action ledger entry, and the ledger's closed categories. `workspace_lib` validates them;
+# the writers build them.
 OPT_IN_FIELDS = frozenset({"id", "text", "sha256", "recorded_at", "revision"})
 DANGEROUS_ENTRY_FIELDS = frozenset(
     {"id", "category", "action", "evidence", "undo", "recorded_at", "revision", "standing"}

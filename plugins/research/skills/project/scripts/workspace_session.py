@@ -718,7 +718,7 @@ def _gate_prefix(state: dict[str, Any]) -> str:
 
 
 def _gate_pair(state: dict[str, Any], kind: str, subject: str) -> list[dict[str, Any]]:
-    """The records a gate reads: the window since the last turn-off at policy 7, the whole pair at policy 6."""
+    """The records a gate reads: the window since the last turn-off at policy 7 or later, the whole pair at policy 6."""
     return _window(state, kind, subject) if project_mode(state) == "lightweight" else _pair(state, kind, subject)
 
 

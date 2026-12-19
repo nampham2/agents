@@ -191,8 +191,8 @@ def test_the_ledger_shape_is_validated(tmp_path: Path, monkeypatch: pytest.Monke
 def test_policy_seven_fields_need_policy_seven(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     six = at_policy(tmp_path, monkeypatch, 6)
     errors = _errors({**_stored(six), "opt_in": {}, "dangerous_actions": []}, six)
-    assert "project: opt_in needs policy_version 7" in errors
-    assert "project: dangerous_actions needs policy_version 7" in errors
+    assert "project: opt_in needs policy_version 7 or later" in errors
+    assert "project: dangerous_actions needs policy_version 7 or later" in errors
 
 
 def test_the_automated_offer_ends_at_policy_seven(tmp_path: Path) -> None:
