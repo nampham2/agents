@@ -2,6 +2,28 @@
 
 ## Releases
 
+### 0.62.0 less bureaucracy: one alignment confirmation and a coherent policy-8 path
+
+- Alignment asks once: one message carries the requirements, plan, delivery target, worktree, merge
+  method, gate commands and tags, and one `confirm` of kind `alignment` records the reply. The
+  agent picks the 1 to 5 tags and names them there; the user can change them.
+- `gates.md` and the gate hint (`gate_words`) state the order: confirm the alignment, add the
+  tasks, record the worktree, then approve the gates with `tokens.spec`. The `ALIGNING` refusal of
+  `gates` names that next step. Nothing refused before is accepted now.
+- `workflow settings --schema` prints the `opt_in_text` variant, which needs no `confirmation`.
+- Lightweight mode respects a `pr` delivery target: it owes no merge or release there.
+- The launchers are in `scripts/` beside `SKILL.md` (on `PATH` through the plugin `bin/`); the
+  skill and its README say so.
+- `task-workers.md` states that the tool records the worker events at policy 8.
+- Coherence fixes from a fresh read of the default path: `commands.md` names `spec_refs` as
+  required from policy 5 and its example lists the test file; `modes.md` states that `task finish`
+  refuses a changed path outside the task's `outputs`; a worker may edit the design file when it
+  is a task output; `amend` and `waive` take target `planning` at policy 8; the worktree `remove`
+  refusal is scoped to automated and lightweight mode; the clean-up question waits for a merge only
+  where the target owes one; routine corrections reuse the worker.
+- The scenario word ceilings are lowered to the new measurements.
+- Not adopted: dropping the replan flag of `task finish` and moving the policy history out.
+
 ### 0.61.1 policy-8 opt-in: lightweight turns on at policy 8
 
 - nRICtVSv: a project at policy 7 or later opts into lightweight mode directly, through `workflow

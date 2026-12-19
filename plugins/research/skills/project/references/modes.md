@@ -10,8 +10,8 @@ both off. At policy 7 `automated` ends and `options.mode` replaces it:
 
 The coordinator breaks tasks down, orders workers, keeps canonical state, runs acceptance checks
 and reviews, commits accepted work on the user's words and talks to the user. A commit is not a
-task. A fresh worker executes every task except the exempt ones, the design task and routine
-corrections included ([task-workers.md](task-workers.md)).
+task. A fresh worker executes every task except the exempt ones, the design task included
+([task-workers.md](task-workers.md)).
 
 Each task: `task start`; `context --worker --task Tn` ([task-workers.md](task-workers.md));
 start the worker; run the acceptance checks; the replan step; `task finish`. Policy 8 records
@@ -19,16 +19,17 @@ the worker events; below it, use `worker-event`.
 
 `task finish` refuses a non-exempt task unless its notes hold, for the current assignment, a
 worker attempt whose latest event is `completed` and no attempt still open (latest event neither
-`completed` nor `stopped`). It also refuses a damaged worker line and `--backfill`. Every commit
-path shares the check: `update`, `reconcile`, `commit` and the legacy `close` cannot mark such a
-task `DONE`. It checks bookkeeping, not who edited a file. `task skip` needs no worker.
+`completed` nor `stopped`). It also refuses a damaged worker line, `--backfill` and a changed path
+outside the task's `outputs` (`outside-write`). List every written path, tests included, before
+`task start` locks them. Every commit path shares the check: `update`, `reconcile`, `commit` and
+the legacy `close` cannot mark such a task `DONE`. `task skip` needs no worker.
 
-Exempt tasks (effect kind `external` or `destructive`) are run by the coordinator, not a worker.
+The coordinator, not a worker, runs exempt tasks (effect kind `external` or `destructive`).
 Only `workflow authorize` grants consent. Split a task that mixes file work with an external step.
 A started task cannot change into an exempt kind: skip it and add a new task.
 
 A host with no fresh agents stops with `stop_reason` `user-decision`: the user turns `coordinator`
-off. Turning it on mid-task credits no earlier work: dispatch a worker to complete the task.
+off. Turning it on mid-task credits no earlier work: dispatch a worker to complete it.
 
 A restart is a new assignment: after `task block` and `task start` a fresh worker must complete
 the task. On a crash loop, record a finding or evidence for real progress. If the worker
@@ -37,11 +38,11 @@ run `task block` then `task start`.
 
 ## The replan step
 
-Before `task finish`, review the tasks that have not started against the outcome so far. Edit them
-with `update`, `reconcile` and `workflow correct`: add, split, skip, reorder or rewire. Then
-finish with `--replan none` or `--replan changed` and `--replan-reason "<one line>"`; exempt tasks
+Before `task finish`, review the unstarted tasks against the outcome so far. Edit them
+with `update`, `reconcile` and `workflow correct`: add, split, skip, reorder or rewire.
+Finish with `--replan none` or `--replan changed` and `--replan-reason "<one line>"`; exempt tasks
 need it too. The tool does not verify the statement. `--start-next` is refused with `changed`. A
-correction task for the finished task itself is added after the finish. Adding a task needs no
+correction task for the finished task is added after the finish. Adding a task needs no
 decision. A change of scope, outcome, interface or success criteria is not a replan: follow
 [execution-changes.md](execution-changes.md) and ask the user.
 
@@ -57,14 +58,15 @@ Ask one prompt: whether to turn the mode on, and for standing words on two thing
 
 Record the answer with `workflow settings`: `options` `{"automated": true}` or `false` and a
 `confirmation` quoting the reply. A decline stores `automated: false` and ends the offer;
-`options: null` re-arms it. The user can turn it on or off at any time. A task created after
-the opt-in, a replacement too, stops for authorization if it is an external or destructive task.
+`options: null` re-arms it. The user may switch it at any time. A task created after
+the opt-in, a replacement too, stops for authorization if it is external or destructive.
 
 ## What still stops for the user
 
 `settings`, `retarget`, the project commit, delivery-review acceptance, a Goldfish close, amend or
-waive that needs a `confirmation`, `accept_dirty`, `remove` (the tool refuses it; never run `git
-worktree remove`), an unauthorized external task, and a non-`FIX` triage of a Blocker or Major.
+waive that needs a `confirmation`, `accept_dirty`, `remove` (refused in automated and lightweight
+mode: never run `git worktree remove` there; else [pull-requests.md](pull-requests.md)), an
+unauthorized external task, and a non-`FIX` triage of a Blocker or Major.
 With automated on, workflow cancel and workflow maintenance need the user's words in a
 confirmation. Never write your own words into a confirmation.
 

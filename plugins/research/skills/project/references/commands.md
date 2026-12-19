@@ -1,7 +1,7 @@
 # Routine commands
 
-Composed work: [named automation](automation.md), `workflow <project-dir> <action> -` with JSON on
-stdin.
+Composed work: [named automation](automation.md), `workflow <project-dir> <action> -` with stdin
+JSON.
 
 ## Retrieve
 
@@ -29,16 +29,18 @@ research-project update <project-dir> - --expected-revision 0 --json
 {"status":"PLANNING","tasks":[{
   "id":"T01","name":"Fix parser",
   "success_criteria":"Malformed input yields a finding, no crash",
-  "verification":"Run parser tests",
+  "verification":"Run tests",
   "effect":{"kind":"local_write","description":"Edit parser"},
-  "outputs":[{"root":"target","path":"src/parser.py","required":true}]
+  "spec_refs":["In scope"],
+  "outputs":[{"root":"target","path":"src/parser.py","required":true},
+    {"root":"target","path":"tests/test_parser.py","required":true}]
 }]}
 ```
 
-New tasks require `id`, `name`, `success_criteria`, `verification` and `effect.kind`. Non-`none`
-effects need a description; destructive/external effects start pending authorization. Roots:
-`target` or a recorded name (repository outputs), `workspace` (project files), `workspace_root`
-(shared records), `external` (remote outputs).
+New tasks require `id`, `name`, `success_criteria`, `verification`, `effect.kind` and, from policy
+5, `spec_refs` (spec `###` headings). Non-`none` effects need a description; destructive/external
+effects start pending authorization. Roots: `target` or a recorded name (repository outputs),
+`workspace` (project files), `workspace_root` (shared records), `external` (remote).
 
 Objects merge; lists/scalars replace. Tasks merge by ID. Project fields: `title`, `status`,
 `review`, `cancellation_reason`, `predecessor`, `tasks`. Include `block_reason` for `BLOCKED`,
@@ -60,8 +62,6 @@ research-project edit <project-dir> reflection --body-file - --expected-sha256 m
 research-project edit <project-dir> planning --body-file - --expected-sha256 <token-or-missing>
 ```
 
-Append:
-
 ```sh
 research-project append <project-dir> decision --body-file -
 research-project append <project-dir> finding --task T01 --body-file -
@@ -73,8 +73,8 @@ idempotent.
 
 ## Evidence and effects
 
-`record-evidence <project-dir> --task T01 --json -- <command>` records exit code and output head
-and tail, with the kept/total count; failure returns nonzero. `--timeout <seconds>` abandons a
+`record-evidence <project-dir> --task T01 --json -- <command>` records exit code, output head
+and tail and the kept/total count; failure returns nonzero. `--timeout <seconds>` abandons a
 hung command; `--cwd <absolute-dir>` runs elsewhere; `--dry-run` only warns. The command sees
 `$RESEARCH_PROJECT_DIR`; relative paths to `research-*` tools are refused. Warnings (task not
 `RUNNING`, heredoc, `$(` in `bash -c`) never block; an unguarded `bash -c` pipe is refused unless
@@ -82,7 +82,7 @@ hung command; `--cwd <absolute-dir>` runs elsewhere; `--dry-run` only warns. The
 failed; rerun it.
 
 zsh: `GID` and `path` are protected names and `$var` does not word-split; use arrays. BSD
-`sed -i ''` needs the empty suffix; `grep -e` guards patterns starting with a dash.
+needs `sed -i ''`; `grep -e` guards a leading dash.
 
 `task ... start` resumes `EXECUTING` from `PLANNING`, `BLOCKED` or `REVIEW`, keeping review state
 and guards. Reopen invalidated review acceptance as `pending`. Finish after judging success

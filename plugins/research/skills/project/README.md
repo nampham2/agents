@@ -101,7 +101,8 @@ stored as the opt-in, stands for the user's words at each gate; every worktree i
 
 ## Commands
 
-Use the launchers beside this skill, else `PATH`.
+Use the launchers in `scripts/` beside this skill's `SKILL.md`, else `PATH` (the plugin's `bin/`
+puts them there).
 
 ```sh
 research-project list-projects /path/to/workspace --query parser

@@ -52,9 +52,10 @@ a review, until a later round passes.
 
 After a passing close, an explicit edit to the spec or planning needs no new round when it is
 editorial or a reviewer asked for it. Run `workflow goldfish` with `operation: amend`, `target`
-(`spec` or `planning`), `kind` (`editorial` or `reviewer-requested`) and `reason`. The tool reads
-the current text itself and writes a new round that reuses the last passing one. It refuses design
-and diff, a target with no passing review, text that matches the reviewed round, and a target
+(`planning` at policy 8, for `waive` too; below it `spec` or `planning`), `kind` (`editorial` or
+`reviewer-requested`) and `reason`. The tool reads the current text itself and writes a new round
+that reuses the last passing one. It refuses design and diff, a target with no passing review,
+text that matches the reviewed round, and a target
 holding any waiver that is not an amendment since its last review. It needs the user's
 `confirmation` (`source`, `response`; the coordinator supplies the words, so the tool cannot check
 them) in three cases: the review risk is `high`; the project's `review_fallback` is not

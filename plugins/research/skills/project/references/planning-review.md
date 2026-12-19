@@ -99,9 +99,9 @@ stand without the chat, with these sections (`Template: v1`):
 
 **Design task.** When any task writes code (`local_write` with a `target` or named-root output that
 is not `.md`, `.rst` or `.txt`), the first task is the design task: no dependencies, output
-`artifacts/architecture.md` under root `workspace`. Every later code task's success criteria include
-"update `artifacts/architecture.md` and its status row". Validation warns, never blocks, when the
-document is missing, lacks a section or lacks a row for a `DONE` code task.
+`artifacts/architecture.md` under root `workspace`. Every later code task lists it in `outputs`,
+with the success criterion "update `artifacts/architecture.md` and its status row". Validation
+warns, never blocks, on a missing document, section or row for a `DONE` code task.
 
 Preserve the seven specification sections: link the planning revision and summarize its key
 constraints under `Constraints and important assumptions`; list `planning.md` as a `workspace`

@@ -94,7 +94,7 @@ shows as a `notes` entry. The packet size warning is always on at policy 5.
 
 ## Worker packets
 
-At policy 5 a task names what its worker needs: `spec_refs` (exact `###` headings under
+From policy 5 a task names what its worker needs: `spec_refs` (exact `###` headings under
 `## Current specification`, at least one) and `decision_refs` (`research-entry` IDs). Write them in
 the task patch of `update`; an edit bumps `assignment_counter`. `context --worker --task Tn`
 returns the complete `packet`: the referenced sections and decision bodies, acceptance, dependency
