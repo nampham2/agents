@@ -470,6 +470,21 @@ class TestCommandArgv:
             "--", "-k", "tests/test_a.py", "./-odd/test_b.py",
         ]  # fmt: skip
 
+    def test_a_directory_named_after_the_separator_is_not_the_command_directory(self, tmp_path: Path) -> None:
+        repo = make_repo(tmp_path, {"member/a.py": "x = 1\n"})
+        assert gates._command_directory(repo, ["pytest", "--", "--directory", "elsewhere"]) == repo
+        assert gates._command_directory(repo, ["uv", "run", "--directory", "member", "pytest"]) == repo / "member"
+
+    @pytest.mark.parametrize("directory", ["/tmp/elsewhere", "../up", ".", "..", ""])
+    def test_a_present_but_unresolved_directory_option_appends_nothing(self, directory: str) -> None:
+        lint = {**self.directory_lint(), "argv": ["uv", "run", "--directory", directory, "ruff", "check"]}
+        assert gates._directory_paths(lint, ["investment/a.py", "alpha.py"]) == []
+        assert gates._command_scope(lint, "changed", [], ["investment/a.py"]) == "full"
+        assert gates._command_argv(lint, "changed", [], ["investment/a.py"], self.where) == lint["argv"]
+
+    def test_no_directory_option_still_passes_the_paths_unchanged(self) -> None:
+        assert gates._directory_paths({"argv": ["ruff", "check"]}, ["a.py"]) == ["a.py"]
+
 
 # --- this repository's own configuration -----------------------------------------------------------------------
 
