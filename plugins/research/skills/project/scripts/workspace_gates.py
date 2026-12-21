@@ -3130,9 +3130,10 @@ def _directory_paths(command: dict[str, Any], paths: list[str]) -> list[str]:
     `-C`, quotes, a leading `./` and a trailing slash) means the same here as it does for the coverage keys. Only
     the argv before the `--` separator is read: an option after it belongs to the tool, not to the command.
 
-    A directory option that is present but names no directory this resolver keeps (an absolute path, a `..`
-    escape, `.` or `..`) appends nothing: those paths would be handed to a command whose working directory they
-    do not belong to. With no directory option at all the paths are the command's own and pass unchanged.
+    A directory option that is present but names no directory this resolver keeps appends nothing, and the
+    command runs full: those paths would be handed to a command whose working directory they do not belong to.
+    `.` is the repository root itself; `..` and an absolute path are spellings `_clean_prefix` cannot express
+    as a coverage key. With no directory option at all the paths are the command's own and pass unchanged.
     """
     if _directory_option(command["argv"]) is None:
         return paths
@@ -3362,14 +3363,23 @@ def _parallel_checks(
 
 
 def _record_scope(commands: list[dict[str, Any]], plan: _ScopePlan) -> "tuple[str, list[str]]":
-    """The scope of the whole run (`changed` when any command ran `changed`) and the tests it selected."""
-    chosen = {
-        path
-        for command in commands
-        if plan.scopes[command["id"]] == "changed"
-        for path in plan.selected.get(command["id"], [])
-    }
-    return ("changed" if "changed" in plan.scopes.values() else "full"), sorted(chosen)
+    """The scope of the whole run (`changed` when any command ran `changed`) and the tests the argv carried.
+
+    A `changed` command records only the paths its argv appended: its selection resolved against its
+    `--directory`/`-C`, as `_command_argv` resolves it, then spelled repository-relative again with the
+    command's `coverage_prefix`. Without a directory option the paths stay as they are, and an inexpressible
+    directory contributes nothing, so the record reads `full`.
+    """
+    ran = "full"
+    chosen: set[str] = set()
+    for command in commands:
+        if plan.scopes[command["id"]] != "changed":
+            continue
+        ran = "changed"
+        prefix = coverage_prefix(command["argv"])
+        for path in _directory_paths(command, plan.selected.get(command["id"], [])):
+            chosen.add(f"{prefix}/{path}" if prefix else path)
+    return ran, sorted(chosen)
 
 
 def record_scope(record: dict[str, Any]) -> str:

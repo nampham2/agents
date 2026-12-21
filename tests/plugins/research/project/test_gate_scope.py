@@ -478,12 +478,61 @@ class TestCommandArgv:
     @pytest.mark.parametrize("directory", ["/tmp/elsewhere", "../up", ".", "..", ""])
     def test_a_present_but_unresolved_directory_option_appends_nothing(self, directory: str) -> None:
         lint = {**self.directory_lint(), "argv": ["uv", "run", "--directory", directory, "ruff", "check"]}
-        assert gates._directory_paths(lint, ["investment/a.py", "alpha.py"]) == []
-        assert gates._command_scope(lint, "changed", [], ["investment/a.py"]) == "full"
+        selected = ["investment/a.py", "alpha.py"]
+        assert gates._directory_paths(lint, selected) == []
+        scope = gates._command_scope(lint, "changed", [], ["investment/a.py"])
+        assert scope == "full"
         assert gates._command_argv(lint, "changed", [], ["investment/a.py"], self.where) == lint["argv"]
+        plan = gates._ScopePlan({"lint": scope}, {"lint": selected}, ["investment/a.py"])
+        assert gates._record_scope([lint], plan) == ("full", [])
 
     def test_no_directory_option_still_passes_the_paths_unchanged(self) -> None:
         assert gates._directory_paths({"argv": ["ruff", "check"]}, ["a.py"]) == ["a.py"]
+
+
+# --- `_record_scope` -------------------------------------------------------------------------------------------
+
+
+class TestRecordScope:
+    def directory_command(self, ident: str = "tests", directory: str = "investment") -> "dict[str, Any]":
+        return {
+            "id": ident,
+            "kind": "tests",
+            "argv": ["pytest", "--directory", directory],
+            "accepts_paths": True,
+        }
+
+    def plan(self, scopes: "dict[str, str]", selected: "dict[str, list[str]]") -> gates._ScopePlan:
+        return gates._ScopePlan(scopes, selected, [])
+
+    def test_a_directory_command_records_only_the_paths_the_argv_carried(self) -> None:
+        command = self.directory_command()
+        selected = ["investment/tests/test_a.py", "tests/test_b.py"]
+        assert gates._record_scope([command], self.plan({"tests": "changed"}, {"tests": selected})) == (
+            "changed",
+            ["investment/tests/test_a.py"],
+        )
+
+    def test_a_command_without_a_directory_option_records_the_selection_unchanged(self) -> None:
+        command = {"id": "tests", "kind": "tests", "argv": ["pytest"], "accepts_paths": True}
+        selected = ["tests/test_a.py", "tests/test_b.py"]
+        assert gates._record_scope([command], self.plan({"tests": "changed"}, {"tests": selected})) == (
+            "changed",
+            selected,
+        )
+
+    def test_the_same_basename_under_two_directories_stays_distinct(self) -> None:
+        first = self.directory_command("first", "investment")
+        second = self.directory_command("second", "member")
+        selected = {
+            "first": ["investment/tests/test_a.py", "tests/test_a.py"],
+            "second": ["member/tests/test_a.py", "tests/test_a.py"],
+        }
+        plan = self.plan({"first": "changed", "second": "changed"}, selected)
+        assert gates._record_scope([first, second], plan) == (
+            "changed",
+            ["investment/tests/test_a.py", "member/tests/test_a.py"],
+        )
 
 
 # --- this repository's own configuration -----------------------------------------------------------------------
