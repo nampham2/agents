@@ -3110,12 +3110,31 @@ def _path_argument(path: str) -> str:
     return f"./{path}" if path.startswith("-") else path
 
 
+def _directory(argv: list[str]) -> "str | None":
+    """The value of the first `--directory` option, in either its `--directory <dir>` or `--directory=<dir>` form."""
+    for index, token in enumerate(argv):
+        if token == "--directory":
+            return argv[index + 1] if index + 1 < len(argv) else None
+        if token.startswith("--directory="):
+            return token.split("=", 1)[1]
+    return None
+
+
+def _directory_paths(command: dict[str, Any], paths: list[str]) -> list[str]:
+    """`paths` as the command sees them: under its `--directory`, relative to it; a path outside it is dropped."""
+    directory = _directory(command["argv"])
+    if directory is None:
+        return paths
+    prefix = f"{directory.rstrip('/')}/"
+    return [path[len(prefix) :] for path in paths if path.startswith(prefix)]
+
+
 def _command_scope(command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str]) -> str:
     """The scope `command` runs at, given the requested `scope`: `full` unless it accepts paths, the request is
     not `full`, and it has something to receive (the selected tests, or the changed Python files)."""
     if scope == "full" or command.get("accepts_paths") is not True:
         return "full"
-    return "changed" if (selected if command["kind"] == "tests" else changed_py) else "full"
+    return "changed" if _directory_paths(command, selected if command["kind"] == "tests" else changed_py) else "full"
 
 
 def _command_argv(
@@ -3136,8 +3155,8 @@ def _command_argv(
     if command["kind"] == "tests":
         cut = _separator(argv)
         options = [WEAKENING_FLAGS[0], f"--junitxml={where}/junit.xml"]
-        return [*argv[:cut], *options, *argv[cut:], *map(_path_argument, selected)]
-    return [*argv, *map(_path_argument, changed_py)]
+        return [*argv[:cut], *options, *argv[cut:], *map(_path_argument, _directory_paths(command, selected))]
+    return [*argv, *map(_path_argument, _directory_paths(command, changed_py))]
 
 
 def _start_commit(repo: Path, started: object) -> str:
