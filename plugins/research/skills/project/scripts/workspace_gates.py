@@ -1940,25 +1940,38 @@ def _statement_lines(source: str) -> "set[int] | None":
     return lines
 
 
+def _directory_option(argv: "list[str]") -> "str | None":
+    """The directory the command names with `--directory`/`-C`, or None when it names none.
+
+    Only the argv before the `--` separator is read: an option after it belongs to the tool, not to the
+    command, so it is not the directory the command runs at.
+    """
+    if "--" in argv:
+        argv = argv[: argv.index("--")]
+    for index, item in enumerate(argv):
+        for flag in ("--directory", "-C"):
+            if item == flag and index + 1 < len(argv):
+                return argv[index + 1]
+            if item.startswith(flag + "="):
+                return item.split("=", 1)[1]
+    return None
+
+
 def coverage_prefix(argv: "list[str]") -> str:
     """The directory an approved command chdirs into, as a report key's prefix; "" when it does not.
 
     A command may name its project 2 ways, and each moves the working directory the coverage keys are
     written from: `--directory <dir>` and its `uv` short form `-C <dir>`. Nothing else moves it, and
     anything unrecognised falls back to the repository root, which is where the keys are written today.
-    Every full `tests` command's report is read, each with its own command's prefix.
+    Every full `tests` command's report is read, each with its own command's prefix. Only the argv before
+    a `--` separator is read: an option after it belongs to the tool, not to the command.
 
     A `cd <dir> &&` inside a `shell -c '<script>'` token is deliberately not read: approval refuses a
     tests argv without its own `pytest` element, so such a command never reaches a gate run, and the
     coverage options this run appends would land after it as shell positionals.
     """
-    for index, item in enumerate(argv):
-        for flag in ("--directory", "-C"):
-            if item == flag and index + 1 < len(argv):
-                return _clean_prefix(argv[index + 1])
-            if item.startswith(flag + "="):
-                return _clean_prefix(item.split("=", 1)[1])
-    return ""
+    raw = _directory_option(argv)
+    return "" if raw is None else _clean_prefix(raw)
 
 
 def _clean_prefix(raw: str) -> str:
@@ -3110,12 +3123,32 @@ def _path_argument(path: str) -> str:
     return f"./{path}" if path.startswith("-") else path
 
 
+def _directory_paths(command: dict[str, Any], paths: list[str]) -> list[str]:
+    """`paths` as the command sees them: under its `--directory`/`-C`, relative to it; a path outside it is dropped.
+
+    `coverage_prefix` is the one resolver for the directory, so every form and spelling it accepts (including
+    `-C`, quotes, a leading `./` and a trailing slash) means the same here as it does for the coverage keys. Only
+    the argv before the `--` separator is read: an option after it belongs to the tool, not to the command.
+
+    A directory option that is present but names no directory this resolver keeps (an absolute path, a `..`
+    escape, `.` or `..`) appends nothing: those paths would be handed to a command whose working directory they
+    do not belong to. With no directory option at all the paths are the command's own and pass unchanged.
+    """
+    if _directory_option(command["argv"]) is None:
+        return paths
+    prefix = coverage_prefix(command["argv"])
+    if not prefix:
+        return []
+    under = f"{prefix}/"
+    return [path[len(under) :] for path in paths if path.startswith(under)]
+
+
 def _command_scope(command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str]) -> str:
     """The scope `command` runs at, given the requested `scope`: `full` unless it accepts paths, the request is
     not `full`, and it has something to receive (the selected tests, or the changed Python files)."""
     if scope == "full" or command.get("accepts_paths") is not True:
         return "full"
-    return "changed" if (selected if command["kind"] == "tests" else changed_py) else "full"
+    return "changed" if _directory_paths(command, selected if command["kind"] == "tests" else changed_py) else "full"
 
 
 def _command_argv(
@@ -3136,8 +3169,8 @@ def _command_argv(
     if command["kind"] == "tests":
         cut = _separator(argv)
         options = [WEAKENING_FLAGS[0], f"--junitxml={where}/junit.xml"]
-        return [*argv[:cut], *options, *argv[cut:], *map(_path_argument, selected)]
-    return [*argv, *map(_path_argument, changed_py)]
+        return [*argv[:cut], *options, *argv[cut:], *map(_path_argument, _directory_paths(command, selected))]
+    return [*argv, *map(_path_argument, _directory_paths(command, changed_py))]
 
 
 def _start_commit(repo: Path, started: object) -> str:

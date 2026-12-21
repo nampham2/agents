@@ -409,6 +409,82 @@ class TestCommandArgv:
         assert gates._command_scope(lint, "changed", [], ["a.py"]) == "changed"
         assert gates._command_scope(lint, "changed", ["t.py"], []) == "full"
 
+    def directory_lint(self) -> "dict[str, Any]":
+        return {
+            "id": "lint",
+            "kind": "lint",
+            "argv": ["uv", "run", "--directory", "investment", "ruff", "check"],
+            "accepts_paths": True,
+        }
+
+    def test_a_directory_command_resolves_a_changed_path_against_it(self) -> None:
+        lint = self.directory_lint()
+        assert gates._command_argv(
+            lint, "changed", [], ["investment/src/investment/monte_carlo.py"], self.where
+        ) == [*lint["argv"], "src/investment/monte_carlo.py"]
+
+    def test_a_changed_path_outside_the_directory_is_not_appended(self) -> None:
+        lint = self.directory_lint()
+        assert gates._command_argv(
+            lint, "changed", [], ["investment/src/investment/monte_carlo.py", "alpha.py"], self.where
+        ) == [*lint["argv"], "src/investment/monte_carlo.py"]
+
+    def test_no_path_under_the_directory_runs_full(self) -> None:
+        lint = self.directory_lint()
+        assert gates._command_argv(lint, "changed", [], ["alpha.py"], self.where) == lint["argv"]
+        assert gates._command_scope(lint, "changed", [], ["alpha.py"]) == "full"
+
+    def test_the_equals_form_of_the_directory_option_resolves_too(self) -> None:
+        lint = {**self.directory_lint(), "argv": ["uv", "run", "--directory=investment", "ruff", "check"]}
+        assert gates._command_argv(
+            lint, "changed", [], ["investment/src/investment/monte_carlo.py"], self.where
+        ) == [*lint["argv"], "src/investment/monte_carlo.py"]
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["uv", "run", "-C", "investment", "ruff", "check"],
+            ["uv", "run", "-C=investment", "ruff", "check"],
+            ["uv", "run", "--directory", "./investment", "ruff", "check"],
+        ],
+    )
+    def test_every_form_of_the_directory_option_resolves_the_same_way(self, argv: "list[str]") -> None:
+        lint = {**self.directory_lint(), "argv": argv}
+        assert gates._command_argv(
+            lint, "changed", [], ["investment/src/investment/monte_carlo.py"], self.where
+        ) == [*argv, "src/investment/monte_carlo.py"]
+
+    def test_a_pytest_argument_named_directory_after_the_separator_is_not_the_command_directory(self) -> None:
+        command = self.pytest_command(["pytest", "--", "--directory", "elsewhere"])
+        assert gates._command_argv(command, "changed", ["tests/a.py"], [], self.where) == [
+            "pytest", COVERAGE_OFF, f"--junitxml={self.where}/junit.xml", "--", "--directory", "elsewhere",
+            "tests/a.py",
+        ]  # fmt: skip
+
+    def test_a_tests_command_in_a_directory_inserts_before_the_separator_and_appends_after_it(self) -> None:
+        command = self.pytest_command(["pytest", "--directory", "investment", "--", "-k"])
+        assert gates._command_argv(
+            command, "changed", ["investment/tests/test_a.py", "investment/-odd/test_b.py"], [], self.where
+        ) == [
+            "pytest", "--directory", "investment", COVERAGE_OFF, f"--junitxml={self.where}/junit.xml",
+            "--", "-k", "tests/test_a.py", "./-odd/test_b.py",
+        ]  # fmt: skip
+
+    def test_a_directory_named_after_the_separator_is_not_the_command_directory(self, tmp_path: Path) -> None:
+        repo = make_repo(tmp_path, {"member/a.py": "x = 1\n"})
+        assert gates._command_directory(repo, ["pytest", "--", "--directory", "elsewhere"]) == repo
+        assert gates._command_directory(repo, ["uv", "run", "--directory", "member", "pytest"]) == repo / "member"
+
+    @pytest.mark.parametrize("directory", ["/tmp/elsewhere", "../up", ".", "..", ""])
+    def test_a_present_but_unresolved_directory_option_appends_nothing(self, directory: str) -> None:
+        lint = {**self.directory_lint(), "argv": ["uv", "run", "--directory", directory, "ruff", "check"]}
+        assert gates._directory_paths(lint, ["investment/a.py", "alpha.py"]) == []
+        assert gates._command_scope(lint, "changed", [], ["investment/a.py"]) == "full"
+        assert gates._command_argv(lint, "changed", [], ["investment/a.py"], self.where) == lint["argv"]
+
+    def test_no_directory_option_still_passes_the_paths_unchanged(self) -> None:
+        assert gates._directory_paths({"argv": ["ruff", "check"]}, ["a.py"]) == ["a.py"]
+
 
 # --- this repository's own configuration -----------------------------------------------------------------------
 
