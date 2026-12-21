@@ -3110,23 +3110,21 @@ def _path_argument(path: str) -> str:
     return f"./{path}" if path.startswith("-") else path
 
 
-def _directory(argv: list[str]) -> "str | None":
-    """The value of the first `--directory` option, in either its `--directory <dir>` or `--directory=<dir>` form."""
-    for index, token in enumerate(argv):
-        if token == "--directory":
-            return argv[index + 1] if index + 1 < len(argv) else None
-        if token.startswith("--directory="):
-            return token.split("=", 1)[1]
-    return None
-
-
 def _directory_paths(command: dict[str, Any], paths: list[str]) -> list[str]:
-    """`paths` as the command sees them: under its `--directory`, relative to it; a path outside it is dropped."""
-    directory = _directory(command["argv"])
-    if directory is None:
+    """`paths` as the command sees them: under its `--directory`/`-C`, relative to it; a path outside it is dropped.
+
+    `coverage_prefix` is the one resolver for the directory, so every form and spelling it accepts (including
+    `-C`, quotes, a leading `./` and a trailing slash) means the same here as it does for the coverage keys. Only
+    the argv before the `--` separator is read: an option after it belongs to the tool, not to the command.
+    """
+    argv = command["argv"]
+    if "--" in argv:
+        argv = argv[: argv.index("--")]
+    prefix = coverage_prefix(argv)
+    if not prefix:
         return paths
-    prefix = f"{directory.rstrip('/')}/"
-    return [path[len(prefix) :] for path in paths if path.startswith(prefix)]
+    under = f"{prefix}/"
+    return [path[len(under) :] for path in paths if path.startswith(under)]
 
 
 def _command_scope(command: dict[str, Any], scope: str, selected: list[str], changed_py: list[str]) -> str:

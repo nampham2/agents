@@ -440,6 +440,36 @@ class TestCommandArgv:
             lint, "changed", [], ["investment/src/investment/monte_carlo.py"], self.where
         ) == [*lint["argv"], "src/investment/monte_carlo.py"]
 
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["uv", "run", "-C", "investment", "ruff", "check"],
+            ["uv", "run", "-C=investment", "ruff", "check"],
+            ["uv", "run", "--directory", "./investment", "ruff", "check"],
+        ],
+    )
+    def test_every_form_of_the_directory_option_resolves_the_same_way(self, argv: "list[str]") -> None:
+        lint = {**self.directory_lint(), "argv": argv}
+        assert gates._command_argv(
+            lint, "changed", [], ["investment/src/investment/monte_carlo.py"], self.where
+        ) == [*argv, "src/investment/monte_carlo.py"]
+
+    def test_a_pytest_argument_named_directory_after_the_separator_is_not_the_command_directory(self) -> None:
+        command = self.pytest_command(["pytest", "--", "--directory", "elsewhere"])
+        assert gates._command_argv(command, "changed", ["tests/a.py"], [], self.where) == [
+            "pytest", COVERAGE_OFF, f"--junitxml={self.where}/junit.xml", "--", "--directory", "elsewhere",
+            "tests/a.py",
+        ]  # fmt: skip
+
+    def test_a_tests_command_in_a_directory_inserts_before_the_separator_and_appends_after_it(self) -> None:
+        command = self.pytest_command(["pytest", "--directory", "investment", "--", "-k"])
+        assert gates._command_argv(
+            command, "changed", ["investment/tests/test_a.py", "investment/-odd/test_b.py"], [], self.where
+        ) == [
+            "pytest", "--directory", "investment", COVERAGE_OFF, f"--junitxml={self.where}/junit.xml",
+            "--", "-k", "tests/test_a.py", "./-odd/test_b.py",
+        ]  # fmt: skip
+
 
 # --- this repository's own configuration -----------------------------------------------------------------------
 
