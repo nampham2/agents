@@ -3524,7 +3524,7 @@ GATE_BASE_COMMIT = re.compile(r"[0-9a-f]{40}")
 GATE_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
-GATE_COMMAND_FIELDS = {"id", "kind", "argv", "scope", "accepts_paths", "tests_dir"}
+GATE_COMMAND_FIELDS = {"id", "kind", "argv", "scope", "accepts_paths", "tests_dir", "worktree"}
 
 
 def _relative_directory(value: object) -> bool:
@@ -3545,6 +3545,8 @@ def _validate_gate_scope_keys(command: dict[str, Any], label: str, report: Valid
         report.errors.append(f"project: {label}: accepts_paths must be true or false")
     if "tests_dir" in command and not _relative_directory(command["tests_dir"]):
         report.errors.append(f"project: {label}: tests_dir must be a relative directory with no '..' part")
+    if "worktree" in command and not _non_empty_string(command["worktree"]):
+        report.errors.append(f"project: {label}: worktree must be a non-empty name")
 
 
 def _validate_gate_commands(value: object, report: ValidationReport) -> None:
@@ -3604,12 +3606,36 @@ def _validate_gate_records(gates: dict[str, Any], report: ValidationReport) -> N
             report.errors.append("project: gates.base_commit must be 40 lowercase hex digits")
     if approval is not None and "sources" not in gates:
         report.errors.append("project: gates.sources is required once the commands are approved")
-    sources = gates.get("sources", [])
+    _validate_gate_sources(gates.get("sources", []), "project: gates.sources", report)
+    if "worktrees" in gates:
+        worktrees = gates["worktrees"]
+        if not isinstance(worktrees, dict):
+            report.errors.append("project: gates.worktrees must be an object")
+            return
+        for name, item in worktrees.items():
+            label = f"project: gates.worktrees[{name!r}]"
+            if not _non_empty_string(name):
+                report.errors.append(f"{label}: name must be a non-empty string")
+                continue
+            if not isinstance(item, dict):
+                report.errors.append(f"{label} must be an object")
+                continue
+            _missing_fields(item, {"base_commit", "sources"}, label, report)
+            _unexpected_fields(item, {"base_commit", "sources"}, label, report)
+            if "base_commit" in item and not (
+                isinstance(item["base_commit"], str) and GATE_BASE_COMMIT.fullmatch(item["base_commit"])
+            ):
+                report.errors.append(f"{label}: base_commit must be 40 lowercase hex digits")
+            if "sources" in item:
+                _validate_gate_sources(item["sources"], f"{label}.sources", report)
+
+
+def _validate_gate_sources(sources: object, label_prefix: str, report: ValidationReport) -> None:
     if not isinstance(sources, list):
-        report.errors.append("project: gates.sources must be a list")
+        report.errors.append(f"{label_prefix} must be a list")
         return
     for index, source in enumerate(sources):
-        label = f"project: gates.sources[{index}]"
+        label = f"{label_prefix}[{index}]"
         if not isinstance(source, dict):
             report.errors.append(f"{label} must be an object")
             continue

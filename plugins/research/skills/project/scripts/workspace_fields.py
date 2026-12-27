@@ -82,7 +82,7 @@ GATE_KINDS = ("lint", "types", "tests", "format")
 GATE_REQUIRED_KINDS = ("lint", "types", "tests")
 GATE_NO_REPOSITORY = "no-repository"
 GATE_WAIVER_KINDS = (*GATE_KINDS, GATE_NO_REPOSITORY)
-GATES_FIELDS = frozenset({"enabled", "commands", "approval", "waiver", "base_commit", "sources"})
+GATES_FIELDS = frozenset({"enabled", "commands", "approval", "waiver", "base_commit", "sources", "worktrees"})
 GATES_REQUIRED = frozenset({"enabled", "commands", "approval", "waiver"})
 
 # Lightweight mode (policy 7 or later): the keys of the stored opt-in record and of one

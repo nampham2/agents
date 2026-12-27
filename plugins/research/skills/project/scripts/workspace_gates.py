@@ -212,9 +212,17 @@ def _standing_commands(project: Path, state: dict[str, Any], request: dict[str, 
     if request.get("operation") != "approve" or not _is_standing(request) or repo is None:
         return request
     if isinstance(commands, list):
-        candidates = _discovery(repo)["candidates"]
         stored = _stored_commands(state)
-        causes = [_refusal_cause(command, candidates, stored, repo) for command in commands]
+        causes: list[str | None] = []
+        for command in commands:
+            name = command.get("worktree") if isinstance(command, dict) else None
+            owner = _recorded_worktree(state, name) if name else None
+            if name and owner is None:
+                causes.append(None)  # an unknown worktree name is refused by `_approve` with its own message
+                continue
+            candidate_repo = Path(owner["path"]) if owner is not None else repo
+            candidates = _discovery(candidate_repo)["candidates"]
+            causes.append(_refusal_cause(command, candidates, stored, candidate_repo))
         refused = [cause for cause in causes if cause is not None]
         if refused:
             raise WorkspaceError(f"{STANDING_COMMANDS}; refused: {refused[0]}")
@@ -677,6 +685,16 @@ def task_worktree(state: dict[str, Any], task: dict[str, Any], base_commit: str)
             "The missing entry is removed first; then restore it or record another target"
         )
     _refuse_spanning_task(state, task)
+    # A task whose required code outputs resolve to one worktree of a repository that does not hold the
+    # approved base is gated in that worktree; a multi-repository project approves per worktree.
+    span = task_worktree_span(state, task)
+    if (
+        len(span) == 1
+        and isinstance(span[0].get("repository"), str)
+        and not _has_commit(span[0]["repository"], base_commit)
+        and any(_has_commit(entry["repository"], base_commit) for entry in found)
+    ):
+        return Path(span[0]["path"])
     if len(found) < 2:
         return Path(found[0]["path"]) if found else None
     kept = [entry for entry in found if _has_commit(entry["repository"], base_commit)]
@@ -705,6 +723,83 @@ def task_worktree(state: dict[str, Any], task: dict[str, Any], base_commit: str)
         f"gates-ambiguous-worktree: task {task.get('id')} could be gated in any of {paths} "
         "and none has role target; record the worktree that holds the work as the target"
     )
+
+
+def _recorded_worktree(state: dict[str, Any], name: object) -> "dict[str, Any] | None":
+    """The live recorded worktree entry named `name` with a directory on disk, or None."""
+    if not isinstance(name, str) or not name:
+        return None
+    entries = state.get("worktrees")
+    for entry in entries if isinstance(entries, list) else []:
+        if (
+            isinstance(entry, dict)
+            and entry.get("name") == name
+            and entry.get("kind") != "none"
+            and entry.get("status") != "removed"
+            and isinstance(entry.get("path"), str)
+            and Path(entry["path"]).is_dir()
+        ):
+            return entry
+    return None
+
+
+def _task_repo_entry(state: dict[str, Any], repo: Path) -> "dict[str, Any] | None":
+    entries = state.get("worktrees")
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("path"), str) and Path(entry["path"]) == repo:
+            return entry
+    return None
+
+
+def _worktree_gate_context(
+    state: dict[str, Any], gates: dict[str, Any], repo: Path
+) -> "tuple[list[dict[str, Any]], str | None, list[dict[str, Any]], Path, str | None]":
+    """(commands, base_commit, sources, hashed repository, problem) for the task's worktree.
+
+    A worktree of the target repository (or of a project with no target worktree) uses the unbound
+    approval. An additional worktree of another repository uses the commands bound to its name and the
+    base commit and sources recorded under `gates.worktrees[name]`; with none it cannot be gated.
+    """
+    entry = _task_repo_entry(state, repo)
+    hashed = target_repository(state) or repo
+    if entry is None or not isinstance(entry.get("repository"), str) or _has_commit(
+        entry["repository"], gates.get("base_commit") or ""
+    ):
+        # A worktree of the approved base's repository (the target, or a clone sharing its base) uses the
+        # unbound approval; an additional repository worktree without that base needs its own.
+        missing = missing_kinds(gates["commands"], gates["waiver"])
+        if missing:
+            return gates["commands"], gates.get("base_commit"), gates.get("sources", []), hashed, (
+                f"gates-not-approved: no approved command or waiver for kind(s) {', '.join(missing)}; approve a "
+                "command of each kind, or waive the kind with the user's words"
+            )
+        return gates["commands"], gates.get("base_commit"), gates.get("sources", []), hashed, None
+    name = entry.get("name")
+    if not isinstance(name, str) or not name:
+        return [], None, [], repo, (
+            f"gates-not-approved: worktree {repo} is an additional repository worktree with no name; "
+            "record a name on it and approve commands bound to that worktree"
+        )
+    bound = [command for command in gates["commands"] if command.get("worktree") == name]
+    record = (gates.get("worktrees") or {}).get(name)
+    if not isinstance(record, dict) or not record.get("base_commit"):
+        return [], None, [], repo, (
+            f"gates-not-approved: no approved command or waiver for worktree {name}; approve commands "
+            f"bound to that worktree (worktree {name!r}) and the user's words"
+        )
+    missing = missing_kinds(bound, gates.get("waiver"))
+    if missing:
+        return [], None, [], repo, (
+            f"gates-not-approved: worktree {name} has no approved command or waiver for kind(s) "
+            f"{', '.join(missing)}; approve a command of each kind bound to that worktree, or waive the kind"
+        )
+    return bound, record["base_commit"], record.get("sources", []), repo, None
+
+
+def _effective_gates(state: dict[str, Any], gates: dict[str, Any], repo: Path) -> dict[str, Any]:
+    """`gates` narrowed to the task's worktree, with that worktree's base commit and sources."""
+    commands, base_commit, sources, _, _ = _worktree_gate_context(state, gates, repo)
+    return {**gates, "commands": commands, "base_commit": base_commit, "sources": sources}
 
 
 def _need_repository(state: dict[str, Any]) -> Path:
@@ -1078,6 +1173,24 @@ def gates_change(
     return {"gates": new}, body, outcome
 
 
+def _bound_worktree_records(state: dict[str, Any], commands: "list[dict[str, Any]]") -> dict[str, Any]:
+    """The base commit and discovered sources of every worktree a command in `commands` is bound to."""
+    bound = sorted(
+        {item["worktree"] for item in commands if isinstance(item.get("worktree"), str) and item["worktree"]}
+    )
+    records: dict[str, Any] = {}
+    for name in bound:
+        entry = _recorded_worktree(state, name)
+        if entry is None:
+            raise WorkspaceError(
+                f"gates-unknown-worktree: no recorded worktree is named {name!r}; record the worktree with "
+                "that name or bind the command to the target worktree"
+            )
+        path = Path(entry["path"])
+        records[name] = {"base_commit": current_head(path), "sources": _discovery(path)["sources"]}
+    return records
+
+
 def _approve(
     state: dict[str, Any], request: dict[str, Any], new: dict[str, Any], confirmation: dict[str, str]
 ) -> dict[str, Any]:
@@ -1089,6 +1202,7 @@ def _approve(
     merged = {item["id"]: item for item in new["commands"]}
     for command in commands:
         merged[command["id"]] = command
+    records = _bound_worktree_records(state, commands)
     found = _discovery(repo)
     new.update(
         enabled=True,
@@ -1097,10 +1211,13 @@ def _approve(
         base_commit=new.get("base_commit") or head,
         approval={"source": confirmation["source"], "response": confirmation["response"], "approved_at": now_iso()},
     )
+    if records:
+        new["worktrees"] = {**(new.get("worktrees") or {}), **records}
     return {
         "commands": [item["id"] for item in new["commands"]],
         "base_commit": new["base_commit"],
         "sources": [item["path"] for item in found["sources"]],
+        "worktrees": sorted((new.get("worktrees") or {})),
         "summary": "commands: "
         + ", ".join(f"{item['id']} ({item['kind']}): {shlex.join(item['argv'])}" for item in commands),
     }
@@ -1151,10 +1268,13 @@ def _approve_with_removal(
     for command in commands:
         merged[command["id"]] = command
     _refuse_new_gaps(new["commands"], list(merged.values()), _waiver_of(new))
+    records = _bound_worktree_records(state, commands) if commands else {}
     if commands:
         repo = _need_repository(state)
         head = current_head(repo)
         new.update(sources=_discovery(repo)["sources"], base_commit=new.get("base_commit") or head)
+    if records:
+        new["worktrees"] = {**(new.get("worktrees") or {}), **records}
     new.update(
         enabled=True,
         commands=list(merged.values()),
@@ -2519,23 +2639,19 @@ def _setup_problems(
             "gates-not-approved: no approved gate commands; record them with `workflow <project-dir> gates` "
             "(operation approve, or waive) and the user's words"
         ], None
-    missing = missing_kinds(gates["commands"], gates["waiver"])
-    if missing:
-        return [
-            f"gates-not-approved: no approved command or waiver for kind(s) {', '.join(missing)}; approve a "
-            "command of each kind, or waive the kind with the user's words"
-        ], None
     try:
         repo = task_worktree(state, task, gates["base_commit"])
     except WorkspaceError as error:
         return [str(error)], None
     if repo is None:
         return ["gates-no-repository: this project records no target repository to run the gates in"], None
+    _, _, sources, hashed_in, problem = _worktree_gate_context(state, gates, repo)
+    if problem:
+        return [problem], None
     subdirectory = _toplevel_problem(repo)
     if subdirectory:
         return [subdirectory], None
-    hashed_in = target_repository(state) or repo
-    for source in gates.get("sources", []):
+    for source in sources:
         try:
             current = _file_sha256(hashed_in / source["path"])
         except OSError:
@@ -3595,7 +3711,7 @@ def gates_run(project_dir: Path, request: dict[str, Any], *, lock_timeout: float
     assert repo is not None  # no problem means a worktree was chosen
     (project / ".operations").mkdir(exist_ok=True)
     with DirectoryLock(project / ".operations" / f"gates-{task_id.lower()}.lock", timeout=lock_timeout):
-        return _run_locked(project, state, gates, task_id, repo, scope)
+        return _run_locked(project, state, _effective_gates(state, gates, repo), task_id, repo, scope)
 
 
 # --- the finish check -------------------------------------------------------------------------------------------
@@ -3757,7 +3873,8 @@ def gate_findings(project_dir: Path, state: dict[str, Any], task: dict[str, Any]
     assert repo is not None  # no problem means a worktree was chosen
     try:
         project = project_dir.resolve()
-        return _run_problems(project, task["id"], gates, repo) or _scope_problems(project, state, task)
+        effective = _effective_gates(state, gates, repo)
+        return _run_problems(project, task["id"], effective, repo) or _scope_problems(project, state, task)
     except WorkspaceError as error:
         return [f"gates-stale: the tree cannot be read ({error}); {REMEDY}"]
 
@@ -3886,7 +4003,8 @@ def _has_full_run(project: Path, state: dict[str, Any], gates: dict[str, Any], t
     if repo is None:
         only_missing_repository = len(problems) == 1 and problems[0].startswith("gates-no-repository:")
         return only_missing_repository and _recorded_full_run(project, task["id"], gates)
-    if problems or _run_problems(project, task["id"], gates, repo):
+    effective = _effective_gates(state, gates, repo)
+    if _run_problems(project, task["id"], effective, repo):
         return False
     record, _ = _record_of(project, task["id"])
     return record is not None and record_scope(record) == "full"
