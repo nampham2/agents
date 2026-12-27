@@ -1233,8 +1233,38 @@ def fix_commit_errors(
     )
 
 
+def _base_merged_trees(
+    entry: "dict[str, Any]", merged: str, repository: Path
+) -> "tuple[list[str], str | None, str | None, str | None]":
+    """Resolve `base_commit` and read both tree ids; any Git failure is an error, never a pass."""
+    try:
+        base = checked_commit(entry["repository"], entry.get("base_commit"))
+        base_tree = _query(repository, "rev-parse", f"{base}^{{tree}}")
+        merged_tree = _query(repository, "rev-parse", f"{merged}^{{tree}}")
+    except WorkspaceError as error:
+        return [f"{DIFF_GATE}: {error}"], None, None, None
+    if base_tree is None or merged_tree is None:
+        return [
+            f"{DIFF_GATE}: git could not read the tree ids of base_commit {base[:12]} and merged_head {merged[:12]}"
+        ], None, None, None
+    return [], base, base_tree, merged_tree
+
+
+def _empty_diff_error(
+    base: "str | None", merged: str, base_tree: "str | None", merged_tree: "str | None"
+) -> "list[str]":
+    """The empty-PR-diff error when both tree ids were read and are equal; empty otherwise."""
+    if base is None or base_tree is None or merged_tree is None or base_tree != merged_tree:
+        return []
+    return [
+        f"{DIFF_GATE}: merged PR diff is empty: base_commit {base[:12]} and merged_head {merged[:12]} "
+        f"share tree {base_tree[:12]}"
+    ]
+
+
 def _merge_gate_errors(
-    project: Path, entry: "dict[str, Any]", request: "dict[str, Any]", repository: Path, ref: str
+    project: Path, state: "dict[str, Any]", entry: "dict[str, Any]", request: "dict[str, Any]",
+    repository: Path, ref: str,
 ) -> "list[str]":
     if request.get("merged_head") is None:
         return [f"{DIFF_GATE}: a merged record needs merged_head, the head that was merged"]
@@ -1242,6 +1272,12 @@ def _merge_gate_errors(
         merged = checked_commit(entry["repository"], request["merged_head"])
     except WorkspaceError as error:
         return [f"{DIFF_GATE}: {error}"]
+    base = base_tree = merged_tree = None
+    failures: "list[str]" = []
+    if has_code_task(state):
+        failures, base, base_tree, merged_tree = _base_merged_trees(entry, merged, repository)
+        if failures:
+            return failures
     branch_head = _query(repository, "rev-parse", ref)
     # The merged head may be ahead of the local branch (a suggestion committed on the host), so a
     # descendant of the branch head is accepted; it still needs a round of its own below.
@@ -1250,8 +1286,12 @@ def _merge_gate_errors(
             f"{DIFF_GATE}: merged_head {merged[:12]} is not the head of branch {entry['branch']} ({branch_head[:12]})"
         ]
     if request.get("fix_commits") is not None:
-        return fix_commit_errors(project, entry, repository, merged, request["fix_commits"])
-    return _fix_hint(project, entry, merged, round_errors(project, "diff", entry["path"], merged))
+        errors = fix_commit_errors(project, entry, repository, merged, request["fix_commits"])
+    else:
+        errors = _fix_hint(project, entry, merged, round_errors(project, "diff", entry["path"], merged))
+    if errors:
+        return errors
+    return _empty_diff_error(base, merged, base_tree, merged_tree)
 
 
 def delivery_gate_errors(
@@ -1279,7 +1319,7 @@ def delivery_gate_errors(
     if event == "closure":
         return _closure_gate_errors(project, entry, rules, repository, ref)
     if event == "merge":
-        return _merge_gate_errors(project, entry, request, repository, ref)
+        return _merge_gate_errors(project, state, entry, request, repository, ref)
     try:
         head = diff_version(entry)
     except WorkspaceError as error:
