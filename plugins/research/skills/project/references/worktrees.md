@@ -1,6 +1,6 @@
 # Repository worktrees
 
-Every repository a project writes gets a git worktree, recorded in `project.json` before
+Every repository a project writes gets a worktree, recorded in `project.json` before
 the first write; some targets need a draft merge request (MR).
 Git and host commands run only after the user confirms them.
 
@@ -15,15 +15,15 @@ words and a reason, listing obligations gained and dropped. Ask the user which t
 | --- | --- | --- |
 | `research` | refused: it writes nothing to the target; no worktree warning | keep/remove decision |
 | `local` | record the worktree (steps 1-4); no MR: skip 5 and 6 | keep/remove decision |
-| `pr` | draft MR or `no_remote` exemption (not for the first target task) | keep/remove decision and a diff round at closure (a recorded merge excuses it); no merge or release |
-| `merged` | draft MR or `no_remote` exemption (not for the first target task) | merge record or decision, and the diff round at the merge |
+| `pr` | draft MR or `no_remote` exemption | keep/remove decision and a diff round at closure (a recorded merge excuses it); no merge or release |
+| `merged` | draft MR or `no_remote` exemption | merge record or decision, and the diff round at the merge |
 | `release` | as `merged` | as `merged`, plus a release record or version exemption and the diff round at the release |
 
 The diff round opens on a recorded repository worktree, owed even with no code task.
 
 A pre-0.38.0 project keeps `policy_version` 0 (none) or 1 (what `release`
 owes, plus the diff round for a `no_remote` or `local_only` worktree). `research-project
-migrate-policy <project-dir> --to 2 --target <target>` previews it and writes nothing;
+migrate-policy <project-dir> --to 2 --target <target>` previews without writing;
 `--apply --expected-revision N --confirm "<user's words>"` applies it, keeping existing records.
 
 ## Before the first write
@@ -51,31 +51,32 @@ reply did not cover a step.
    `workflow <project-dir> worktree -` stores the head as `base_commit` and repoints
    `working_directory`; use absolute paths. Repeat with `"role":"additional"` per further
    repository (no repoint), where `"name":"<slug>"` roots its outputs; only that role
-   takes one. `"kind":"existing"` records a target already a linked worktree; `"kind":"none"`
-   records a non-repository target.
+   takes one. `"kind":"existing"` records a target already a linked worktree; `"kind":"none"` a
+   non-repository target.
    The first target task starts between steps 4 and 5: one commit may precede the
    MR; a second waits for step 6.
 5. After the first real commit: `git push -u origin <branch>`, then `gh pr create
    --draft` (GitHub) or `glab mr create --draft` (GitLab). Read the host from `git remote get-url
    origin`; if unknown or logged out, stop and ask. List the branch's MRs before retrying.
 6. Record the MR with `"operation":"pull_request"`, `host` (`github` or `gitlab`), `url` and
-   `number`. A repository with no remote records `"exempt":"no_remote"`. A project never
-   pushed uses target `local`, which needs no MR; only policy 0 and 1 projects record
+   `number`. A repository with no remote records `"exempt":"no_remote"`. A never-pushed
+   project uses target `local`, needing no MR; only policy 0 and 1 projects record
    `"exempt":"local_only"` (with the user's words), and a legacy `local_only` entry stays valid;
    replaces_exemption replaces it. Non-repository targets need neither.
 7. Record an alpha line only for a test or experiment build, and the version decision before
    closing ([versioning.md](versioning.md)).
 
 Delivery order: release, merge on the host, record the merge, close/remove. Removal is refused
-while either is unrecorded. A code task's merge record is refused when `base_commit` and
-`merged_head` share a tree (an empty PR diff); closure is refused when the branch head is a strict
-descendant of `merged_head`.
+while either is unrecorded. A gated merge record (targets `merged`/`release`, or policy 1) of a
+project with a code task refuses equal `base_commit`/`merged_head` tree ids, or an
+unreadable `base_commit` or tree id. Closure refuses a branch head moved past the merge (neither
+`merged_head` nor an ancestor); `finalize` and validation enforce it.
 
 Every record takes `path` and a quoted `confirmation`; `workflow <project-dir> worktree --schema`
 prints the keys.
 
 For targets `pr`, `merged` and `release` (and policy 1), `task start` refuses a `target`-output task
-until step 6, except the first one. Target `research` always refuses it; target `local`
+until step 6, except the first. Target `research` always refuses it; `local`
 needs no step 6. A write under a recorded name owes no MR: it is not the delivery target.
 
 ## Never

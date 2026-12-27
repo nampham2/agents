@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -182,6 +183,37 @@ def test_a_branch_moved_after_the_merge_refuses_closure(tmp_path: Path) -> None:
     assert load_state(project)["status"] != "DONE"
 
 
+def test_a_branch_amended_after_the_merge_refuses_closure(tmp_path: Path) -> None:
+    project, linked = finished_worktree(tmp_path)
+    merged_head = commit_file(linked, "merged.txt")
+    merge(project, linked, merged_head)
+    (linked / "merged.txt").write_text("amended\n", encoding="utf-8")
+    git(linked, "add", "-A")
+    git(linked, "commit", "-q", "--amend", "--no-edit")
+    amended = git(linked, "rev-parse", "HEAD")
+    assert amended != merged_head
+    assert git(linked, "merge-base", merged_head, amended) not in (merged_head, amended)
+    close(project, linked, "keep")
+    with pytest.raises(
+        WorkspaceError,
+        match=rf"moved after the recorded merge: head {amended[:12]} is neither merged_head "
+        rf"{merged_head[:12]} nor an ancestor of it",
+    ):
+        finalize(project)
+    assert load_state(project)["status"] != "DONE"
+
+
+def test_a_gone_branch_with_a_merge_record_closes_cleanly(tmp_path: Path) -> None:
+    project, linked = finished_worktree(tmp_path)
+    merged_head = commit_file(linked, "merged.txt")
+    merge(project, linked, merged_head)
+    repository = Path(load_state(project)["worktrees"][0]["repository"])
+    git(linked, "checkout", "-q", "--detach")
+    git(repository, "branch", "-D", BRANCH)
+    assert git(repository, "branch", "--list", BRANCH) == ""
+    assert workspace_delivery.closure_findings(load_state(project)) == []
+
+
 def test_a_merged_head_equal_to_the_branch_head_is_accepted(tmp_path: Path) -> None:
     project, linked = finished_worktree(tmp_path)
     merged_head = commit_file(linked, "merged.txt")
@@ -213,6 +245,24 @@ def test_a_gone_branch_keeps_its_own_error(gated: None, tmp_path: Path) -> None:
     ]
 
 
+def test_a_fix_commits_merge_with_an_empty_pr_diff_is_refused(
+    gated: None, delivered: tuple[Path, Path, Path]
+) -> None:
+    project, linked, repository = delivered
+    base = load_state(project)["worktrees"][0]["base_commit"]
+    reviewed = commit_file(linked, "change.txt")
+    passed_diff_round(project, linked, reviewed)
+    git(linked, "rm", "-q", "change.txt")
+    git(linked, "commit", "-q", "-m", "revert")
+    head = git(linked, "rev-parse", "HEAD")
+    assert head not in (base, reviewed)
+    assert git(repository, "rev-parse", f"{base}^{{tree}}") == git(repository, "rev-parse", f"{head}^{{tree}}")
+    with pytest.raises(WorkspaceError, match=rf"{GATE} merged PR diff is empty"):
+        op(project, linked, "merge", merge_state="merged", method="squash", evidence="abc123",
+           merged_head=head, fix_commits=[head])
+    assert "merge" not in load_state(project)["worktrees"][0]
+
+
 def test_a_git_failure_at_closure_adds_no_moved_head_finding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -229,4 +279,22 @@ def test_a_git_failure_at_closure_adds_no_moved_head_finding(
         raise OSError("no git")
 
     monkeypatch.setattr(workspace_delivery, "_git", unavailable)
+    assert workspace_delivery.closure_findings(state) == []
+
+
+def test_a_git_timeout_at_closure_adds_no_moved_head_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, linked = finished_worktree(tmp_path)
+    merged_head = commit_file(linked, "merged.txt")
+    merge(project, linked, merged_head)
+    moved = commit_file(linked, "after.txt")
+    assert moved != merged_head
+    state = load_state(project)
+    assert any("moved after the recorded merge" in f for f in workspace_delivery.closure_findings(state))
+
+    def slow(*arguments: object) -> None:
+        raise subprocess.TimeoutExpired("git", 5)
+
+    monkeypatch.setattr(workspace_delivery, "_git", slow)
     assert workspace_delivery.closure_findings(state) == []

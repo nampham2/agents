@@ -896,7 +896,7 @@ def removal_findings(entry: dict[str, Any], *, rules: DeliveryRules) -> list[str
 
 
 def _moved_head_findings(item: dict[str, Any]) -> list[str]:
-    """Refuse closure when the branch head is a strict descendant of the recorded `merged_head`.
+    """Refuse closure when the branch head is neither the recorded `merged_head` nor an ancestor of it.
 
     A missing branch keeps the existing gone-branch behaviour; a `merged_head` ahead of the local
     branch head, or equal to it, stays accepted.
@@ -911,14 +911,14 @@ def _moved_head_findings(item: dict[str, Any]) -> list[str]:
         head = _git(Path(repository), "rev-parse", f"refs/heads/{branch}")
         if head is None or head == merged_head:
             return []
-        ancestor = _git(Path(repository), "merge-base", "--is-ancestor", merged_head, head)
+        ancestor = _git(Path(repository), "merge-base", "--is-ancestor", head, merged_head)
     except (OSError, subprocess.TimeoutExpired):
         return []
-    if ancestor is None:
+    if ancestor is not None:
         return []
     return [
         f"worktree {item['path']} branch {branch} moved after the recorded merge: head {head[:12]} "
-        f"is a strict descendant of merged_head {merged_head[:12]}"
+        f"is neither merged_head {merged_head[:12]} nor an ancestor of it"
     ]
 
 

@@ -8,7 +8,7 @@ request or GitLab merge request.
 1. Read every unresolved thread, human and bot, on each recorded MR. GitHub: `gh api
    graphql` with `reviewThreads` and `gh pr view --comments`. GitLab: `glab mr view --comments`.
 2. Fix or answer each thread. Commit and push fixes only as the user approved; post
-   replies and resolve threads under that confirmation's approval.
+   replies and resolve threads under that approval.
 3. Save one finding listing each thread and outcome. Sweep again before the next ask.
 4. If a thread cannot be read, mark the sweep `UNVERIFIED` with its re-check command. Do not ask
    or deploy; say so.
@@ -16,7 +16,7 @@ request or GitLab merge request.
 ## Release and merge
 
 Target `merged` or `release` (and policy 1) closes in this order: release, merge on the host,
-record the merge, close/remove. Other targets follow the table in worktrees.md.
+record the merge, close/remove. Other targets follow worktrees.md's table.
 
 1. Sweep the threads.
 2. Commit the plain release version `X.Y.Z` into each version file, push, then run the diff
@@ -60,8 +60,8 @@ An alpha version never merges to main.
    remove <path>` first (`git branch -d <branch>` only if asked). Order: delivery records, the
    user's words, git worktree remove, this record; a missing directory is tolerated. A kept entry
    can be decided again with the `spec` token; removal is final.
-4. `finalize` refuses an undecided or dirty worktree, or a branch moved past `merged_head`. Without
-   Git, mark the worktree `UNVERIFIED`.
+4. `finalize` refuses an undecided or dirty worktree; closure refuses a branch head moved past
+   `merged_head`; finalize and validation enforce it. Without Git, mark the worktree `UNVERIFIED`.
 5. If a project is cancelled with an open MR, ask whether to close it.
 
 ## Commit the project
