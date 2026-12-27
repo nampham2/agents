@@ -895,6 +895,33 @@ def removal_findings(entry: dict[str, Any], *, rules: DeliveryRules) -> list[str
     return findings
 
 
+def _moved_head_findings(item: dict[str, Any]) -> list[str]:
+    """Refuse closure when the branch head is neither the recorded `merged_head` nor an ancestor of it.
+
+    A missing branch keeps the existing gone-branch behaviour; a `merged_head` ahead of the local
+    branch head, or equal to it, stays accepted.
+    """
+    merge = item.get("merge")
+    merged_head = merge.get("merged_head") if isinstance(merge, dict) else None
+    repository, branch = item.get("repository"), item.get("branch")
+    if not (isinstance(merged_head, str) and merged_head and isinstance(repository, str) and repository
+            and isinstance(branch, str) and branch):
+        return []
+    try:
+        head = _git(Path(repository), "rev-parse", f"refs/heads/{branch}")
+        if head is None or head == merged_head:
+            return []
+        ancestor = _git(Path(repository), "merge-base", "--is-ancestor", head, merged_head)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if ancestor is not None:
+        return []
+    return [
+        f"worktree {item['path']} branch {branch} moved after the recorded merge: head {head[:12]} "
+        f"is neither merged_head {merged_head[:12]} nor an ancestor of it"
+    ]
+
+
 def closure_findings(state: dict[str, Any]) -> list[str]:
     """What stops closure: every repository worktree needs the delivery records its target demands."""
     rules = delivery_rules(state)
@@ -921,6 +948,7 @@ def closure_findings(state: dict[str, Any]) -> list[str]:
                 "plain version, or ask the user for an exemption and record operation alpha with exempt true, "
                 "a reason and their words"
             )
+        findings.extend(_moved_head_findings(item))
     return findings
 
 

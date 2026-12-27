@@ -302,49 +302,47 @@ instead of embedding them.
 ## Recorded worktrees
 
 `worktrees` (v3 and v4, optional) lists one entry per repository the project works in, written only
-by `workflow <project-dir> worktree`, which reads Git before recording. `kind` is `created` (the
-agent ran `git worktree add` after the user confirmed path and branch), `existing` (the target
-already was a linked worktree) or `none` (the target is not a repository; `repository`, `branch`
-and `base_commit` are null). `role` is `target` for the one entry that owns `working_directory` or
-`additional` for further repositories. `name` (optional) makes the entry a reference root: an
-output or evidence reference whose `root` is that name resolves against the entry's `path`. It is
-lowercase letters, digits and hyphens, at most 64 characters, unique across the entries, never one
-of `workspace`, `workspace_root`, `target` or `external`, and refused on a `kind: none` entry,
-which has no repository and so could never be a code root, or on the `target` entry, whose
-repository the built-in `target` word already names. It is given when the worktree is
-recorded and never changes; a second record of the same path is refused first. `status` moves from
-`active` to `kept` or `removed` through a `close` operation whose `closure` object stores `decision`
-(`keep`, `accept_dirty`, `remove`), the `dirty` status lines observed at that moment, `observed_at`,
-and the user's quoted `source` and `response`. A `keep` decision requires an empty snapshot. While a
-`target` worktree stands, `working_directory` equals its `path` or a subdirectory of it; once
-removed it falls back to `repository`. `finalize` refuses an `active` repository worktree or a
-kept-clean one that is dirty again; a missing directory warns. A `working_directory` below the
-repository records as the same subdirectory of `path`, which must exist there. Removal restores it
-under `repository` when present. Gates pick the worktree by changes, then role.
+by `workflow <project-dir> worktree`, which reads Git first. `kind` is `created` (the agent ran
+`git worktree add` after the user confirmed path and branch), `existing` (already a linked
+worktree) or `none` (not a repository; `repository`, `branch` and `base_commit` are null). `role`
+is `target` for the one entry that owns `working_directory` or `additional` for further
+repositories. `name` (optional) makes the entry a reference root: an output or evidence reference
+whose `root` is that name resolves against the entry's `path`. It is lowercase letters, digits and
+hyphens, at most 64 characters, unique across entries, never `workspace`, `workspace_root`,
+`target` or `external`, and refused on a `kind: none` entry (no repository) or the `target` entry
+(the built-in `target` word already names its repository). It is fixed when recorded; a second
+record of the same path is refused first. `status` moves from `active` to `kept` or `removed`
+through a `close` operation whose `closure` object stores `decision` (`keep`, `accept_dirty`,
+`remove`), the `dirty` status lines observed at that moment, `observed_at`, and the user's quoted
+`source` and `response`. A `keep` decision requires an empty snapshot. While a `target` worktree
+stands, `working_directory` equals its `path` or a subdirectory of it; once removed it falls back
+to `repository`. `finalize` refuses an `active` repository worktree or a kept-clean one that is
+dirty again; a missing directory warns. A `working_directory` below the repository records as the
+same subdirectory of `path`, which must exist. Removal restores it under `repository` when
+present. Gates pick the worktree by changes, then role.
 
 Delivery records are optional fields of an entry, written only by the `pull_request`, `alpha`,
 `release` and `merge` operations of `workflow <project-dir> worktree`:
 
-- `pull_request`: `host` (`github` or `gitlab`), `url`, `number`, `recorded_at`. The URL host equals
-  the host of the `origin` remote. `pr_exemption` (`reason` `no_remote` or `local_only`, `source`,
-  `response`) replaces it: `no_remote` for a repository with no remote, `local_only` for a project
-  that is never pushed (recorded only at policy 0 and 1; policy 2 uses target `local`, and an
-  existing `local_only` entry stays valid). A local entry needs neither a `pull_request` nor a
-  `pr_exemption`.
+- `pull_request`: `host` (`github` or `gitlab`), `url`, `number`, `recorded_at`; the URL host equals
+  the `origin` remote's. `pr_exemption` (`reason` `no_remote` or `local_only`, `source`, `response`)
+  replaces it: `no_remote` for a repository with no remote, `local_only` for a project never pushed
+  (policy 0 and 1 only; policy 2 uses target `local`; an existing `local_only` entry stays valid). A
+  local entry needs neither.
 - `version_line`: `files` (`path`, `style` `pep440` or `semver`), `base` (plain `X.Y.Z`), `alpha`,
   `history` (`alpha`, `base`, `recorded_at`, `reason`), `release` (null or `version`, `recorded_at`)
   and `base_moves` (`from`, `to`, `reason`, `recorded_at`). A release on a worktree with no alpha
   record starts a release-only line: `alpha` is null, `history` is empty and `release` is set. While
   the base stays, `alpha` rises. When the base moves, through an `alpha` record or a `release`
   record with `base_moved`, the number restarts at 1; the validator checks that each change of base
-  in `history` restarts at 1 and has a `base_moves` entry. A history item without `base` was
-  recorded before items carried one: such an item only has to rise. Each file holds `X.Y.ZaN`
-  (`pep440`) or `X.Y.Z-alpha.N` (`semver`). `release` equals `base` and no file keeps an alpha
-  spelling. `version_exemption` (`reason`, `source`, `response`; records before 0.30.0 have no
-  `reason`) replaces the line for a repository with no version or a change that needs none. A
-  `release` with `replaces_exemption` true moves it to `version_exemption_replaced` (`reason`,
-  `source`, `response` from the exemption; `replaced_at`, `replaced_source`, `replaced_response`
-  from the release); the entry then holds the release line and no `version_exemption`.
+  in `history` restarts at 1 and has a `base_moves` entry. A history item without `base` predates
+  the field and only has to rise. Each file holds `X.Y.ZaN` (`pep440`) or `X.Y.Z-alpha.N`
+  (`semver`). `release` equals `base` and no file keeps an alpha spelling. `version_exemption`
+  (`reason`, `source`, `response`; records before 0.30.0 have no `reason`) replaces the line for a
+  repository with no version or a change that needs none. A `release` with `replaces_exemption`
+  true moves it to `version_exemption_replaced` (`reason`, `source`, `response` from the
+  exemption; `replaced_at`, `replaced_source`, `replaced_response` from the release); the entry
+  then holds the release line and no `version_exemption`.
 - Occupied base: when a base first appears or moves, the tool reads local Git refs and the
   workspace and refuses a base that is at or below the newest version released on main (version
   files at `origin/HEAD`, `origin/main` or `origin/master`, and version tags), or that another
@@ -353,7 +351,7 @@ Delivery records are optional fields of an entry, written only by the `pull_requ
   record, branch and worktree, reads `0.30.0a3` and `0.30.0-alpha.3` as `0.30.0`, names each
   occupier and suggests the patch above the highest version seen. With no `origin` it skips the
   main and remote sources and says so in `notes`; `notes` also reports origin refs last fetched
-  over a day ago. An `origin` with no default branch ref refuses, because main cannot be read.
+  over a day ago. An `origin` with no default branch ref refuses: main cannot be read.
 - `merge`: `state` (`merged` or `declined`), `method` (`squash`, `merge`, `rebase`; null if
   declined), `evidence`, `source`, `response`, `recorded_at`, and an optional `merged_head` (the
   reviewed branch head: a full lowercase hex commit, 40 or 64 digits, only on a merged record). An
@@ -364,20 +362,24 @@ Delivery records are optional fields of an entry, written only by the `pull_requ
   `pull_request` or a `local_only` `pr_exemption` can hold a merge record under any target. `merged`
   needs the release when a `version_line` exists. A merged record is final. `close` with `remove`
   needs a merged record when a `pull_request` exists, and a merged or declined record when a
-  `local_only` exemption exists.
-- `readiness` result key `merge_requirements`: one object per active repository worktree that
-  awaits a merge, with `worktree` (the path), `release` (`required`, `recorded`), `merged_head`
-  (`format`, `branch_head`) and `diff_round` (`owed`, `errors` from the merge gate).
+  `local_only` exemption exists. A gated merge record (targets `merged`/`release`, or a policy
+  before 2) of a project with a code task refuses equal `base_commit` and `merged_head` tree ids
+  and refuses an unreadable `base_commit` or tree id.
+- `readiness` result key `merge_requirements`: one object per active repository worktree awaiting a
+  merge, with `worktree` (the path), `release` (`required`, `recorded`), `merged_head` (`format`,
+  `branch_head`) and `diff_round` (`owed`, `errors` from the merge gate).
 
 The delivery gates follow `delivery_rules`. At policy 1 (created at or after `DELIVERY_GATES_FROM`)
 and for targets `pr`, `merged` and `release`, `task start` refuses a task with `target` outputs
 while the active target worktree lacks an MR or exemption; an alpha line is optional. Target
-`research` refuses such a task always. `finalize`, `close` and an update to DONE refuse a worktree
-with no MR or exemption (`pr`, `merged`, `release`, policy 1), no merge decision for its MR or
-`local_only` exemption (`merged`, `release`, policy 1), or no release record or version exemption
-(`release`, policy 1). Target `local` and `research` demand only the keep/remove decision. Policy 0
-demands none of these at `finalize` or `close`; removing a worktree that has an MR still needs its
-merged record, at every policy before 2 and under `merged` and `release`.
+`research` always refuses it. `finalize`, `close` and an update to DONE refuse a worktree with no MR
+or exemption (`pr`, `merged`, `release`, policy 1), no merge decision for its MR or `local_only`
+exemption (`merged`, `release`, policy 1), or no release record or version exemption (`release`,
+policy 1). Target `local` and `research` demand only the keep/remove decision. Policy 0 demands
+none of these at `finalize` or `close`; removing a worktree that has an MR still needs its merged
+record, at every policy before 2 and under `merged` and `release`. Closure refuses a recorded
+branch head moved after the recorded merge (neither `merged_head` nor an ancestor of
+`merged_head`).
 
 ## Effects and authorization
 
