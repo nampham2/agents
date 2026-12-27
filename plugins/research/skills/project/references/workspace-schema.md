@@ -362,9 +362,9 @@ Delivery records are optional fields of an entry, written only by the `pull_requ
   `pull_request` or a `local_only` `pr_exemption` can hold a merge record under any target. `merged`
   needs the release when a `version_line` exists. A merged record is final. `close` with `remove`
   needs a merged record when a `pull_request` exists, and a merged or declined record when a
-  `local_only` exemption exists. A gated merge record (targets `merged`/`release`, or a policy 1
-  project) of a project with a code task refuses `base_commit` and `merged_head` with equal tree
-  ids and refuses when `base_commit` or a tree id cannot be read.
+  `local_only` exemption exists. A gated merge record (targets `merged`/`release`, or a policy
+  before 2) of a project with a code task refuses equal `base_commit` and `merged_head` tree ids
+  and refuses an unreadable `base_commit` or tree id.
 - `readiness` result key `merge_requirements`: one object per active repository worktree awaiting a
   merge, with `worktree` (the path), `release` (`required`, `recorded`), `merged_head` (`format`,
   `branch_head`) and `diff_round` (`owed`, `errors` from the merge gate).
@@ -375,10 +375,11 @@ while the active target worktree lacks an MR or exemption; an alpha line is opti
 `research` always refuses it. `finalize`, `close` and an update to DONE refuse a worktree with no MR
 or exemption (`pr`, `merged`, `release`, policy 1), no merge decision for its MR or `local_only`
 exemption (`merged`, `release`, policy 1), or no release record or version exemption (`release`,
-policy 1). Closure refuses a recorded branch head moved after the recorded merge (neither
-`merged_head` nor an ancestor). Target `local` and `research` demand only the keep/remove
-decision. Policy 0 demands none of these at `finalize` or `close`; removing a worktree that has an
-MR still needs its merged record, at every policy before 2 and under `merged` and `release`.
+policy 1). Target `local` and `research` demand only the keep/remove decision. Policy 0 demands
+none of these at `finalize` or `close`; removing a worktree that has an MR still needs its merged
+record, at every policy before 2 and under `merged` and `release`. Closure refuses a recorded
+branch head moved after the recorded merge (neither `merged_head` nor an ancestor of
+`merged_head`).
 
 ## Effects and authorization
 

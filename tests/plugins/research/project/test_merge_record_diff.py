@@ -87,6 +87,14 @@ def refused_merge(project: Path, linked: Path, fragment: str, merged_head: str) 
     assert "merge" not in load_state(project)["worktrees"][0]
 
 
+def targeted(project: Path, target: str) -> None:
+    """Put a policy-0 fixture at policy 2 with `delivery_target` set."""
+    state = load_state(project)
+    state["policy_version"] = 2
+    state["delivery_target"] = target
+    write_state(project, state)
+
+
 def test_a_merge_record_with_an_empty_pr_diff_is_refused(
     gated: None, delivered: tuple[Path, Path, Path]
 ) -> None:
@@ -105,6 +113,32 @@ def test_a_non_empty_pr_diff_passes_the_merge_gate(gated: None, delivered: tuple
     passed_diff_round(project, linked, head)
     merge(project, linked, head)
     assert load_state(project)["worktrees"][0]["merge"]["state"] == "merged"
+
+
+def test_a_pr_target_merge_with_an_empty_pr_diff_is_accepted(
+    gated: None, delivered: tuple[Path, Path, Path]
+) -> None:
+    project, linked, repository = delivered
+    targeted(project, "pr")
+    base = load_state(project)["worktrees"][0]["base_commit"]
+    head = empty_commit(linked)
+    assert head != base
+    assert git(repository, "rev-parse", f"{base}^{{tree}}") == git(repository, "rev-parse", f"{head}^{{tree}}")
+    merge(project, linked, head)
+    assert load_state(project)["worktrees"][0]["merge"]["state"] == "merged"
+
+
+def test_a_release_target_merge_with_an_empty_pr_diff_is_refused(
+    gated: None, delivered: tuple[Path, Path, Path]
+) -> None:
+    project, linked, repository = delivered
+    targeted(project, "release")
+    base = load_state(project)["worktrees"][0]["base_commit"]
+    head = empty_commit(linked)
+    assert head != base
+    assert git(repository, "rev-parse", f"{base}^{{tree}}") == git(repository, "rev-parse", f"{head}^{{tree}}")
+    passed_diff_round(project, linked, head)
+    refused_merge(project, linked, rf"{GATE} merged PR diff is empty", head)
 
 
 def test_an_absent_base_commit_is_refused_never_passing(gated: None, delivered: tuple[Path, Path, Path]) -> None:

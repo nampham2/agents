@@ -1,6 +1,6 @@
 # Merge requests and delivery
 
-Read this before a review ask, test deploy and closure. An MR is a GitHub pull
+Read before a review ask, test deploy and closure. MR means GitHub pull
 request or GitLab merge request.
 
 ## Before asking for review or deploying a test
@@ -33,9 +33,10 @@ record the merge, close/remove. Other targets follow worktrees.md's table.
    main's new commit as `evidence`. Record `"operation":"merge"` with
    `"merge_state":"merged"`, `method`, `evidence` (merge commit or URL), `merged_head` (the reviewed
    branch head, full hex), `merged_commit` (host merge commit) and the user's words. A PR merged
-   without a diff round: open one at its head (`commit`) first. Fix commits after the reviewed
-   round go in `fix_commits`: full hex, each fixing a finding of that round, none left out. A code
-   task's merged record refuses an empty PR diff (`base_commit` and `merged_head` share a tree).
+   without a diff round: open one at its head (`commit`). Fix commits after the reviewed
+   round go in `fix_commits`: full hex, each fixing one of its findings, none left out. A code
+   task's gated merge record (targets `merged`/`release`, or a policy before 2) refuses an empty PR
+   diff or an unreadable `base_commit` or tree id.
 5. After a no, record `"merge_state":"declined"` with the user's words; the worktree stays.
 
 An alpha version never merges to main.
@@ -45,8 +46,8 @@ An alpha version never merges to main.
 1. Ask only after the merge is recorded, where the target owes one.
 2. Run `workflow ... readiness`; record each worktree's `missing` delivery records. Show
    `git status --short --branch`; ask whether to commit (only when asked), keep or remove.
-3. The diff Goldfish round before the first closure and every remove follows the table in
-   worktrees.md. A declined local merge needs none; with its branch gone the latest passed round
+3. The diff Goldfish round before the first closure and every remove follows worktrees.md's table. A
+   declined local merge needs none; with its branch gone the latest passed round
    stands. Record the answer:
 
    ```json

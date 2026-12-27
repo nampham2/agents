@@ -2,7 +2,7 @@
 
 Every repository a project writes gets a worktree, recorded in `project.json` before
 the first write; some targets need a draft merge request (MR).
-Git and host commands run only after the user confirms them.
+Git and host commands need user confirmation.
 
 ## Delivery target
 
@@ -19,7 +19,7 @@ words and a reason, listing obligations gained and dropped. Ask the user which t
 | `merged` | draft MR or `no_remote` exemption | merge record or decision, and the diff round at the merge |
 | `release` | as `merged` | as `merged`, plus a release record or version exemption and the diff round at the release |
 
-The diff round opens on a recorded repository worktree, owed even with no code task.
+A recorded repository worktree owes the diff round even with no code task.
 
 A pre-0.38.0 project keeps `policy_version` 0 (none) or 1 (what `release`
 owes, plus the diff round for a `no_remote` or `local_only` worktree). `research-project
@@ -67,10 +67,10 @@ reply did not cover a step.
    closing ([versioning.md](versioning.md)).
 
 Delivery order: release, merge on the host, record the merge, close/remove. Removal is refused
-while either is unrecorded. A gated merge record (targets `merged`/`release`, or policy 1) of a
-project with a code task refuses equal `base_commit`/`merged_head` tree ids, or an
+while either is unrecorded. A gated merge record (targets `merged`/`release`, or a policy before
+2) of a project with a code task refuses equal `base_commit`/`merged_head` tree ids, or an
 unreadable `base_commit` or tree id. Closure refuses a branch head moved past the merge (neither
-`merged_head` nor an ancestor); `finalize` and validation enforce it.
+`merged_head` nor an ancestor of `merged_head`); `finalize` and validation enforce it.
 
 Every record takes `path` and a quoted `confirmation`; `workflow <project-dir> worktree --schema`
 prints the keys.
