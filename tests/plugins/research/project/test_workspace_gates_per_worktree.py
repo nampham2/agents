@@ -179,6 +179,15 @@ class TestMultiRepositoryGates:
         task = {**state["tasks"][0], "status": "DONE"}
         assert gates._has_full_run(project, state, state["gates"], task) is False
 
+    def test_a_full_run_with_changed_bound_sources_is_not_a_full_run(self, tmp_path: Path) -> None:
+        project, _, other = multi_repo(tmp_path)
+        approve(project, FULL_SET)
+        approve(project, BOUND_SET, "gb")
+        (other / "AGENTS.md").write_text("# Agents\n\nchanged\n", encoding="utf-8")
+        state = raw_state(project)
+        task = {**state["tasks"][0], "status": "DONE"}
+        assert gates._has_full_run(project, state, state["gates"], task) is False
+
     def test_recorded_worktree_lookup_rejects_missing_and_unnamed(self, tmp_path: Path) -> None:
         other = make_repo(tmp_path / "other", GATE_FILES)
         state = {"worktrees": [worktree_entry(other, role="additional", path=str(other), repository=str(other))]}

@@ -4003,8 +4003,6 @@ def _has_full_run(project: Path, state: dict[str, Any], gates: dict[str, Any], t
     if repo is None:
         only_missing_repository = len(problems) == 1 and problems[0].startswith("gates-no-repository:")
         return only_missing_repository and _recorded_full_run(project, task["id"], gates)
-    if problems:
-        return False
     effective = _effective_gates(state, gates, repo)
     if _run_problems(project, task["id"], effective, repo):
         return False
