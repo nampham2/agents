@@ -11,6 +11,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+import autoresearch_ledger
 from autoresearch_authority import CAMPAIGN_VARIABLE, parse_token, require_worker
 from autoresearch_errors import ExternalError, RefusedError, RejectedError, UsageError
 from autoresearch_files import DIRECTORY_MODE, sha256_bytes, write_once
@@ -161,6 +162,7 @@ def pin_submission(ledger: "Ledger", ctx: "Context", repo: Path, campaign: str, 
 
     ref = submission_ref(campaign, result.submission)
     pin(repo, ref, result.commit)
+    autoresearch_ledger.fault("after_pin")
     with ledger.transaction("worker", timeout=lock_timeout(ctx.env)) as transaction:
         data = {"ref": ref, "commit": result.commit}
         transaction.append("submission_pinned", data, key=f"pin:{result.submission}", submission=result.submission)

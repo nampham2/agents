@@ -16,7 +16,13 @@ from autoresearch_files import canonical_json, sha256_bytes
 Handler = Callable[[dict[str, Any], dict[str, Any]], None]
 HANDLERS: dict[str, Handler] = {}
 # The modules that register fold handlers; imported once this module is ready, so every fold sees them.
-HANDLER_MODULES = ("autoresearch_contract", "autoresearch_budget", "autoresearch_submit", "autoresearch_evaluate")
+HANDLER_MODULES = (
+    "autoresearch_contract",
+    "autoresearch_budget",
+    "autoresearch_submit",
+    "autoresearch_evaluate",
+    "autoresearch_decide",
+)
 COUNTERS = ("branch", "round", "job", "attempt", "submission", "evaluation", "decision")
 
 

@@ -199,7 +199,7 @@ def test_evaluate_baseline_again_and_the_refusals(
 ) -> None:
     code, payload = _evaluate(capsys, opened.ws, "--baseline")
     assert (code, payload["evaluation"], payload["score"], payload["decision"]) == (0, "ev-0001", 16, None)
-    assert _evaluate(capsys, opened.ws, "--final")[1]["error"]["code"] == "not_implemented"
+    assert _evaluate(capsys, opened.ws, "--final")[1]["error"]["code"] == "usage"  # no final workload
     assert _evaluate(capsys, opened.ws, "--submission", "sub-0009")[1]["error"]["code"] == "usage"
     tree = git(opened.worktree, "rev-parse", "HEAD^{tree}")
     git(opened.worktree, "reset", "-q", "--hard", git(opened.worktree, "commit-tree", tree, "-m", "orphan"))

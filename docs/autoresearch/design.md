@@ -288,8 +288,8 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 3 Vendor CI, ML scheduler, replay backends | not implemented | deferred |
 | 4 Identify, verify and pin, check the full change | `autoresearch_submit`, `autoresearch_scope` | done (T06) |
 | 4 Evaluate cleanly, record evidence | `autoresearch_evaluate` | done (T06: deterministic local runs; paired runs T07, command backend T09) |
-| 4 Deterministic scores | `autoresearch_decide` | planned |
-| 4 Noisy scores, final untouched inputs | `autoresearch_stats`, `autoresearch_confirm`, `autoresearch_decide` | planned |
+| 4 Deterministic scores | `autoresearch_decide` | done (T07: signed gain against the minimum, ties keep the incumbent, submission-order tie break, repeat check pauses the profile) |
+| 4 Noisy scores, final untouched inputs | `autoresearch_stats`, `autoresearch_confirm`, `autoresearch_decide` | done (T07: seeded paired order under a timing slot, throughput floor, median paired gain with bootstrap lower bound, final held-out run once per final set) |
 | 5 Pointers: working tip, best verified, leader | `autoresearch_state`, `autoresearch_report` | planned |
 | 5 Serial policy | `autoresearch_runner` | planned |
 | 5 Fork policy, paper schedule, local pilot | `autoresearch_schedule`, `autoresearch_rounds`, `autoresearch_pool` | planned |
@@ -306,7 +306,7 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 8 Automatic retrospectives (`autoresearch retro`) | `autoresearch_retro`, `autoresearch_overlays`, `autoresearch_retro_decide` | planned |
 | 8 Changes to trusted code become proposals | proposal campaign records; no auto-adoption | planned |
 | 9 Stage 1 clean evaluation | tests: `test_submission.py`, `test_evaluate.py`, `test_scope.py` | done (T06) |
-| 9 Stage 2 durable promotion | tests: `test_ledger.py`, `test_recovery.py`, `test_authority.py` | partial (T04: ledger, recovery and authority tests; promotion T07) |
+| 9 Stage 2 durable promotion | tests: `test_ledger.py`, `test_recovery.py`, `test_authority.py`, `test_decide.py` | done (T04: ledger, recovery and authority; T07: promotion transaction, crash points, fences) |
 | 9 Stage 3 serial pilot | runner and tests; real pilot with spend left to the user | partial |
 | 9 Stage 4 matched-budget comparison | policies and `compare`; real comparison campaigns left to the user | partial |
 | 9 Stage 5 durable fan-out | `autoresearch_pool`, timing slots; factory UI not implemented | partial |

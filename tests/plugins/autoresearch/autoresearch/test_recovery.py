@@ -283,3 +283,74 @@ def test_an_artifact_lost_before_evaluation_makes_the_submission_unreproducible(
     events = Ledger(opened.ws / "campaigns/c-1/events.jsonl", "c-1").read()
     unrepro = next(event for event in events if event["type"] == "submission_unreproducible")
     assert unrepro["data"] == {"missing": [{"path": "model.bin", "sha256": stored.name}]}
+
+
+# Promotion crash points (section 6.10): a crash before the decision keeps the old leader, a crash
+# after it replays to the winner, and running the same command again records exactly one decision.
+
+
+def _main(argv: list[str], env: dict[str, str] | None = None) -> None:
+    cli.main(argv, env=env or {})
+
+
+def _leader(ws: Path) -> str | None:
+    return state_module.fold(Ledger(ws / "campaigns/c-1/events.jsonl", "c-1").read())["leader"]["submission"]
+
+
+def _decision_count(ws: Path) -> int:
+    events = Ledger(ws / "campaigns/c-1/events.jsonl", "c-1").read()
+    return sum(event["type"] == "decision_recorded" for event in events)
+
+
+def test_crash_before_decision_keeps_leader(
+    capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch, crash_at: Crash
+) -> None:
+    commit(opened.worktree, {"src/value.txt": "1\n"})
+    monkeypatch.chdir(opened.worktree)
+    evaluate = ["--workspace", str(opened.ws), "evaluate", "--campaign", "c-1", "--submission", "sub-0001"]
+    for point in ("after_pin", "after_evidence", "before_decision_append"):
+        crash_at(point)
+        with pytest.raises(SimulatedCrash):
+            if point == "after_pin":
+                _main(["submit", "--hypothesis", "smaller"], opened.env)
+            else:
+                if point == "after_evidence":
+                    _main(["submit", "--hypothesis", "smaller"], opened.env)  # the retry completes the pin
+                _main(evaluate)
+        capsys.readouterr()
+        assert _leader(opened.ws) is None and _decision_count(opened.ws) == 0
+    crash_at("none")
+    code, payload = run_cli(capsys, evaluate)
+    assert (code, payload["decision"]["kind"], _leader(opened.ws), _decision_count(opened.ws)) == (
+        0,
+        "promote",
+        "sub-0001",
+        1,
+    )
+
+
+def test_crash_after_decision_replays_winner(
+    capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch, crash_at: Crash
+) -> None:
+    head = commit(opened.worktree, {"src/value.txt": "1\n"})
+    assert submit(capsys, opened, monkeypatch)[0] == 0
+    evaluate = ["--workspace", str(opened.ws), "evaluate", "--campaign", "c-1", "--submission", "sub-0001"]
+    ref = "refs/autoresearch/c-1/leader"
+    crash_at("after_decision_append")
+    with pytest.raises(SimulatedCrash):
+        _main(evaluate)
+    assert (_leader(opened.ws), _decision_count(opened.ws)) == ("sub-0001", 1)
+    assert git(opened.repo, "rev-parse", ref) != head  # the derived ref is stale until recovery
+    crash_at("none")
+    capsys.readouterr()
+    code, recovered = run_cli(capsys, ["--workspace", str(opened.ws), "recover", "--campaign", "c-1"])
+    assert (code, recovered["refs_rebuilt"], git(opened.repo, "rev-parse", ref)) == (0, [ref], head)
+    crash_at("after_leader_ref")
+    with pytest.raises(SimulatedCrash):
+        _main(evaluate)
+    crash_at("none")
+    capsys.readouterr()
+    code, payload = run_cli(capsys, evaluate)
+    assert (code, payload["decision"]["decision"], _decision_count(opened.ws)) == (0, "dec-0001", 1)
+    view = json.loads((opened.ws / "campaigns/c-1/derived/state.json").read_bytes())
+    assert view["leader"]["submission"] == "sub-0001"

@@ -80,6 +80,15 @@ def check_submissions(ctx: Context, ledger: Ledger, state: dict[str, Any]) -> tu
     return problems, rebuilt
 
 
+def rebuild_leader_ref(state: dict[str, Any]) -> list[str]:
+    """Move `refs/autoresearch/<c>/leader` to the leader the ledger implies (a crash after the decision)."""
+    from autoresearch_decide import leader_ref, sync_leader_ref
+
+    if state["repo"] is None or not sync_leader_ref(Path(state["repo"]), state["campaign"], state):
+        return []
+    return [leader_ref(state["campaign"])]
+
+
 def recover(ctx: Context, campaign: str) -> dict[str, Any]:
     if ctx.workspace is None:  # an operator command always resolves one; guard the contract anyway
         raise ConfigError("workspace_missing", "recover needs a workspace")
@@ -89,6 +98,7 @@ def recover(ctx: Context, campaign: str) -> dict[str, Any]:
         state = transaction.state
     unreproducible, refs = check_submissions(ctx, ledger, state)
     state = state if not unreproducible else ledger_state(ledger)
+    refs += rebuild_leader_ref(state)
     return {
         "campaign": campaign,
         "repaired_tail_bytes": repair.repaired_bytes,

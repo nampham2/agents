@@ -290,6 +290,9 @@ def _on_evaluation_requested(state: dict[str, Any], event: dict[str, Any]) -> No
         "workload": data["workload"],
         "segment": event["segment"],
         "round": event["round"],
+        "incumbent_commit": data.get("incumbent_commit"),
+        "repeat_of": data.get("repeat_of"),
+        "workload_sha256": data.get("workload_sha256"),
     }
     state["counters"]["evaluation"] += 1
     if data["role"] == "baseline":

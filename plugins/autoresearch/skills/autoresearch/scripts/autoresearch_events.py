@@ -86,23 +86,21 @@ EVENT_TYPES: dict[str, EventSpec] = {
     "dev_score_recorded": _spec("commit workload passed metrics score seconds log_path", ids="attempt", keyed=False),
     "evaluation_requested": _spec(
         "role stage commit workload backend reservation",
-        "incumbent_commit repeat_of",
+        "incumbent_commit repeat_of workload_sha256",
         ids="segment evaluation",
     ),
     "evaluation_submitted": _spec("handle state", ids="evaluation"),
     "evaluation_status": _spec("state", ids="evaluation"),
     "evaluation_completed": _spec(
         "valid checks checks_passed metrics score result_sha256 measurements_sha256 fenced",
-        "fence_reason paired",
+        "fence_reason paired final",
         ids="evaluation",
     ),
-    "evaluation_invalid": _spec("reason score fenced", ids="evaluation"),
+    "evaluation_invalid": _spec("reason score fenced", "fence_reason final", ids="evaluation"),
     "evaluation_unknown": _spec("reason", ids="evaluation"),
     "evaluation_cancel_requested": _spec(ids="evaluation"),
     "evaluation_cancelled": _spec("confirmed", ids="evaluation"),
-    "decision_recorded": _spec(
-        "decision kind rule expected_leader new_leader evaluations reason stats", ids="submission round"
-    ),
+    "decision_recorded": _spec("decision kind rule expected_leader new_leader evaluations reason stats"),
     "round_opened": _spec(
         "kind width parent_commit parent_submission allocation cutoff_at result_deadline_at branches", ids="round"
     ),
