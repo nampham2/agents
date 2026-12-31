@@ -32,9 +32,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SKILL_SCRIPTS = REPO_ROOT / "plugins/research/skills/project/scripts"
 MANAGER = SKILL_SCRIPTS / "manage_workspace.py"
 VALIDATOR = SKILL_SCRIPTS / "validate_workspace.py"
+AUTORESEARCH_SCRIPTS = REPO_ROOT / "plugins/autoresearch/skills/autoresearch/scripts"
 
-if str(SKILL_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SKILL_SCRIPTS))
+# Keep in sync with [tool.ty.environment].extra-paths in pyproject.toml.
+for _scripts in (AUTORESEARCH_SCRIPTS, SKILL_SCRIPTS):
+    if str(_scripts) not in sys.path:
+        sys.path.insert(0, str(_scripts))
 
 
 # The alignment gates are enforced only for projects created on or after a cutoff date. Every test

@@ -2,6 +2,8 @@
 
 **Implementation design · Revised 31 December 2026 · Proposed**
 
+**Status:** being implemented as the `autoresearch` plugin in [`plugins/autoresearch`](../../plugins/autoresearch); the runner CLI is `autoresearch` (this design's `ar`, renamed because `/usr/bin/ar` exists).
+
 Build a runner that can answer three questions after any experiment: Which exact code ran? What independent evidence supports the result? Which decision survived a restart? Start with serial trials. Enable fresh-context branching per task once it earns its cost in a matched-budget pilot.
 
 ## Operating model and rule budget
@@ -223,7 +225,7 @@ Implement one runner with operations for initialization, dispatch, submission, e
 | Pi | Put the protocol in `.pi/skills/autoresearch/SKILL.md`. Launch a new session in each worker worktree using print/JSON, RPC or the SDK. Session forks from existing entries preserve history up to the fork point. Add a TypeScript extension only if interactive status or controls justify it. [SDK](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md) · [Extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) |
 | Pi Durable | Map one logical branch to one bounded job, with separately identified attempts. Persist its worker ID, parent, working tip, session ID, artifact manifest, usage and result. The coordinator owns routing, promotion and reconciliation. |
 
-For the first interactive Pi trial, assess the existing pi-autoresearch extension. It records session entries and mirrors them to a gitignored JSONL log. Import that log as worker evidence. For Claude Code and Codex, the community fork-and-flush skill supplies budget and checkpoint helpers worth inspecting. Pin and review any extension before granting it process access. Verify launch, cancellation, usage capture and session semantics against the installed release. [Pi extension](https://github.com/davebcn87/pi-autoresearch) · [Claude Code and Codex skill](https://github.com/hetankevin/fork-and-flush)
+For the first interactive Pi trial, assess the existing pi-autoresearch extension. It records session entries and mirrors them to a gitignored JSONL log. Import that log as worker evidence. For Claude Code, the community fork-and-flush skill supplies budget and checkpoint helpers worth inspecting. Pin and review any extension before granting it process access. Verify launch, cancellation, usage capture and session semantics against the installed release. [Pi extension](https://github.com/davebcn87/pi-autoresearch) · [Claude Code skill](https://github.com/hetankevin/fork-and-flush)
 
 ## 8. Automatic retrospectives
 
@@ -232,7 +234,7 @@ A retro is a bounded campaign whose candidate is a change to the framework itsel
 **Running a pass.** From a shell on the coordinator machine, invoke the proposed runner CLI:
 
 ```bash
-ar retro --profile ranking-quality
+autoresearch retro --profile ranking-quality
 ```
 
 The scheduler can invoke the same command unattended. The runner reads the profile and checks for newly closed campaigns before starting an agent. When analysis is needed, it launches the configured Claude Code or Pi worker through the host adapter. The runner owns evaluation, budget accounting and the durable decision. An interactive Claude or Pi session is optional and can invoke the same shell command.
@@ -266,3 +268,48 @@ Stages 1–3 deliver the default runner. Stages 4–5 apply to branching. Stage 
 6. **Enable retro on the serial runner.** This stage can follow the serial pilot directly. Seed the history with a verified success and a failure. Verify that empty and duplicate batches incur no new model work, an ineffective patch leaves the incumbent active, and a measured scoped improvement reaches canary automatically. Simulate a canary regression, exhausted allowance and restart during activation. Check rollback, budget accounting and revision pinning for in-flight work.
 
 **Completion report.** Show baseline and final confirmed scores in native units, exact commits, workload and evaluator versions, raw measurements or deterministic result, check outcomes, final held-out result where applicable, actual spend, elapsed time, failed attempts, and the promotion decision. Link the branch tree, evidence, retained artifacts and optional transcripts. Distinguish the best development observation from the result a user can reproduce.
+
+## Implementation status
+
+Each row maps a part of this design to the code that implements it. Status is updated as each part lands.
+
+| Design section or stage | Implemented by | Status |
+| --- | --- | --- |
+| Operating model, four standing rules | `SKILL.md`; enforcement in scope, budget, submit, evaluate, decide, ledger | planned |
+| Rule budget, activation table | `search.policy`, profile `mode`, retro allowance | planned |
+| 1 Research basis | documentation only | n/a |
+| 2 Ownership and execution | runner (coordinator), hosts (adapter), evaluate (evaluator) | planned |
+| 2 Git worktrees | `autoresearch_git`, `autoresearch_runner` | planned |
+| 2 Separate permissions for an enforced boundary | not implemented; documented deployment option | deferred |
+| 3 Experiment contract (minimal and expanded) | `autoresearch_contract`, `autoresearch_yaml` | planned |
+| 3 Four limits, reservations, worker-minutes | `autoresearch_budget` | planned |
+| 3 Connecting an existing repository, onboarding test | `autoresearch_profiles`; operator reference | planned |
+| 3 Evaluations that outlive the agent | `autoresearch_backend` (generic command backend) | planned |
+| 3 Vendor CI, ML scheduler, replay backends | not implemented | deferred |
+| 4 Identify, verify and pin, check the full change | `autoresearch_submit`, `autoresearch_scope` | planned |
+| 4 Evaluate cleanly, record evidence | `autoresearch_evaluate` | planned |
+| 4 Deterministic scores | `autoresearch_decide` | planned |
+| 4 Noisy scores, final untouched inputs | `autoresearch_stats`, `autoresearch_confirm`, `autoresearch_decide` | planned |
+| 5 Pointers: working tip, best verified, leader | `autoresearch_state`, `autoresearch_report` | planned |
+| 5 Serial policy | `autoresearch_runner` | planned |
+| 5 Fork policy, paper schedule, local pilot | `autoresearch_schedule`, `autoresearch_rounds`, `autoresearch_pool` | planned |
+| 5 Fresh branch packet, recovery packet | `autoresearch_packets` | planned |
+| 5 Full tree-search scheduler (AIDE) | not implemented (optional in the design) | deferred |
+| 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | planned |
+| 6 Durable worker pool on a coordinator store | JSONL under flock instead (DEV-STORE) | changed |
+| 6 Interruption table | section 8 of the architecture document; tests listed there | planned |
+| 7 One runner, two host adapters | `autoresearch_hosts`, `autoresearch_runner` | planned |
+| 7 Protocol in repository `.claude/skills` / `.pi/skills` | plugin skill plus `autoresearch pointer` (DEV-PROTOCOL) | changed |
+| 7 Claude hooks, Pi extension | not implemented (DEV-HOOKS) | deferred |
+| 7 Pi Durable mapping | job and attempt ids, session ids in the ledger; no durable service | partial |
+| 7 pi-autoresearch import, community skill | not implemented (DEV-PI-IMPORT) | deferred |
+| 8 Automatic retrospectives (`autoresearch retro`) | `autoresearch_retro`, `autoresearch_overlays`, `autoresearch_retro_decide` | planned |
+| 8 Changes to trusted code become proposals | proposal campaign records; no auto-adoption | planned |
+| 9 Stage 1 clean evaluation | tests: `test_submission.py`, `test_evaluate.py`, `test_scope.py` | planned |
+| 9 Stage 2 durable promotion | tests: `test_ledger.py`, `test_recovery.py`, `test_authority.py` | planned |
+| 9 Stage 3 serial pilot | runner and tests; real pilot with spend left to the user | partial |
+| 9 Stage 4 matched-budget comparison | policies and `compare`; real comparison campaigns left to the user | partial |
+| 9 Stage 5 durable fan-out | `autoresearch_pool`, timing slots; factory UI not implemented | partial |
+| 9 Stage 6 retro on the serial runner | `autoresearch_retro` and tests | planned |
+| 9 Completion report | `autoresearch_report` | planned |
+| CLI name `ar` | `autoresearch` (DEV-CLI) | changed |

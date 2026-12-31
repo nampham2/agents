@@ -14,8 +14,13 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SKILLS = REPO_ROOT / "plugins/research/skills"
-SCRIPTS = SKILLS / "project/scripts"
+PLUGINS = REPO_ROOT / "plugins"
+# Every plugin's skills, and each plugin's scripts with the one adapter module allowed to spell a host.
+SKILL_TREES = (PLUGINS / "research/skills", PLUGINS / "autoresearch/skills")
+SCRIPT_TREES = {
+    PLUGINS / "research/skills/project/scripts": "hosts.py",
+    PLUGINS / "autoresearch/skills/autoresearch/scripts": "autoresearch_hosts.py",
+}
 
 # The removed host is built from two parts, so that this file does not name it.
 REMOVED_HOST = "co" + "dex"
@@ -29,7 +34,6 @@ SCRIPT_HOSTS = re.compile(
     r'PI_SESSION_ID|CLAUDE_CODE_SESSION_ID|CLAUDE_CONFIG_DIR|~/.claude|~/.pi|\.claude\b|\.pi\b'
     r'|claude --resume|pi --session|pi-subagents|"claude"|"pi"'
 )
-ALLOWED_SCRIPT = "hosts.py"
 MARKETPLACE = "## Install through a marketplace"
 CLONE = "## Development from a clone"
 VERSIONING = "## Versioning and updates"
@@ -64,21 +68,28 @@ def hits(pattern: re.Pattern[str], path: Path, strip: Callable[[str], str]) -> l
 
 
 def markdown_files() -> list[Path]:
-    return sorted(SKILLS.rglob("*.md"))
+    return sorted(path for tree in SKILL_TREES for path in tree.rglob("*.md"))
 
 
 def script_files() -> list[Path]:
-    return sorted([*SCRIPTS.glob("*.py"), *SCRIPTS.glob("*.html")])
+    return sorted(path for tree in SCRIPT_TREES for path in [*tree.glob("*.py"), *tree.glob("*.html")])
 
 
-@pytest.mark.parametrize("path", markdown_files(), ids=lambda path: str(path.relative_to(SKILLS)))
+def test_every_plugin_contributes_files_to_both_guards() -> None:
+    for tree in SKILL_TREES:
+        assert any(path.is_relative_to(tree) for path in markdown_files()), tree
+    for tree in SCRIPT_TREES:
+        assert any(path.parent == tree for path in script_files()), tree
+
+
+@pytest.mark.parametrize("path", markdown_files(), ids=lambda path: str(path.relative_to(PLUGINS)))
 def test_the_shipped_markdown_names_no_host(path: Path) -> None:
     assert hits(MARKDOWN_HOSTS, path, strip_instructions) == []
 
 
-@pytest.mark.parametrize("path", script_files(), ids=lambda path: path.name)
+@pytest.mark.parametrize("path", script_files(), ids=lambda path: str(path.relative_to(PLUGINS)))
 def test_the_scripts_name_no_host_outside_the_adapter(path: Path) -> None:
-    if path.name == ALLOWED_SCRIPT:
+    if path.name == SCRIPT_TREES[path.parent]:
         pytest.skip("the adapter is the one module where a host's layout is spelled")
     assert hits(SCRIPT_HOSTS, path, strip_manifest_and_instructions) == []
 

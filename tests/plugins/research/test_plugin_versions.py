@@ -12,6 +12,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MANIFESTS = (
     "plugins/research/.claude-plugin/plugin.json",
+    "plugins/autoresearch/.claude-plugin/plugin.json",
     "package.json",
 )
 

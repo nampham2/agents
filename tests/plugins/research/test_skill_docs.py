@@ -119,8 +119,9 @@ def documentation_problems(plugins_dir: Path) -> "list[str]":
             problems.append(f"{relative} says {invocation.group('invocation')!r}, not {expected!r}")
 
         # A bare `/<skill>` does not resolve for a plugin skill, and it is exactly what the
-        # invocation line said before this was checked.
-        for bare in re.finditer(rf"(?<!:)\B/{re.escape(skill_name)}\b", text):
+        # invocation line said before this was checked. A following `:` makes it the plugin prefix
+        # of a skill named like its plugin (`/autoresearch:autoresearch`), not a bare name.
+        for bare in re.finditer(rf"(?<!:)\B/{re.escape(skill_name)}\b(?!:)", text):
             line = text[: bare.start()].count("\n") + 1
             problems.append(f"{relative}:{line} names a bare /{skill_name} instead of {expected}")
 
@@ -219,6 +220,15 @@ class BrokenFixtureTests(unittest.TestCase):
 
     def test_a_bare_mention_elsewhere_is_caught(self) -> None:
         problems = self._write(self._document() + "\nRun `/widget` whenever you like.\n")
+        self.assertTrue(any("bare /widget" in problem for problem in problems), problems)
+
+    def test_a_skill_named_like_its_plugin_may_name_its_qualified_invocation(self) -> None:
+        # plugins/autoresearch/skills/autoresearch: `/autoresearch:autoresearch` is not a bare name.
+        self.skill_dir = self.plugins / "widget" / "skills" / "widget"
+        self.skill_dir.mkdir(parents=True)
+        (self.plugins / "demo" / "skills" / "widget").rmdir()
+        self.assertEqual([], self._write(self._document(invocation="/widget:widget")))
+        problems = self._write(self._document(invocation="/widget:widget") + "\nRun `/widget` now.\n")
         self.assertTrue(any("bare /widget" in problem for problem in problems), problems)
 
     def test_a_missing_invocation_line_is_caught(self) -> None:

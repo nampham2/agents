@@ -26,6 +26,13 @@ WRAPPERS = {
     "research-dashboard": "workspace_dashboard.py",
 }
 ENTRY_SURFACES = (BIN, SKILL_SCRIPTS)
+AUTORESEARCH_BIN = REPO_ROOT / "plugins/autoresearch/bin"
+AUTORESEARCH_SCRIPTS = REPO_ROOT / "plugins/autoresearch/skills/autoresearch/scripts"
+# Every plugin's entry points: (bin directory, skill-local scripts directory, launcher -> script).
+PLUGINS = (
+    (BIN, SKILL_SCRIPTS, WRAPPERS),
+    (AUTORESEARCH_BIN, AUTORESEARCH_SCRIPTS, {"autoresearch": "autoresearch_cli.py"}),
+)
 
 
 def _run(
@@ -39,24 +46,28 @@ def _run(
 
 class WrapperShapeTests(unittest.TestCase):
     def test_both_entry_surfaces_exist_and_are_executable(self) -> None:
-        for surface in ENTRY_SURFACES:
-            for name in WRAPPERS:
-                launcher = surface / name
-                self.assertTrue(launcher.is_file(), f"{launcher} is missing")
-                self.assertTrue(os.access(launcher, os.X_OK), f"{launcher} is not executable")
+        for bin_directory, scripts, wrappers in PLUGINS:
+            for surface in (bin_directory, scripts):
+                for name in wrappers:
+                    launcher = surface / name
+                    self.assertTrue(launcher.is_file(), f"{launcher} is missing")
+                    self.assertTrue(os.access(launcher, os.X_OK), f"{launcher} is not executable")
 
     def test_top_level_wrappers_delegate_to_the_skill_launchers(self) -> None:
-        for name in WRAPPERS:
-            self.assertIn(f"scripts/{name}", (BIN / name).read_text(encoding="utf-8"))
+        for bin_directory, _scripts, wrappers in PLUGINS:
+            for name in wrappers:
+                self.assertIn(f"scripts/{name}", (bin_directory / name).read_text(encoding="utf-8"))
 
     def test_each_skill_launcher_delegates_to_its_python_script(self) -> None:
-        for name, script in WRAPPERS.items():
-            self.assertIn(script, (SKILL_SCRIPTS / name).read_text(encoding="utf-8"))
+        for _bin, scripts, wrappers in PLUGINS:
+            for name, script in wrappers.items():
+                self.assertIn(script, (scripts / name).read_text(encoding="utf-8"))
 
     def test_the_underlying_scripts_stay_directly_invocable(self) -> None:
         # The wrappers are additive. The python-floor job and the suite call the scripts directly.
-        for script in WRAPPERS.values():
-            self.assertTrue((SKILL_SCRIPTS / script).is_file())
+        for _bin, scripts, wrappers in PLUGINS:
+            for script in wrappers.values():
+                self.assertTrue((scripts / script).is_file())
 
 
 class WrapperExecutionTests(unittest.TestCase):
@@ -66,11 +77,12 @@ class WrapperExecutionTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
 
     def test_help_exits_zero_for_both_entry_surfaces(self) -> None:
-        for surface in ENTRY_SURFACES:
-            for name in WRAPPERS:
-                result = _run([str(surface / name), "--help"])
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("usage:", result.stdout)
+        for bin_directory, scripts, wrappers in PLUGINS:
+            for surface in (bin_directory, scripts):
+                for name in wrappers:
+                    result = _run([str(surface / name), "--help"])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("usage:", result.stdout)
 
     def test_manage_exposes_the_subcommands_added_for_this_work(self) -> None:
         result = _run([str(SKILL_SCRIPTS / "research-project"), "--help"])
@@ -113,11 +125,12 @@ class WrapperExecutionTests(unittest.TestCase):
         self.assertNotIn("decoy ran", result.stderr)
 
     def test_a_symlinked_launcher_still_finds_its_script(self) -> None:
-        link = self.root / "research-project"
-        link.symlink_to(SKILL_SCRIPTS / "research-project")
-        result = _run([str(link), "--help"])
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("usage:", result.stdout)
+        for target in (SKILL_SCRIPTS / "research-project", AUTORESEARCH_BIN / "autoresearch"):
+            link = self.root / target.name
+            link.symlink_to(target)
+            result = _run([str(link), "--help"])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("usage:", result.stdout)
 
     def test_the_wrapper_follows_the_floor_when_python3_is_the_system_interpreter(self) -> None:
         # The scenario is a PATH whose python3 is the platform interpreter rather than the dev

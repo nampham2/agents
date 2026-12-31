@@ -2,6 +2,26 @@
 
 ## Releases
 
+### 0.63.0 a second plugin: the autoresearch skeleton
+
+- A second cross-host plugin, `autoresearch`, ships beside `research`: a marketplace entry, its own
+  `plugin.json`, a `bin/autoresearch` wrapper for the Claude Code `PATH` and the launcher beside
+  `skills/autoresearch/SKILL.md` for Pi (`package.json` `pi.skills` gains
+  `./plugins/autoresearch/skills`). Install with `claude plugin install autoresearch@agents`; Pi
+  exposes `/skill:autoresearch`.
+- The `autoresearch` CLI parses every command of its contract and resolves the workspace from
+  `--workspace` or `AUTORESEARCH_WORKSPACE`, refusing with `workspace_missing` (exit 4) when a
+  command needs one. `--help` and `--version` work; the commands answer `not_implemented` (exit 1)
+  until their runner code lands. The skill is a stub that states the four standing rules.
+- The launcher sources a byte-identical copy of research's `python_select.sh`, so both plugins hold
+  the same Python floor; a test pins the identity, and the launcher-floor, host-agnostic,
+  bin-wrapper and version tests and the CI `python-floor` job cover both plugins.
+- `docs/autoresearch/design.md` carries the source design (revision 3) with the CLI renamed from
+  `ar` to `autoresearch` and an implementation status table.
+- Coverage is gated at 100 percent on both plugins' scripts.
+- The shipped-skill check accepts a skill named like its plugin: the prefix of
+  `/autoresearch:autoresearch` is no longer read as a bare `/autoresearch`.
+
 ### 0.62.0 less bureaucracy: one alignment confirmation and a coherent policy-8 path
 
 - Alignment asks once: one message carries the requirements and design, the delivery target, the
