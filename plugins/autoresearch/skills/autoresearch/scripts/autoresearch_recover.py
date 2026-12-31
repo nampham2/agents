@@ -6,7 +6,8 @@ T04 owns the tail repair, the corruption stop and the state view; T06 adds the s
 T08 adds the reconciliation of attempts (a headless attempt whose runner died is killed if its group
 is still alive and ended `lost`, charged its reported usage or its whole reservation) and of local
 evaluations left requested (`invalid(interrupted)`), both only while no runner holds the run lock,
-and the summary view; T09 adds the command backend.
+and the summary view; T09 closes only local evaluations whose evaluation-in-progress marker no live
+process holds, and reconciles command-backend evaluations by a status lookup (section 6.8).
 """
 
 from pathlib import Path
@@ -147,10 +148,29 @@ def reconcile(ctx: Context, ledger: Ledger, state: dict[str, Any]) -> tuple[list
                 directory = ctx.workspace / "campaigns" / ledger.campaign / "attempts" / name
                 usage = parse_attempt_usage(current, current["attempts"][name], directory)
                 record_end(transaction, name, Ending("lost"), usage, directory)
-            evaluations = _interrupted(current)
-            for name in evaluations:
-                _close_interrupted(transaction, name, current["evaluations"][name]["reservation"])
+            evaluations = _close_dead(ctx, transaction, current)
     return [{"attempt": name, "outcome": "lost"} for name in stray], evaluations
+
+
+def _close_dead(ctx: Context, transaction: Any, state: dict[str, Any]) -> list[str]:
+    """Close each requested local evaluation whose marker is free (its process died); a held marker
+    means a live `evaluate` is still running it. The marker is held while the close is appended."""
+    import os
+
+    from autoresearch_evaluate import try_marker
+
+    assert ctx.workspace is not None
+    closed = []
+    for name in _interrupted(state):
+        fd = try_marker(ctx.workspace, state["campaign"], name)
+        if fd is None:
+            continue
+        try:
+            _close_interrupted(transaction, name, state["evaluations"][name]["reservation"])
+        finally:
+            os.close(fd)
+        closed.append(name)
+    return closed
 
 
 def _close_interrupted(transaction: Any, evaluation: str, reservation: dict[str, Any]) -> None:
@@ -168,6 +188,14 @@ def _close_interrupted(transaction: Any, evaluation: str, reservation: dict[str,
     transaction.append("usage_reconciled", usage, key=f"usage:{evaluation}")
 
 
+def _reconcile_remote(ctx: Context, campaign: str) -> list[str]:
+    """Look every outstanding command-backend evaluation up by id; the ones that moved."""
+    from autoresearch_backend import poll_campaign
+
+    advanced, _, _ = poll_campaign(ctx, campaign)
+    return [item["evaluation"] for item in advanced]
+
+
 def recover(ctx: Context, campaign: str) -> dict[str, Any]:
     if ctx.workspace is None:  # an operator command always resolves one; guard the contract anyway
         raise ConfigError("workspace_missing", "recover needs a workspace")
@@ -176,6 +204,7 @@ def recover(ctx: Context, campaign: str) -> dict[str, Any]:
         repair = transaction.repair
         state = transaction.state
     attempts, evaluations = reconcile(ctx, ledger, state)
+    evaluations += _reconcile_remote(ctx, campaign)
     unreproducible, refs = check_submissions(ctx, ledger, state)
     state = ledger_state(ledger)
     refs += rebuild_leader_ref(state)

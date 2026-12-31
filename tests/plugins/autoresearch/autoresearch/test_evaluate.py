@@ -258,7 +258,7 @@ def test_a_command_backend_leaves_the_baseline_to_poll(
     with profile.open("a", encoding="utf-8") as handle:
         handle.write("backend: {kind: command, submit: [s], status: [t]}\n")
     git(toy_repo, "commit", "-q", "-am", "command backend")
-    payload = init_campaign(capsys, ws, toy_repo, tmp_path)
-    assert payload["baseline"] == {"evaluation": None, "valid": None, "score": None, "status": "pending"}
-    code, refused = _evaluate(capsys, ws, "--baseline")
-    assert (code, refused["error"]["code"]) == (2, "usage")
+    payload = init_campaign(capsys, ws, toy_repo, tmp_path)  # backend commands that cannot run
+    assert payload["baseline"] == {"evaluation": "ev-0001", "valid": None, "score": None, "status": "unknown"}
+    code, again = _evaluate(capsys, ws, "--baseline")  # the same evaluation, still waiting for `poll`
+    assert (code, again["evaluation"], again["state"], again["decision"]) == (0, "ev-0001", "unknown", None)

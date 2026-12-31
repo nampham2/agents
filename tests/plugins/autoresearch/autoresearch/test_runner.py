@@ -514,3 +514,92 @@ def test_best_verified_compares_in_the_metric_direction() -> None:
     assert autoresearch_runner._better("lower", 9, best) and not autoresearch_runner._better("lower", 10, best)
     assert autoresearch_runner._better("higher", 11, best) and not autoresearch_runner._better("higher", 9, best)
     assert autoresearch_runner._better("lower", 99, None)
+
+
+def _pinned_and_requested(
+    capsys: pytest.CaptureFixture[str], ws: Path, toy_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """Campaign c-1 with its baseline, sub-0001 pinned and its evaluation requested (marker held)."""
+    import autoresearch_evaluate
+    from autoresearch_cli import Context
+
+    from .conftest import Opened
+
+    init_contract(capsys, ws, toy_repo, tmp_path, _contract())
+    attempt = open_attempt(capsys, ws)
+    opened = Opened(ws, toy_repo, attempt, worker_env(attempt))
+    commit(opened.worktree, {"src/value.txt": "1\n"})
+    assert submit(capsys, opened, monkeypatch)[0] == 0
+    monkeypatch.chdir(tmp_path)
+    return autoresearch_evaluate.request_candidate(Context(workspace=ws, env={}), "c-1", "sub-0001")
+
+
+def test_recover_leaves_a_live_evaluation_alone_and_invalidates_a_dead_one(
+    capsys: pytest.CaptureFixture[str],
+    toy_repo: Path,
+    ws: Path,
+    tmp_path: Path,
+    host_probe: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import autoresearch_evaluate
+    from autoresearch_cli import Context
+    from autoresearch_errors import LockTimeoutError
+
+    evaluation = _pinned_and_requested(capsys, ws, toy_repo, tmp_path, monkeypatch)
+    marker = autoresearch_evaluate.marker_path(ws, "c-1", evaluation)
+    assert marker.is_file()
+    code, recovered = _cli(capsys, ws, "recover", "--campaign", "c-1")
+    assert (code, recovered["reconciled_evaluations"]) == (0, [])  # its evaluate is alive
+    assert _state(ws)["evaluations"][evaluation]["status"] == "requested"
+    autoresearch_evaluate.release_markers()  # the evaluating process dies
+    fd = os.open(marker, os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)  # another live evaluate holds it now
+    context = Context(workspace=ws, env={"AUTORESEARCH_LOCK_TIMEOUT": "0.02"})
+    with pytest.raises(LockTimeoutError):
+        autoresearch_evaluate.evaluate_local(context, "c-1", evaluation)
+    os.close(fd)
+    code, recovered = _cli(capsys, ws, "recover", "--campaign", "c-1")
+    assert (code, recovered["reconciled_evaluations"]) == (0, [evaluation])
+    record = _state(ws)["evaluations"][evaluation]
+    assert (record["status"], record["invalid_reason"]) == ("invalid", "interrupted")
+
+
+def test_resume_new_segment_rebaselines_after_drift_and_never_compares_across_segments(
+    capsys: pytest.CaptureFixture[str],
+    toy_repo: Path,
+    ws: Path,
+    tmp_path: Path,
+    host_probe: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import autoresearch_evaluate
+    from autoresearch_cli import Context
+
+    evaluation = _pinned_and_requested(capsys, ws, toy_repo, tmp_path, monkeypatch)
+    autoresearch_evaluate.release_markers()
+    with Ledger(ws / "campaigns/c-1/events.jsonl", "c-1").transaction("operator", timeout=1) as transaction:
+        transaction.append("campaign_paused", {"reason": "evaluator_drift"})
+    code, payload = _cli(capsys, ws, "resume", "--campaign", "c-1", "--base", "HEAD")
+    assert (code, payload["error"]["code"]) == (2, "usage")  # --base needs --new-segment
+    code, payload = _cli(capsys, ws, "resume", "--campaign", "c-1", "--new-segment", "--base", "no-such-rev")
+    assert (code, payload["error"]["code"]) == (4, "contract_invalid")
+    fd = os.open(ws / "campaigns/c-1/run.lock", os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)  # a live runner
+    code, payload = _cli(capsys, ws, "resume", "--campaign", "c-1", "--new-segment")
+    assert (code, payload["error"]["code"]) == (3, "runner_active")
+    os.close(fd)
+    code, payload = _cli(capsys, ws, "resume", "--campaign", "c-1", "--new-segment")
+    assert code == 0, payload
+    assert (payload["status"], payload["segment"], payload["baseline"]["status"]) == ("active", "seg-2", "established")
+    state = _state(ws)
+    assert state["segments"]["seg-2"]["reason"] == "rebaseline" and state["paused_reason"] is None
+    assert state["leader"]["stage"] == "baseline" and state["segment"] == "seg-2"
+    assert git(toy_repo, "rev-parse", "refs/autoresearch/c-1/baseline-seg-2") == state["baseline"]["commit"]
+    assert (ws / "campaigns/c-1/resolved-seg-2.json").is_file()
+    result = autoresearch_evaluate.evaluate_and_decide(Context(workspace=ws, env={}), "c-1", evaluation)
+    assert result["score"] is not None  # evaluated in seg-1, smaller than the baseline ...
+    assert result["decision"]["kind"] == "reject"  # ... but never compared with seg-2's baseline
+    assert "seg-1" in result["decision"]["reason"]
+    code, payload = _cli(capsys, ws, "resume", "--campaign", "c-1", "--new-segment")
+    assert code == 0 and payload["segment"] == "seg-3"  # an operator may re-baseline an active campaign

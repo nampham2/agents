@@ -332,6 +332,9 @@ def _on_evaluation_requested(state: dict[str, Any], event: dict[str, Any]) -> No
     reserved[key] = reserved.get(key, 0) + reservation["evaluator_seconds"]
 
 
+REMOTE_SECONDS = ("queue_seconds", "execution_seconds")
+
+
 def _release(state: dict[str, Any], data: dict[str, Any]) -> None:
     reservation = data["reservation"]
     reserved = state["budget"]["reserved"]
@@ -361,4 +364,7 @@ def _on_usage_reconciled(state: dict[str, Any], event: dict[str, Any]) -> None:
     key = f"evaluator_seconds_{data['pool']}"
     charged[key] = charged.get(key, 0) + seconds
     charged["cost_usd"] += actual.get("cost_usd") or 0
+    for name in REMOTE_SECONDS:  # a command backend's queue wait and run time, beside the billed charge
+        if name in actual:
+            charged[name] = charged.get(name, 0) + actual[name]
     state["budget"]["overshoot_tokens"] += data["overshoot_tokens"]

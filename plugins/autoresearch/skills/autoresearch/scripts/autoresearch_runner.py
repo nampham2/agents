@@ -643,7 +643,10 @@ def _live(state: dict[str, Any]) -> list[str]:
 
 
 def finish_cancel(ctx: "Context", ledger: "Ledger") -> None:
-    """With no runner live: end what is left (`cancelled`, usage reconciled) and record the cancellation."""
+    """With no runner live: end what is left (`cancelled`, usage reconciled) and record the cancellation,
+    once no command-backend evaluation is still waiting for the backend to confirm it stopped."""
+    from autoresearch_backend import outstanding
+
     assert ctx.workspace is not None
     with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
         state = transaction.state
@@ -651,6 +654,8 @@ def finish_cancel(ctx: "Context", ledger: "Ledger") -> None:
             directory = _attempt_files(ctx.workspace, ledger.campaign, attempt)
             usage = parse_attempt_usage(state, state["attempts"][attempt], directory)
             record_end(transaction, attempt, Ending("cancelled"), usage, directory)
+        if outstanding(state):
+            return  # `poll` records the cancellation once the backend has confirmed every stop
         pending = sorted(name for name, record in state["evaluations"].items() if record["status"] in PENDING)
         transaction.append("campaign_cancelled", {"outstanding_evaluations": pending}, key="cancelled")
 
@@ -707,11 +712,14 @@ def _exhausted(ctx: "Context", ledger: "Ledger", state: dict[str, Any]) -> str |
 
 def _step(ctx: "Context", ledger: "Ledger", progress: Progress, max_attempts: int | None) -> str | None:
     """One pass of the serial loop; a stop reason ends the run."""
+    from autoresearch_backend import poll_campaign
+
     assert ctx.workspace is not None
     branch = TRUNK
     stop = _checkpoint(ctx, ledger, _read(ledger), branch)
     if stop is not None:
         return stop
+    poll_campaign(ctx, ledger.campaign)  # results of the command backend arrive without a model turn
     progress.add_queue(process_queue(ctx, ledger.campaign))
     state = _read(ledger)
     stop = _branch_stop(state, branch) or _checkpoint(ctx, ledger, state, branch) or _exhausted(ctx, ledger, state)
@@ -734,6 +742,8 @@ def _decisions(state: dict[str, Any], submissions: list[dict[str, Any]]) -> list
 
 def run(ctx: "Context", campaign: str, *, max_attempts: int | None) -> dict[str, Any]:
     """`run`: the serial policy until a stop reason (section 5.2)."""
+    from autoresearch_evaluate import marker_scope
+
     assert ctx.workspace is not None
     ledger = _ledger(ctx, campaign)
     with run_lock(ctx.workspace, campaign) as held:
@@ -746,8 +756,9 @@ def run(ctx: "Context", campaign: str, *, max_attempts: int | None) -> dict[str,
             raise UsageError("usage", "host none runs no headless worker; use `attempt`", {"host": "none"})
         progress = Progress()
         stop = None
-        while stop is None:
-            stop = _step(ctx, ledger, progress, max_attempts)
+        with marker_scope():
+            while stop is None:
+                stop = _step(ctx, ledger, progress, max_attempts)
     state = _read(ledger)
     answer = {
         "campaign": campaign,
@@ -793,7 +804,13 @@ def pause(ctx: "Context", campaign: str, branch: str | None, reason: str | None)
     return {"campaign": campaign, "intent": intent}
 
 
-def resume(ctx: "Context", campaign: str, branch: str | None) -> dict[str, Any]:
+def resume(
+    ctx: "Context", campaign: str, branch: str | None, *, new_segment: bool = False, base: str | None = None
+) -> dict[str, Any]:
+    if base is not None and not new_segment:
+        raise UsageError("usage", "--base names the base of a new segment; add --new-segment", {"base": base})
+    if new_segment:
+        return resume_new_segment(ctx, campaign, base)
     ledger = _ledger(ctx, campaign)
     with ledger.transaction("operator", timeout=_timeout(ctx)) as transaction:
         state = transaction.state
@@ -805,7 +822,7 @@ def resume(ctx: "Context", campaign: str, branch: str | None) -> dict[str, Any]:
         else:
             reason = state.get("paused_reason")
             if state["status"] == "paused" and reason not in RESUMABLE:
-                message = f"paused for {reason}: the profile and baseline must be re-established (a new segment)"
+                message = f"paused for {reason}: re-establish the profile and baseline with `resume --new-segment`"
                 raise RefusedError("campaign_paused", message, {"reason": reason})
             transaction.append("resume_requested", {"scope": "campaign"})
             if state["status"] == "paused":
@@ -814,8 +831,27 @@ def resume(ctx: "Context", campaign: str, branch: str | None) -> dict[str, Any]:
     return {"campaign": campaign, "status": status}
 
 
+def resume_new_segment(ctx: "Context", campaign: str, base: str | None) -> dict[str, Any]:
+    """`resume --new-segment [--base REV]`: re-resolve the profile at a named base commit (default the
+    leader's), open the next comparison segment and establish its baseline before any comparison."""
+    from autoresearch_contract import open_segment
+    from autoresearch_evaluate import establish_baseline
+
+    assert ctx.workspace is not None
+    ledger = _ledger(ctx, campaign)
+    with run_lock(ctx.workspace, campaign) as held:
+        if not held:
+            raise RefusedError("runner_active", f"a run of {campaign} holds its run lock", {"campaign": campaign})
+        _refuse_finished(_read(ledger))
+        segment = open_segment(ctx, campaign, base)
+        baseline = establish_baseline(ctx, campaign)
+    return {"campaign": campaign, "status": _read(ledger)["status"], "segment": segment, "baseline": baseline}
+
+
 def cancel(ctx: "Context", campaign: str, reason: str | None) -> dict[str, Any]:
-    """Persist the cancellation, fence and kill live attempts; without a runner, finish it here."""
+    """Persist the cancellation, fence and kill live attempts, ask the backend to cancel its jobs;
+    without a runner, finish it here (a backend job holds the end back until it is confirmed)."""
+    from autoresearch_backend import cancel_evaluation, outstanding
     from autoresearch_procs import kill_group
 
     assert ctx.workspace is not None
@@ -830,15 +866,18 @@ def cancel(ctx: "Context", campaign: str, reason: str | None) -> dict[str, Any]:
             transaction.append("attempt_fenced", {"reason": "cancelled"}, key=f"fence:{attempt}", attempt=attempt)
         groups = [state["attempts"][attempt]["pgid"] for attempt in live if state["attempts"][attempt]["pgid"]]
         grace = resolved_contract(ctx, campaign, state)["host"]["kill_grace_seconds"]
+        remote = [name for name in outstanding(state) if state["evaluations"][name]["status"] != "cancel_requested"]
     for pgid in groups:
         kill_group(pgid, grace)
+    for evaluation in remote:
+        cancel_evaluation(ctx, campaign, evaluation)
     with run_lock(ctx.workspace, campaign) as held:
         if held and _read(ledger)["status"] != "cancelled":
             finish_cancel(ctx, ledger)
     return {
         "campaign": campaign,
         "killed_attempts": live,
-        "cancel_requested_evaluations": [],
+        "cancel_requested_evaluations": remote,
         "status": _read(ledger)["status"],
     }
 
@@ -865,7 +904,7 @@ def pause_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, 
 
 
 def resume_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:
-    return resume(ctx, arguments.campaign, arguments.branch)
+    return resume(ctx, arguments.campaign, arguments.branch, new_segment=arguments.new_segment, base=arguments.base)
 
 
 def cancel_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:

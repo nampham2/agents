@@ -210,6 +210,9 @@ def fence_reason(state: dict[str, Any], record: dict[str, Any]) -> str | None:
     attempt = state["attempts"].get((submission or {}).get("attempt") or "")
     if attempt is not None and attempt["fenced"]:
         return "superseded"
+    incumbent = record.get("incumbent_commit")
+    if record.get("role") == "confirmation" and incumbent != (state["leader"] or {}).get("commit"):
+        return "superseded"  # confirmed against an incumbent that is no longer the leader
     round_ = state["rounds"].get(record.get("round") or "")
     if round_ is not None and round_["status"] != "open":
         return "round_closed"
@@ -344,12 +347,14 @@ def _repeat_verdict(state: dict[str, Any], evaluation: str) -> Verdict:
     return Verdict("inconclusive", record["submission"], REPEAT, "repeat agrees; leader unchanged", stats)
 
 
-def _segment_verdict(state: dict[str, Any], evaluation: str, rules: dict[str, Any]) -> Verdict:
+def _segment_verdict(state: dict[str, Any], evaluation: str, rules: dict[str, Any]) -> Verdict | None:
+    """A reject for an evaluation of an earlier comparison segment: segments are never compared."""
     record = state["evaluations"][evaluation]
-    if record["segment"] != state["segment"]:
-        reason = f"evaluated in {record['segment']}, the current segment is {state['segment']}"
-        return Verdict("reject", record["submission"], DETERMINISTIC, reason, {"score": None})
-    return decide_deterministic(state["leader"], candidate_view(state, evaluation), rules)
+    if record["segment"] == state["segment"]:
+        return None
+    reason = f"evaluated in {record['segment']}, the current segment is {state['segment']}"
+    rule = PAIRED if rules["mode"] == "paired-latency" else DETERMINISTIC
+    return Verdict("reject", record["submission"], rule, reason, {"score": None})
 
 
 def _paired_candidate(ctx: "Context", campaign: str, state: dict[str, Any], evaluation: str, rules: dict) -> tuple:
@@ -377,9 +382,12 @@ def _verdict(ctx: "Context", campaign: str, state: dict[str, Any], evaluation: s
     record = state["evaluations"][evaluation]
     if record["role"] == "repeat":
         return _repeat_verdict(state, evaluation), [evaluation]
+    across = _segment_verdict(state, evaluation, rules)
+    if across is not None:
+        return across, [evaluation]
     if rules["mode"] == "paired-latency":
         return _paired_candidate(ctx, campaign, state, evaluation, rules)
-    return _segment_verdict(state, evaluation, rules), [evaluation]
+    return decide_deterministic(state["leader"], candidate_view(state, evaluation), rules), [evaluation]
 
 
 def _fenced(reason: str) -> dict[str, Any]:

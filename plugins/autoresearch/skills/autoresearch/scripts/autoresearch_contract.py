@@ -402,17 +402,22 @@ def contract_digest(resolved: dict[str, Any]) -> str:
     return _digest(resolved)
 
 
+def resolved_path(layout: Layout, campaign: str, segment: str) -> Path:
+    """`resolved.json` for the first segment; `resolved-<seg>.json` for a segment opened later."""
+    if segment == FIRST_SEGMENT:
+        return layout.resolved(campaign)
+    return layout.campaign_dir(campaign) / f"resolved-{segment}.json"
+
+
 def load_resolved(layout: Layout, campaign: str, state: dict[str, Any]) -> dict[str, Any] | None:
-    """The frozen resolved contract, checked against the digest the ledger recorded; None before the freeze."""
+    """The frozen resolved contract of the current segment, checked against the digest the ledger
+    recorded; None before the freeze."""
     if state["resolved_sha256"] is None:
         return None
-    data = layout.resolved(campaign).read_bytes()
+    path = resolved_path(layout, campaign, state.get("resolved_segment", FIRST_SEGMENT))
+    data = path.read_bytes()
     if sha256_bytes(data) != state["resolved_sha256"]:
-        raise ConfigError(
-            "immutable_conflict",
-            f"{layout.resolved(campaign)} differs from the digest in the ledger",
-            {"path": str(layout.resolved(campaign))},
-        )
+        raise ConfigError("immutable_conflict", f"{path} differs from the digest in the ledger", {"path": str(path)})
     import json
 
     return json.loads(data)
@@ -457,7 +462,6 @@ def _base_commit(repo: Path, base: str) -> str:
 def freeze(ctx: "Context", contract_path: Path, repo_flag: Path) -> Frozen:
     """Parse, validate and resolve; refuses before anything is written."""
     from autoresearch_git import toplevel
-    from autoresearch_hosts import host_version
 
     path = contract_path if contract_path.is_absolute() else ctx.cwd / contract_path
     data = read_contract_bytes(path)
@@ -466,13 +470,20 @@ def freeze(ctx: "Context", contract_path: Path, repo_flag: Path) -> Frozen:
     assert ctx.workspace is not None
     refuse_inside_target(ctx.workspace, repo)
     base = _base_commit(repo, contract["base"] or "HEAD")
+    overlay = active_overlay(Layout(ctx.workspace), contract)
+    return Frozen(data, contract, repo, resolve_at(contract, repo, base, overlay))
+
+
+def resolve_at(contract: dict[str, Any], repo: Path, base: str, overlay: dict[str, Any]) -> dict[str, Any]:
+    """Resolve the contract against the profile, harness and workloads at commit `base`."""
+    from autoresearch_hosts import host_version
+
     name = contract["evaluation"]["profile"]
     source = read_profile(repo, base, name)
     document = validate_profile(source.document, mutable_paths=contract["mutable_paths"], name=name)
-    overlay = active_overlay(Layout(ctx.workspace), contract)
     host = {"name": contract["host"]["name"], "version": host_version(contract["host"]["name"])}
     profile = {"document": document, "blob": source.blob, "sha256": source.sha256}
-    return Frozen(data, contract, repo, resolve(contract, repo, base, profile, overlay, host))
+    return resolve(contract, repo, base, profile, overlay, host)
 
 
 def _claim(layout: Layout, frozen: Frozen, campaign_id: str | None, now: Any) -> str:
@@ -544,6 +555,54 @@ def record(ctx: "Context", layout: Layout, frozen: Frozen, campaign: str) -> Non
         transaction.append("segment_opened", segment, key=f"segment:{FIRST_SEGMENT}", segment=FIRST_SEGMENT)
 
 
+# What changed between two resolutions decides a new segment's reason (section 4.2); nothing changed
+# is `rebaseline` (a drifted evaluator or an invalid baseline re-established on the same inputs).
+SEGMENT_REASONS = (
+    ("evaluator_changed", ("profile", "evaluator_sha256", "check_sha256", "harness_blobs")),
+    ("workload_changed", ("workloads",)),
+    ("environment_changed", ("environment_sha256",)),
+)
+
+
+def segment_reason(before: dict[str, Any], after: dict[str, Any]) -> str:
+    for reason, keys in SEGMENT_REASONS:
+        if any(before["resolution"][key] != after["resolution"][key] for key in keys):
+            return reason
+    return "rebaseline"
+
+
+def open_segment(ctx: "Context", campaign: str, base: str | None) -> str:
+    """Re-resolve the frozen contract at `base` (default: the leader's commit) and open the next
+    comparison segment, whose baseline the caller establishes; returns the segment id."""
+    from autoresearch_ledger import campaign_ledger, lock_timeout
+    from autoresearch_state import fold
+
+    assert ctx.workspace is not None
+    layout = Layout(ctx.workspace)
+    ledger = campaign_ledger(ctx.workspace, campaign, now=ctx.now)
+    state = fold(ledger.read(), campaign)
+    current = load_resolved(layout, campaign, state)
+    assert current is not None  # a campaign with a ledger was frozen by init
+    repo = Path(state["repo"])
+    commit = _base_commit(repo, base or (state["leader"] or {}).get("commit") or current["resolution"]["base_commit"])
+    contract = validate_contract(
+        load_bytes(layout.contract(campaign).read_bytes(), source=str(layout.contract(campaign)))
+    )
+    resolved = resolve_at(contract, repo, commit, current["resolution"]["overlay"]["document"])
+    segment = f"seg-{len(state['segments']) + 1}"
+    frozen = Frozen(b"", contract, repo, resolved)
+    write_once(resolved_path(layout, campaign, segment), canonical_json(resolved).encode())
+    data = {
+        "reason": segment_reason(current, resolved),
+        "environment_sha256": resolved["resolution"]["environment_sha256"],
+        "baseline_commit": commit,
+    }
+    with ledger.transaction("operator", timeout=lock_timeout(ctx.env)) as transaction:
+        transaction.append("contract_frozen", _frozen_event(frozen), key=f"freeze:{segment}", segment=segment)
+        transaction.append("segment_opened", data, key=f"segment:{segment}", segment=segment)
+    return segment
+
+
 def init_campaign(ctx: "Context", arguments: "argparse.Namespace") -> dict[str, Any]:
     """The `init` command: freeze the contract into a new (or the named) campaign's ledger."""
     from autoresearch_git import is_dirty
@@ -579,6 +638,7 @@ def _on_initialized(state: dict[str, Any], event: dict[str, Any]) -> None:
 def _on_frozen(state: dict[str, Any], event: dict[str, Any]) -> None:
     state["resolved_sha256"] = event["data"]["resolved_sha256"]
     state["segment"] = event["segment"]
+    state["resolved_segment"] = event["segment"]
 
 
 @register("segment_opened")
@@ -592,3 +652,4 @@ def _on_segment(state: dict[str, Any], event: dict[str, Any]) -> None:
     }
     state["segment"] = event["segment"]
     state["status"] = "baselining"
+    state["paused_reason"] = None

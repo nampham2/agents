@@ -127,6 +127,7 @@ def test_minimal_contract_init_freezes_a_resolved_contract(
         ".autoresearch/score.py",
         ".autoresearch/profiles/api-latency-v1.yaml",
         ".autoresearch/profiles/bundle-bytes-v1.yaml",
+        ".autoresearch/profiles/remote-v1.yaml",
         ".autoresearch/profiles/toy-v1.yaml",
     }
     assert resolution["host"] == {

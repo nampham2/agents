@@ -156,12 +156,23 @@ backend:
   kind: local
 """
 
+# The toy profile with the generic command backend; `fake-backend` is the fixture's script on PATH.
+REMOTE_PROFILE = TOY_PROFILE.replace("toy-v1", "remote-v1") + (
+    "backend:\n"
+    "  kind: command\n"
+    "  submit: [fake-backend, submit]\n"
+    "  status: [fake-backend, status]\n"
+    "  cancel: [fake-backend, cancel]\n"
+    "  command_timeout_seconds: 10\n"
+)
+
 TOY_FILES = {
     "src/value.txt": "12345\n",
     "src/util.py": "VALUE = 1\n",
     ".autoresearch/profiles/toy-v1.yaml": TOY_PROFILE,
     ".autoresearch/profiles/bundle-bytes-v1.yaml": BUNDLE_PROFILE,
     ".autoresearch/profiles/api-latency-v1.yaml": LATENCY_PROFILE,
+    ".autoresearch/profiles/remote-v1.yaml": REMOTE_PROFILE,
     ".autoresearch/score.py": TOY_SCORE,
     ".autoresearch/check.py": "print('check')\n",
     "traces/dev.jsonl": '{"request": 1}\n',
@@ -398,3 +409,99 @@ def init_contract(
     code, payload = run_cli(capsys, [*argv, *extra])
     assert code == 0, payload
     return payload
+
+
+# A fake command backend (section 10.1): `fake-backend submit|status|cancel` logs each call to
+# `calls.jsonl` and keeps its jobs in `jobs.json`, keyed by `AUTORESEARCH_EVAL_ID`. `plan.json` sets
+# its behaviour: `submit` is `ok`, `drop` (the job starts, the response is lost), `lose` (a handle is
+# answered, the job is never kept) or `fail`; `status` is `ok`, `unknown` or `garbage`; `states` is the
+# sequence of states a new job reports, one per status call (the last repeats); `after_cancel`, kept
+# with the job at submit, replaces it on cancel (cancelling a job it does not hold fails); `result`
+# (or `result_file`), `checks` and the timing fields are reported with a terminal state.
+FAKE_BACKEND = """\
+import json, os, pathlib, sys
+
+op = sys.argv[1]
+state = pathlib.Path(os.environ["FAKE_BACKEND_DIR"])
+plan = json.loads((state / "plan.json").read_text())
+jobs_file = state / "jobs.json"
+jobs = json.loads(jobs_file.read_text()) if jobs_file.exists() else {}
+names = ("AUTORESEARCH_",)
+record = {"op": op, "env": {key: value for key, value in os.environ.items() if key.startswith(names)}}
+with (state / "calls.jsonl").open("a") as handle:
+    handle.write(json.dumps(record) + "\\n")
+key = os.environ["AUTORESEARCH_EVAL_ID"]
+job = jobs.get(key)
+answer = None
+if op == "submit":
+    mode = plan.get("submit", "ok")
+    if mode == "fail":
+        sys.exit(1)
+    if job is None:
+        job = {"handle": "h-" + str(len(jobs) + 1), "states": list(plan.get("states", ["succeeded"])),
+               "after_cancel": list(plan.get("after_cancel", ["cancelled"]))}
+        if mode != "lose":
+            jobs[key] = job
+    if mode != "drop":
+        answer = {"handle": job["handle"], "state": "queued"}
+elif op == "status":
+    mode = plan.get("status", "ok")
+    if mode == "garbage":
+        print("not json")
+    elif mode == "unknown":
+        answer = {"state": "unknown"}
+    elif job is None:
+        answer = {"state": "not_found"}
+    else:
+        current = job["states"][0]
+        if len(job["states"]) > 1:
+            job["states"].pop(0)
+        answer = {"state": current, "handle": job["handle"]}
+        if current in ("succeeded", "failed", "cancelled"):
+            answer.update(plan.get("timing", {"queue_seconds": 4, "execution_seconds": 2, "billed_seconds": 3}))
+        if current in ("succeeded", "failed"):
+            if "result_file" in plan:
+                answer["result_file"] = plan["result_file"]
+            else:
+                answer["result"] = plan.get("result", {"schema_version": 1, "metrics": {"bytes": 10}})
+            answer["checks"] = plan.get("checks", {"toy-check": {"status": "pass", "exit_code": 0, "seconds": 1}})
+else:
+    if job is None:
+        sys.exit(2)
+    job["states"] = job["after_cancel"]
+    answer = {"state": "cancel_requested"}
+jobs_file.write_text(json.dumps(jobs))
+if answer is not None:
+    print(json.dumps(answer))
+"""
+
+
+class FakeBackend(NamedTuple):
+    bin: Path
+    state: Path
+
+    def plan(self, **settings: Any) -> None:
+        (self.state / "plan.json").write_text(json.dumps(settings), encoding="utf-8")
+
+    def calls(self, op: str | None = None) -> list[dict[str, Any]]:
+        path = self.state / "calls.jsonl"
+        lines = path.read_text().splitlines() if path.exists() else []
+        return [call for call in map(json.loads, lines) if op is None or call["op"] == op]
+
+    def env(self) -> dict[str, str]:
+        return {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "FAKE_BACKEND_DIR": str(self.state)}
+
+
+@pytest.fixture
+def fake_backend(tmp_path: Path) -> FakeBackend:
+    import sys
+
+    directory, state = tmp_path / "backend-bin", tmp_path / "backend-state"
+    directory.mkdir()
+    state.mkdir()
+    path = directory / "fake-backend"
+    path.write_text(f"#!{sys.executable}\n{FAKE_BACKEND}", encoding="utf-8")
+    path.chmod(0o755)
+    backend = FakeBackend(directory, state)
+    backend.plan()
+    return backend

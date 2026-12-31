@@ -284,10 +284,10 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 3 Experiment contract (minimal and expanded) | `autoresearch_contract`, `autoresearch_yaml` | done (T05 freeze; T06 baseline pin and clean evaluation at init) |
 | 3 Four limits, reservations, worker-minutes | `autoresearch_budget` | done (T05: caps, admission, reconciliation fold; T08: runner admission, timeout kill, actual or reserved charge, overshoot reported) |
 | 3 Connecting an existing repository, onboarding test | `autoresearch_profiles`; operator reference | partial (T05: profiles read at base, schema; operator reference T12) |
-| 3 Evaluations that outlive the agent | `autoresearch_backend` (generic command backend) | planned |
+| 3 Evaluations that outlive the agent | `autoresearch_backend` (generic command backend) | done (T09: submit/status/cancel commands, evaluation id as idempotency key, request and reservation durable before submission, status lookup before any submit, unknown holds the reservation, `poll`, cancellation that waits for the backend, late completions fenced; a changed evaluator, workload or environment opens a new comparison segment with `resume --new-segment`) |
 | 3 Vendor CI, ML scheduler, replay backends | not implemented | deferred |
 | 4 Identify, verify and pin, check the full change | `autoresearch_submit`, `autoresearch_scope` | done (T06) |
-| 4 Evaluate cleanly, record evidence | `autoresearch_evaluate` | done (T06: deterministic local runs; paired runs T07, command backend T09) |
+| 4 Evaluate cleanly, record evidence | `autoresearch_evaluate` | done (T06: deterministic local runs; paired runs T07; T09: command-backend results validated like local runs) |
 | 4 Deterministic scores | `autoresearch_decide` | done (T07: signed gain against the minimum, ties keep the incumbent, submission-order tie break, repeat check pauses the profile) |
 | 4 Noisy scores, final untouched inputs | `autoresearch_stats`, `autoresearch_confirm`, `autoresearch_decide` | done (T07: seeded paired order under a timing slot, throughput floor, median paired gain with bootstrap lower bound, final held-out run once per final set) |
 | 5 Pointers: working tip, best verified, leader | `autoresearch_state`, `autoresearch_report` | done (T08: tip and best per branch, leader by decision; shown by `status` and `report`) |
@@ -295,9 +295,9 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 5 Fork policy, paper schedule, local pilot | `autoresearch_schedule`, `autoresearch_rounds`, `autoresearch_pool` | planned |
 | 5 Fresh branch packet, recovery packet | `autoresearch_packets` | done (T08; overlay prompt and handoff applied) |
 | 5 Full tree-search scheduler (AIDE) | not implemented (optional in the design) | deferred |
-| 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | partial (T04: ledger, tail repair, corruption stop; T06: evidence layout, unreproducible submissions, sub ref re-pin; T08: lost attempts, interrupted local evaluations, summary view; command backend T09) |
+| 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | partial (T04: ledger, tail repair, corruption stop; T06: evidence layout, unreproducible submissions, sub ref re-pin; T08: lost attempts, interrupted local evaluations, summary view; T09: only evaluations whose process died are interrupted, command-backend evaluations reconciled by status lookup) |
 | 6 Durable worker pool on a coordinator store | JSONL under flock instead (DEV-STORE) | changed |
-| 6 Interruption table | section 8 of the architecture document; tests listed there | partial (T08: worker timeout and failure limit, pause, cancel, human input; late completions on a backend T09) |
+| 6 Interruption table | section 8 of the architecture document; tests listed there | partial (T08: worker timeout and failure limit, pause, cancel, human input; T09: new segment after an invalid baseline or evaluator drift, duplicate and late completions on a backend; round closure T10) |
 | 7 One runner, two host adapters | `autoresearch_hosts`, `autoresearch_runner` | done (T08: argv, environment, usage parsing, transcript location; usage field names confirmed by the real-host smoke) |
 | 7 Protocol in repository `.claude/skills` / `.pi/skills` | plugin skill plus `autoresearch pointer` (DEV-PROTOCOL) | changed |
 | 7 Claude hooks, Pi extension | not implemented (DEV-HOOKS) | deferred |

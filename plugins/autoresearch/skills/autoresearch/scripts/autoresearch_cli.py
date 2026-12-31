@@ -117,7 +117,11 @@ DEFINITIONS: dict[str, CommandDefinition] = {
     "poll": CommandDefinition("operator", "advance asynchronous evaluations", (OPTIONAL_CAMPAIGN,)),
     "status": CommandDefinition("both", "show campaign status, or the attempt's view", (OPTIONAL_CAMPAIGN,)),
     "pause": CommandDefinition("operator", "pause a campaign or one branch", (CAMPAIGN, BRANCH, REASON)),
-    "resume": CommandDefinition("operator", "resume a paused campaign or branch", (CAMPAIGN, BRANCH)),
+    "resume": CommandDefinition(
+        "operator",
+        "resume a paused campaign or branch, or open a new comparison segment",
+        (CAMPAIGN, BRANCH, (("--new-segment",), {"action": "store_true"}), (("--base",), {"metavar": "REV"})),
+    ),
     "cancel": CommandDefinition("operator", "cancel a campaign", (CAMPAIGN, REASON)),
     "answer": CommandDefinition(
         "operator",
@@ -231,6 +235,12 @@ def _runner(name: str) -> Handler:
     return handler
 
 
+def poll_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_backend import poll_command as handler
+
+    return handler(arguments, context)
+
+
 def report_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
     from autoresearch_report import report_command as handler
 
@@ -250,6 +260,7 @@ HANDLERS: dict[str, Handler] = {
     "cancel": _runner("cancel_command"),
     "answer": _runner("answer_command"),
     "report": report_command,
+    "poll": poll_command,
     "pointer": pointer_command,
     "recover": recover_command,
     "init": init_command,

@@ -381,9 +381,10 @@ def test_fence_reasons_cover_closed_campaigns_rounds_and_fenced_completions(ledg
 def test_a_result_from_an_older_segment_is_not_compared(ledger: Ledger) -> None:
     seed_campaign(ledger)
     state = fold(ledger.read())
-    assert decide._segment_verdict(state, "ev-0002", RULES).kind == "promote"
+    assert decide._segment_verdict(state, "ev-0002", RULES) is None  # same segment: the rules decide
     state["segment"] = "seg-2"
     verdict = decide._segment_verdict(state, "ev-0002", RULES)
+    assert verdict is not None
     assert (verdict.kind, verdict.reason) == ("reject", "evaluated in seg-1, the current segment is seg-2")
 
 

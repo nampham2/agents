@@ -7,17 +7,20 @@ supervised with a timeout; the evidence is written before the evaluation event, 
 A crash, a timeout or a bad measurement gives a null score.
 """
 
+import fcntl
 import json
 import math
 import os
 import shutil
-from collections.abc import Mapping
+import time
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import autoresearch_ledger
-from autoresearch_errors import UsageError
-from autoresearch_files import DIRECTORY_MODE, atomic_write, canonical_json, iso, sha256_bytes, sha256_file
+from autoresearch_errors import LockTimeoutError, UsageError
+from autoresearch_files import DIRECTORY_MODE, FILE_MODE, atomic_write, canonical_json, iso, sha256_bytes, sha256_file
 from autoresearch_state import register
 
 if TYPE_CHECKING:
@@ -33,6 +36,63 @@ PASSED_THROUGH = ("PATH", "HOME")
 DONE = ("completed", "invalid")
 REPEATABLE = ("baseline", "candidate", "repeat")
 FIRST_SEGMENT = "seg-1"
+MARKER_POLL_SECONDS = 0.01
+
+
+# The evaluation-in-progress marker: a process that requests or runs a local evaluation holds an
+# exclusive `flock` on `campaigns/<c>/evaluating/<ev>.lock` until its outcome is recorded (or the
+# process ends, when the kernel drops it). `recover` closes as interrupted only an evaluation whose
+# marker it can take, so a live operator `evaluate` is never invalidated.
+MARKERS: dict[Path, int] = {}
+
+
+def marker_path(ws: Path, campaign: str, evaluation: str) -> Path:
+    return ws / "campaigns" / campaign / "evaluating" / f"{evaluation}.lock"
+
+
+def try_marker(ws: Path, campaign: str, evaluation: str) -> int | None:
+    """The marker's descriptor, locked, or None when a live process holds it."""
+    path = marker_path(ws, campaign, evaluation)
+    path.parent.mkdir(mode=DIRECTORY_MODE, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, FILE_MODE)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def hold_marker(ws: Path, campaign: str, evaluation: str, timeout: float = 0.0) -> None:
+    """Hold the evaluation's marker for this process, waiting up to `timeout` for another holder."""
+    path = marker_path(ws, campaign, evaluation)
+    if path in MARKERS:
+        return
+    deadline = time.monotonic() + timeout
+    while (fd := try_marker(ws, campaign, evaluation)) is None:
+        if time.monotonic() >= deadline:
+            message = f"{evaluation} is being evaluated by another live process"
+            raise LockTimeoutError("lock_timeout", message, {"lock": str(path), "timeout": timeout})
+        time.sleep(MARKER_POLL_SECONDS)
+    MARKERS[path] = fd
+
+
+def release_markers(paths: Iterable[Path] | None = None) -> None:
+    """Drop the markers this process holds (all of them by default)."""
+    for path in list(MARKERS if paths is None else paths):
+        fd = MARKERS.pop(path, None)
+        if fd is not None:
+            os.close(fd)
+
+
+@contextmanager
+def marker_scope() -> Iterator[None]:
+    """Release, on the way out, every marker taken inside the block (an error included)."""
+    before = set(MARKERS)
+    try:
+        yield
+    finally:
+        release_markers([path for path in MARKERS if path not in before])
 
 
 class EvidencePaths(NamedTuple):
@@ -406,12 +466,13 @@ def missing_artifacts(layout: "Layout", campaign: str, manifest: list[dict[str, 
     ]
 
 
-def _usage(seconds: float, reservation: dict[str, Any], evaluation: str) -> dict[str, Any]:
+def usage_record(charged: dict[str, Any], reservation: dict[str, Any], evaluation: str, known: bool = True) -> dict:
+    """The `usage_reconciled` data of an evaluation: what it is charged, against its reservation."""
     return {
         "target_kind": "evaluation",
         "target": evaluation,
-        "known": True,
-        "charged": {"evaluator_seconds": round(seconds, 3)},
+        "known": known,
+        "charged": charged,
         "reservation": reservation,
         "overshoot_tokens": 0,
         "pool": reservation["pool"],
@@ -467,28 +528,40 @@ def _completion(document: dict[str, Any], result_sha: str) -> tuple[str, dict[st
     return kind, data
 
 
-def record_outcome(ledger: "Ledger", ctx: "Context", job: Job, document: dict[str, Any]) -> None:
+def record_outcome(
+    ledger: "Ledger",
+    ctx: "Context",
+    job: Job,
+    document: dict[str, Any],
+    *,
+    usage: dict[str, Any] | None = None,
+    actor: str = "operator",
+) -> None:
     """Append the completion (or invalidity), the evaluator charge and, for a baseline, its outcome.
 
     A completion whose attempt was fenced, whose round closed or whose campaign stopped is recorded
-    with `fenced: true` and charged, and is never decided (section 7.4).
+    with `fenced: true` and charged, and is never decided (section 7.4). `usage` replaces the local
+    charge (the run's seconds); the evaluation's marker is released once the outcome is durable.
     """
     from autoresearch_decide import fence_reason
     from autoresearch_ledger import lock_timeout
 
     result_sha = sha256_bytes(canonical_json(document).encode())
-    with ledger.transaction("operator", timeout=lock_timeout(ctx.env)) as transaction:
-        if f"done:{job.evaluation}" in transaction.state["keys"]:
-            return
-        kind, data = _completion(document, result_sha)
-        fence = fence_reason(transaction.state, job.record)
-        if fence is not None:
-            data.update(fenced=True, fence_reason=fence)
-        transaction.append(kind, data, key=f"done:{job.evaluation}", evaluation=job.evaluation)
-        usage = _usage(_seconds(document), job.record["reservation"], job.evaluation)
-        transaction.append("usage_reconciled", usage, key=f"usage:{job.evaluation}")
-        if job.record["role"] == "baseline":
-            _baseline_outcome(transaction, job, document)
+    with ledger.transaction(actor, timeout=lock_timeout(ctx.env)) as transaction:
+        if f"done:{job.evaluation}" not in transaction.state["keys"]:
+            if usage is None:
+                seconds = {"evaluator_seconds": round(_seconds(document), 3)}
+                usage = usage_record(seconds, job.record["reservation"], job.evaluation)
+            kind, data = _completion(document, result_sha)
+            fence = fence_reason(transaction.state, job.record)
+            if fence is not None:
+                data.update(fenced=True, fence_reason=fence)
+            transaction.append(kind, data, key=f"done:{job.evaluation}", evaluation=job.evaluation)
+            transaction.append("usage_reconciled", usage, key=f"usage:{job.evaluation}")
+            if job.record["role"] == "baseline":
+                _baseline_outcome(transaction, job, document)
+    assert ctx.workspace is not None
+    release_markers([marker_path(ctx.workspace, job.campaign, job.evaluation)])
 
 
 def mark_unreproducible(ledger: "Ledger", ctx: "Context", job: Job, missing: dict[str, Any]) -> None:
@@ -500,8 +573,10 @@ def mark_unreproducible(ledger: "Ledger", ctx: "Context", job: Job, missing: dic
         transaction.append("submission_unreproducible", missing, key=f"unrepro:{submission}", submission=submission)
         data = {"reason": "unreproducible", "score": None, "fenced": False}
         transaction.append("evaluation_invalid", data, key=f"done:{job.evaluation}", evaluation=job.evaluation)
-        usage = _usage(0.0, job.record["reservation"], job.evaluation)
+        usage = usage_record({"evaluator_seconds": 0.0}, job.record["reservation"], job.evaluation)
         transaction.append("usage_reconciled", usage, key=f"usage:{job.evaluation}")
+    assert ctx.workspace is not None
+    release_markers([marker_path(ctx.workspace, job.campaign, job.evaluation)])
 
 
 def summary(state: dict[str, Any], evaluation: str) -> dict[str, Any]:
@@ -519,7 +594,7 @@ def summary(state: dict[str, Any], evaluation: str) -> dict[str, Any]:
 def load_job(ctx: "Context", campaign: str, evaluation: str) -> tuple["Ledger", Job | None, dict[str, Any]]:
     """The ledger, the job (None once the evaluation is done) and the state it was read from."""
     from autoresearch_contract import load_resolved
-    from autoresearch_ledger import campaign_ledger
+    from autoresearch_ledger import campaign_ledger, lock_timeout
     from autoresearch_state import fold
     from autoresearch_workspace import Layout
 
@@ -529,7 +604,12 @@ def load_job(ctx: "Context", campaign: str, evaluation: str) -> tuple["Ledger", 
     record = state["evaluations"].get(evaluation)
     if record is None:
         raise UsageError("usage", f"no evaluation {evaluation} in campaign {campaign}", {"evaluation": evaluation})
+    if record["backend"] == "local" and record["status"] not in DONE:
+        hold_marker(ctx.workspace, campaign, evaluation, lock_timeout(ctx.env))  # a live holder finishes first
+        state = fold(ledger.read(), campaign)
+        record = state["evaluations"][evaluation]
     if record["status"] in DONE:
+        release_markers([marker_path(ctx.workspace, campaign, evaluation)])
         return ledger, None, state
     resolved = load_resolved(Layout(ctx.workspace), campaign, state)
     assert resolved is not None  # an evaluation is only requested after the freeze
@@ -573,9 +653,20 @@ def pin(repo: Path, ref: str, commit: str) -> None:
         create_ref(repo, ref, commit)
 
 
-def request_baseline(ctx: "Context", campaign: str) -> str | None:
-    """Pin the segment's baseline commit and request its evaluation once; the evaluation id, or None
-    when the profile's backend is not local (the command backend evaluates it, T09)."""
+def append_request(
+    ctx: "Context", transaction: "Transaction", campaign: str, data: dict[str, Any], **ids: str | None
+) -> str:
+    """Allocate the next evaluation id and request it; a local one is marked in progress first."""
+    evaluation = f"ev-{transaction.state['counters']['evaluation'] + 1:04d}"
+    if data["backend"] == "local":
+        assert ctx.workspace is not None
+        hold_marker(ctx.workspace, campaign, evaluation)
+    transaction.append("evaluation_requested", data, key=f"eval:{evaluation}", evaluation=evaluation, **ids)
+    return evaluation
+
+
+def request_baseline(ctx: "Context", campaign: str) -> str:
+    """Pin the segment's baseline commit and request its evaluation once; the evaluation id."""
     from autoresearch_budget import admit_evaluation
     from autoresearch_contract import load_resolved
     from autoresearch_git import tree_of
@@ -590,8 +681,6 @@ def request_baseline(ctx: "Context", campaign: str) -> str | None:
     assert resolved is not None
     profile = resolved["resolution"]["profile"]["document"]
     segment = state["segment"]
-    if profile["backend"]["kind"] != "local":
-        return None
     repo = Path(state["repo"])
     commit = state["segments"][segment]["baseline_commit"]
     ref = baseline_ref(campaign, segment)
@@ -605,27 +694,29 @@ def request_baseline(ctx: "Context", campaign: str) -> str | None:
         if existing is not None:
             return existing
         reservation = admit_evaluation(transaction.state, resolved, profile, "baseline")
-        evaluation = f"ev-{transaction.state['counters']['evaluation'] + 1:04d}"
         data = {
             "role": "baseline",
             "stage": "development",
             "commit": commit,
             "workload": resolved["evaluation"]["search_workload"],
-            "backend": "local",
+            "backend": profile["backend"]["kind"],
             "reservation": reservation.data(),
         }
-        transaction.append(
-            "evaluation_requested", data, key=f"eval:{evaluation}", segment=segment, evaluation=evaluation
-        )
-    return evaluation
+        return append_request(ctx, transaction, campaign, data, segment=segment)
 
 
 def establish_baseline(ctx: "Context", campaign: str) -> dict[str, Any]:
-    """Init's baseline step (section 5.1): pin, evaluate cleanly, record established or invalid."""
-    evaluation = request_baseline(ctx, campaign)
-    if evaluation is None:
-        return {"evaluation": None, "valid": None, "score": None, "status": "pending"}
-    result = evaluate_local(ctx, campaign, evaluation)
+    """Init's baseline step (section 5.1): pin, evaluate cleanly, record established or invalid.
+
+    On the command backend the evaluation is submitted and `poll` finishes it (status `submitted`).
+    """
+    from autoresearch_backend import submit_evaluation
+
+    with marker_scope():
+        evaluation = request_baseline(ctx, campaign)
+        result = submit_evaluation(ctx, campaign, evaluation)
+    if result["valid"] is None:
+        return {"evaluation": evaluation, "valid": None, "score": None, "status": result["state"]}
     status = "established" if result["score"] is not None else "invalid"
     if status == "established":
         publish_baseline(ctx, campaign)
@@ -696,18 +787,15 @@ def request_candidate(ctx: "Context", campaign: str, submission: str) -> str:
         assert resolved is not None
         profile = resolved["resolution"]["profile"]["document"]
         reservation = admit_evaluation(state, resolved, profile, "candidate")
-        evaluation = f"ev-{state['counters']['evaluation'] + 1:04d}"
         data = {
             "role": "candidate",
             "stage": "development",
             "commit": record["commit"],
             "workload": resolved["evaluation"]["search_workload"],
-            "backend": "local",
+            "backend": profile["backend"]["kind"],
             "reservation": reservation.data(),
         }
-        ids = {"segment": state["segment"], "submission": submission, "evaluation": evaluation}
-        transaction.append("evaluation_requested", data, key=f"eval:{evaluation}", **ids)
-    return evaluation
+        return append_request(ctx, transaction, campaign, data, segment=state["segment"], submission=submission)
 
 
 def request_repeat(ctx: "Context", campaign: str, original: str) -> str:
@@ -730,45 +818,44 @@ def request_repeat(ctx: "Context", campaign: str, original: str) -> str:
         if profile["mode"] != "deterministic":
             raise UsageError("usage", "a repeat check needs a deterministic profile", {"mode": profile["mode"]})
         reservation = admit_evaluation(state, resolved, profile, "repeat")
-        evaluation = f"ev-{state['counters']['evaluation'] + 1:04d}"
         data = {
             "role": "repeat",
             "stage": record["stage"],
             "commit": record["commit"],
             "workload": record["workload"],
-            "backend": "local",
+            "backend": profile["backend"]["kind"],
             "reservation": reservation.data(),
             "repeat_of": original,
         }
-        ids = {"segment": state["segment"], "submission": record["submission"], "evaluation": evaluation}
-        transaction.append("evaluation_requested", data, key=f"eval:{evaluation}", **ids)
-    return evaluation
+        ids = {"segment": state["segment"], "submission": record["submission"]}
+        return append_request(ctx, transaction, campaign, data, **ids)
 
 
 def evaluate_and_decide(ctx: "Context", campaign: str, evaluation: str) -> dict[str, Any]:
-    """Run an evaluation, then record the decision it calls for (section 5.3)."""
+    """Run an evaluation (inline on the local backend, submitted on the command backend), then record
+    the decision it calls for (section 5.3); a submitted evaluation is decided by `poll`."""
+    from autoresearch_backend import submit_evaluation
     from autoresearch_decide import conclude
 
-    result = evaluate_local(ctx, campaign, evaluation)
+    result = submit_evaluation(ctx, campaign, evaluation)
     return {**result, "decision": conclude(ctx, campaign, evaluation)}
 
 
 def evaluate_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:
     """`evaluate --submission S`, `--baseline`, `--repeat EV` or `--final`; a decision follows each run."""
     campaign = arguments.campaign
-    if arguments.final:
-        from autoresearch_confirm import run_final
+    with marker_scope():
+        if arguments.final:
+            from autoresearch_confirm import run_final
 
-        return run_final(ctx, campaign)
-    if arguments.baseline:
-        evaluation = request_baseline(ctx, campaign)
-        if evaluation is None:
-            raise UsageError("usage", "the profile's backend is not local; poll evaluates it", {})
-    elif arguments.repeat is not None:
-        evaluation = request_repeat(ctx, campaign, arguments.repeat)
-    else:
-        evaluation = request_candidate(ctx, campaign, arguments.submission)
-    return evaluate_and_decide(ctx, campaign, evaluation)
+            return run_final(ctx, campaign)
+        if arguments.baseline:
+            evaluation = request_baseline(ctx, campaign)
+        elif arguments.repeat is not None:
+            evaluation = request_repeat(ctx, campaign, arguments.repeat)
+        else:
+            evaluation = request_candidate(ctx, campaign, arguments.submission)
+        return evaluate_and_decide(ctx, campaign, evaluation)
 
 
 @register("evaluation_completed")

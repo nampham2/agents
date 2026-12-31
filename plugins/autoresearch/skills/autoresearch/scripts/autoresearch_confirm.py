@@ -73,6 +73,7 @@ def _request(ctx: "Context", campaign: str, data: dict[str, Any], submission: st
     """Reserve and request one confirmation-pool evaluation, or return the matching one `find` names."""
     from autoresearch_budget import admit_evaluation
     from autoresearch_contract import load_resolved
+    from autoresearch_evaluate import append_request
     from autoresearch_ledger import campaign_ledger, lock_timeout
     from autoresearch_workspace import Layout
 
@@ -87,11 +88,8 @@ def _request(ctx: "Context", campaign: str, data: dict[str, Any], submission: st
         assert resolved is not None
         profile = resolved["resolution"]["profile"]["document"]
         reservation = admit_evaluation(state, resolved, profile, data["role"])
-        evaluation = f"ev-{state['counters']['evaluation'] + 1:04d}"
-        data = {**data, "backend": "local", "reservation": reservation.data()}
-        ids = {"segment": state["segment"], "submission": submission, "evaluation": evaluation}
-        transaction.append("evaluation_requested", data, key=f"eval:{evaluation}", **ids)
-    return evaluation
+        data = {**data, "backend": "local", "reservation": reservation.data()}  # timed runs stay local
+        return append_request(ctx, transaction, campaign, data, segment=state["segment"], submission=submission)
 
 
 def confirm_finalist(ctx: "Context", campaign: str, submission: str) -> tuple[str, dict[str, Any]]:

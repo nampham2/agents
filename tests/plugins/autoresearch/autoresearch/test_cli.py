@@ -143,15 +143,19 @@ def test_a_resolved_workspace_reaches_the_not_implemented_handler(
     capsys: pytest.CaptureFixture[str], tmp_path: Path, source: str
 ) -> None:
     if source == "flag":
-        argv, env = ["--workspace", str(tmp_path), "poll", "--campaign", "c1"], {}
+        argv, env = ["--workspace", str(tmp_path), "compare", "--campaign", "c1"], {}
     else:
-        argv, env = ["poll", "--campaign", "c1"], {"AUTORESEARCH_WORKSPACE": str(tmp_path)}
+        argv, env = ["compare", "--campaign", "c1"], {"AUTORESEARCH_WORKSPACE": str(tmp_path)}
     code, payload = _run(capsys, argv, env)
     assert code == cli.EXIT_INTERNAL == 1
     assert payload == {
         "ok": False,
-        "command": "poll",
-        "error": {"code": "not_implemented", "message": "poll is not implemented yet", "details": {"command": "poll"}},
+        "command": "compare",
+        "error": {
+            "code": "not_implemented",
+            "message": "compare is not implemented yet",
+            "details": {"command": "compare"},
+        },
     }
 
 
@@ -207,7 +211,7 @@ def test_main_reads_the_process_environment_by_default(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("AUTORESEARCH_WORKSPACE", str(tmp_path))
-    assert cli.main(["poll"]) == 1
+    assert cli.main(["compare"]) == 1
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "not_implemented"
 
 
