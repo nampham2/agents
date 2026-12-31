@@ -218,6 +218,11 @@ def worker_seconds(state: dict[str, Any]) -> float:
     return sum(attempt.get("seconds") or 0 for attempt in state["attempts"].values())
 
 
+def _number(identifier: str | None) -> int:
+    """The counter value of an id such as `job-0003`; 0 for none."""
+    return int(identifier.rsplit("-", 1)[1]) if identifier else 0
+
+
 @register("attempt_reserved")
 def _on_attempt_reserved(state: dict[str, Any], event: dict[str, Any]) -> None:
     data = event["data"]
@@ -238,8 +243,11 @@ def _on_attempt_reserved(state: dict[str, Any], event: dict[str, Any]) -> None:
         "submissions": [],
         "seconds": None,
         "reconciled": False,
+        "started_at": None,
+        "dev_scores": 0,
     }
     state["counters"]["attempt"] += 1
+    state["counters"]["job"] = max(state["counters"]["job"], _number(event["job"]))
     state["budget"]["reserved"]["tokens"] += data["reservation"]["tokens"]
     state["budget"]["reserved"]["trials"] += 1
 
@@ -247,7 +255,9 @@ def _on_attempt_reserved(state: dict[str, Any], event: dict[str, Any]) -> None:
 @register("attempt_started")
 def _on_attempt_started(state: dict[str, Any], event: dict[str, Any]) -> None:
     attempt = state["attempts"][event["attempt"]]
-    attempt.update(status="running", pid=event["data"]["pid"], pgid=event["data"]["pgid"])
+    attempt.update(
+        status="running", pid=event["data"]["pid"], pgid=event["data"]["pgid"], started_at=event["timestamp"]
+    )
 
 
 @register("attempt_ended")
@@ -276,8 +286,18 @@ def _on_evaluation_requested(state: dict[str, Any], event: dict[str, Any]) -> No
         "reservation": reservation,
         "backend": data["backend"],
         "reconciled": False,
+        "commit": data["commit"],
+        "workload": data["workload"],
+        "segment": event["segment"],
+        "round": event["round"],
     }
     state["counters"]["evaluation"] += 1
+    if data["role"] == "baseline":
+        state["segments"][event["segment"]]["baseline_evaluation"] = event["evaluation"]
+    submission = state["submissions"].get(event["submission"] or "")
+    if submission is not None:
+        submission["status"] = "evaluating"
+        submission["evaluations"].append(event["evaluation"])
     reserved = state["budget"]["reserved"]
     key = f"evaluator_seconds_{reservation['pool']}"
     reserved[key] = reserved.get(key, 0) + reservation["evaluator_seconds"]

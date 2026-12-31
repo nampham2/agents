@@ -108,7 +108,8 @@ def test_minimal_contract_init_freezes_a_resolved_contract(
     assert payload["segment"] == "seg-1"
     assert payload["overlay_revision"] == "rev-0"
     assert payload["operator_checkout_dirty"] is False
-    assert payload["baseline"] == {"evaluation": None, "valid": None, "score": None, "status": "pending"}
+    # The baseline is the base commit, evaluated cleanly: 16 bytes of src/ in the toy repository.
+    assert payload["baseline"] == {"evaluation": "ev-0001", "valid": True, "score": 16, "status": "established"}
 
     directory = ws / "campaigns" / campaign
     assert (directory / "contract.yaml").read_bytes() == path.read_bytes()
@@ -152,8 +153,21 @@ def test_minimal_contract_init_freezes_a_resolved_contract(
     assert resolved["search"]["round"]["result_grace_minutes"] == 0
 
     events = _events(ws, campaign)
-    assert [event["type"] for event in events] == ["campaign_initialized", "contract_frozen", "segment_opened"]
-    initialized, frozen, segment = (event["data"] for event in events)
+    assert [event["type"] for event in events] == [
+        "campaign_initialized",
+        "contract_frozen",
+        "segment_opened",
+        "baseline_pinned",
+        "evaluation_requested",
+        "evaluation_completed",
+        "usage_reconciled",
+        "baseline_established",
+    ]
+    assert git(toy_repo, "rev-parse", f"refs/autoresearch/{campaign}/baseline") == base
+    assert not (ws / "worktrees" / campaign / "eval-ev-0001").exists()
+    result = json.loads((directory / "evidence/ev-0001/result.json").read_bytes())
+    assert (result["role"], result["score"], result["checks_passed"]) == ("baseline", 16, True)
+    initialized, frozen, segment = (event["data"] for event in events[:3])
     assert initialized["contract_sha256"] == sha256_bytes(path.read_bytes())
     assert (initialized["overlay_revision"], initialized["overlay_arm"], initialized["retro"]) == (
         "rev-0",
@@ -302,7 +316,8 @@ def test_init_is_idempotent_on_retry_and_records_one_frozen_contract(
     assert first[0] == 0
     events = _events(ws, "bundle-size-x")
     assert [event["type"] for event in events].count("contract_frozen") == 1
-    assert len(events) == 3
+    assert [event["type"] for event in events].count("evaluation_requested") == 1
+    assert len(events) == 8
 
 
 def test_a_retry_after_a_crash_completes_the_freeze(
@@ -315,11 +330,11 @@ def test_a_retry_after_a_crash_completes_the_freeze(
     path = write_contract(tmp_path, MINIMAL)
     crash_at("after_append:campaign_initialized")
     with pytest.raises(SimulatedCrash):
-        _init(capsys, ws, path, toy_repo, "--campaign-id", "c-1")
+        _init(capsys, ws, path, toy_repo, "--campaign-id", "c-1", "--no-baseline")
     capsys.readouterr()
     assert [event["type"] for event in _events(ws, "c-1")] == ["campaign_initialized"]
     crash_at("never")
-    code, payload = _init(capsys, ws, path, toy_repo, "--campaign-id", "c-1")
+    code, payload = _init(capsys, ws, path, toy_repo, "--campaign-id", "c-1", "--no-baseline")
     assert code == 0, payload
     assert [event["type"] for event in _events(ws, "c-1")] == [
         "campaign_initialized",
@@ -514,7 +529,7 @@ def test_status_lists_campaigns_and_reflects_the_frozen_contract(
 ) -> None:
     code, payload = run_cli(capsys, ["--workspace", str(ws), "status"])
     assert (code, payload["campaigns"]) == (0, [])
-    _init(capsys, ws, write_contract(tmp_path, MINIMAL), toy_repo, "--campaign-id", "c-1")
+    _init(capsys, ws, write_contract(tmp_path, MINIMAL), toy_repo, "--campaign-id", "c-1", "--no-baseline")
     (ws / "campaigns" / "empty").mkdir()
     code, payload = run_cli(capsys, ["--workspace", str(ws), "status"])
     assert payload["campaigns"] == [{"campaign": "c-1", "status": "baselining"}]

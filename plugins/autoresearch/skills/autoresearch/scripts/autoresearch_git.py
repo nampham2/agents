@@ -1,4 +1,4 @@
-"""Every git call the coordinator makes (catalogue entry T06; T05 lands the read-only subset).
+"""Every git call the coordinator makes (catalogue entry T06).
 
 Each call runs `git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C <dir>` with
 `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`, and reads PATH when it runs, not at import.
@@ -77,3 +77,66 @@ def worktree_paths(repo: Path) -> list[Path]:
 
 def is_dirty(path: Path) -> bool:
     return git(path, "status", "--porcelain", "--untracked-files=normal") != ""
+
+
+ZERO_OID = "0" * 40
+
+
+def _status(cwd: Path, *args: str) -> int:
+    """The exit code of one git command whose failure is an answer, not an error."""
+    try:
+        return subprocess.run(
+            ["git", *SAFE_CONFIG, "-C", str(cwd), *args], capture_output=True, env=_environment(None), check=False
+        ).returncode
+    except OSError as error:
+        raise ExternalError("git_failed", f"git could not start: {error}", {"args": list(args)}) from None
+
+
+def is_ancestor(repo: Path, a: str, b: str) -> bool:
+    """Whether commit `a` is `b` or one of its ancestors (`merge-base --is-ancestor`)."""
+    code = _status(repo, "merge-base", "--is-ancestor", a, b)
+    if code not in (0, 1):
+        raise ExternalError("git_failed", f"git merge-base --is-ancestor {a} {b} failed", {"exit_code": code})
+    return code == 0
+
+
+def tree_of(repo: Path, commit: str) -> str:
+    return git(repo, "rev-parse", "--verify", f"{commit}^{{tree}}")
+
+
+def diff_tree_raw(repo: Path, a: str, b: str) -> bytes:
+    """Every changed entry between two commits: NUL-delimited raw records, renames as delete plus add."""
+    return git_bytes(repo, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-ext-diff", "--full-index", a, b)
+
+
+def ref_value(repo: Path, ref: str) -> str | None:
+    """The object a ref holds, or None when it does not exist."""
+    return git(repo, "rev-parse", "--verify", "--quiet", ref, check=False) or None
+
+
+def create_ref(repo: Path, ref: str, commit: str) -> None:
+    """Create `ref` at `commit`; `git_failed` when it already exists (old value all zeros)."""
+    git(repo, "update-ref", ref, commit, ZERO_OID)
+
+
+def cas_ref(repo: Path, ref: str, new: str, old: str) -> None:
+    """Move `ref` from `old` to `new`; `git_failed` when it holds anything else."""
+    git(repo, "update-ref", ref, new, old)
+
+
+def worktree_add(repo: Path, path: Path, commit: str) -> None:
+    """A linked worktree at `path`, detached at `commit`; hooks are off, so no post-checkout hook runs."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    git(repo, "worktree", "add", "--quiet", "--detach", str(path), commit)
+
+
+def worktree_remove(repo: Path, path: Path, *, force: bool) -> bool:
+    """Remove a linked worktree; False when git refuses (a dirty tree without `force`)."""
+    if _status(repo, "worktree", "remove", *(["--force", "--force"] if force else []), str(path)) != 0:
+        return False
+    git(repo, "worktree", "prune")
+    return True
+
+
+def object_exists(repo: Path, oid: str) -> bool:
+    return _status(repo, "cat-file", "-e", oid) == 0

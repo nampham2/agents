@@ -16,7 +16,7 @@ from autoresearch_files import canonical_json, sha256_bytes
 Handler = Callable[[dict[str, Any], dict[str, Any]], None]
 HANDLERS: dict[str, Handler] = {}
 # The modules that register fold handlers; imported once this module is ready, so every fold sees them.
-HANDLER_MODULES = ("autoresearch_contract", "autoresearch_budget")
+HANDLER_MODULES = ("autoresearch_contract", "autoresearch_budget", "autoresearch_submit", "autoresearch_evaluate")
 COUNTERS = ("branch", "round", "job", "attempt", "submission", "evaluation", "decision")
 
 
@@ -35,6 +35,7 @@ def register(type: str) -> Callable[[Handler], Handler]:
 def empty_state(campaign: str) -> dict[str, Any]:
     return {
         "campaign": campaign,
+        "repo": None,
         "status": "initializing",
         "intents": {"pause": False, "cancel": False, "branch_pauses": set()},
         "last_sequence": 0,

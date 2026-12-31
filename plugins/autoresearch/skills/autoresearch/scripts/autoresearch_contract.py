@@ -423,13 +423,15 @@ def active_overlay(layout: Layout, contract: dict[str, Any]) -> dict[str, Any]:
     return dict(REV0)
 
 
-# Hook for the baseline step of init (section 5.1). T06 replaces it with the pin and the clean
-# evaluation; until then init records the intent and returns the baseline as pending.
-def _pending_baseline(ctx: "Context", layout: Layout, campaign: str, resolved: dict, deferred: bool) -> dict:
-    return {"evaluation": None, "valid": None, "score": None, "status": "deferred" if deferred else "pending"}
+# The baseline step of init (section 5.1): pin the base commit and evaluate it cleanly, unless
+# `--no-baseline` defers it. Tests and later tasks may replace the hook.
+def _baseline(ctx: "Context", layout: Layout, campaign: str, resolved: dict, deferred: bool) -> dict:
+    from autoresearch_evaluate import baseline_hook
+
+    return baseline_hook(ctx, layout, campaign, resolved, deferred)
 
 
-BASELINE_HOOK: Callable[["Context", Layout, str, dict, bool], dict[str, Any]] = _pending_baseline
+BASELINE_HOOK: Callable[["Context", Layout, str, dict, bool], dict[str, Any]] = _baseline
 
 
 class Frozen:
@@ -570,6 +572,7 @@ def init_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, A
 @register("campaign_initialized")
 def _on_initialized(state: dict[str, Any], event: dict[str, Any]) -> None:
     state["started_at"] = event["timestamp"]
+    state["repo"] = event["data"]["repo"]
 
 
 @register("contract_frozen")

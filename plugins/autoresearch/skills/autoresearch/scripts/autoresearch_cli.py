@@ -190,7 +190,46 @@ def status_command(arguments: argparse.Namespace, context: Context) -> dict[str,
     return handler(arguments, context)
 
 
-HANDLERS: dict[str, Handler] = {"recover": recover_command, "init": init_command, "status": status_command}
+def attempt_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_runner import attempt_command as handler
+
+    return handler(arguments, context)
+
+
+def evaluate_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_evaluate import evaluate_command as handler
+
+    return handler(arguments, context)
+
+
+def submit_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_submit import submit_command as handler
+
+    return handler(arguments, context)
+
+
+def dev_score_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_submit import dev_score_command as handler
+
+    return handler(arguments, context)
+
+
+def ask_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_submit import ask_command as handler
+
+    return handler(arguments, context)
+
+
+HANDLERS: dict[str, Handler] = {
+    "recover": recover_command,
+    "init": init_command,
+    "status": status_command,
+    "attempt": attempt_command,
+    "evaluate": evaluate_command,
+    "submit": submit_command,
+    "dev-score": dev_score_command,
+    "ask": ask_command,
+}
 
 COMMANDS: dict[str, CommandSpec] = {
     name: CommandSpec(definition.role, HANDLERS.get(name, not_implemented)) for name, definition in DEFINITIONS.items()

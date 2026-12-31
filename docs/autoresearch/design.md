@@ -279,15 +279,15 @@ Each row maps a part of this design to the code that implements it. Status is up
 | Rule budget, activation table | `search.policy`, profile `mode`, retro allowance | planned |
 | 1 Research basis | documentation only | n/a |
 | 2 Ownership and execution | runner (coordinator), hosts (adapter), evaluate (evaluator) | planned |
-| 2 Git worktrees | `autoresearch_git`, `autoresearch_runner` | planned |
+| 2 Git worktrees | `autoresearch_git`, `autoresearch_runner` | partial (T06: linked detached worker and evaluator worktrees, hooks off, dirty trees preserved; runner loop T08) |
 | 2 Separate permissions for an enforced boundary | not implemented; documented deployment option | deferred |
-| 3 Experiment contract (minimal and expanded) | `autoresearch_contract`, `autoresearch_yaml` | partial (T05: schema, resolution, freeze at init; baseline evaluation T06) |
+| 3 Experiment contract (minimal and expanded) | `autoresearch_contract`, `autoresearch_yaml` | done (T05 freeze; T06 baseline pin and clean evaluation at init) |
 | 3 Four limits, reservations, worker-minutes | `autoresearch_budget` | partial (T05: caps, admission, reconciliation fold; runner enforcement T08) |
 | 3 Connecting an existing repository, onboarding test | `autoresearch_profiles`; operator reference | partial (T05: profiles read at base, schema; operator reference T12) |
 | 3 Evaluations that outlive the agent | `autoresearch_backend` (generic command backend) | planned |
 | 3 Vendor CI, ML scheduler, replay backends | not implemented | deferred |
-| 4 Identify, verify and pin, check the full change | `autoresearch_submit`, `autoresearch_scope` | planned |
-| 4 Evaluate cleanly, record evidence | `autoresearch_evaluate` | planned |
+| 4 Identify, verify and pin, check the full change | `autoresearch_submit`, `autoresearch_scope` | done (T06) |
+| 4 Evaluate cleanly, record evidence | `autoresearch_evaluate` | done (T06: deterministic local runs; paired runs T07, command backend T09) |
 | 4 Deterministic scores | `autoresearch_decide` | planned |
 | 4 Noisy scores, final untouched inputs | `autoresearch_stats`, `autoresearch_confirm`, `autoresearch_decide` | planned |
 | 5 Pointers: working tip, best verified, leader | `autoresearch_state`, `autoresearch_report` | planned |
@@ -295,7 +295,7 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 5 Fork policy, paper schedule, local pilot | `autoresearch_schedule`, `autoresearch_rounds`, `autoresearch_pool` | planned |
 | 5 Fresh branch packet, recovery packet | `autoresearch_packets` | planned |
 | 5 Full tree-search scheduler (AIDE) | not implemented (optional in the design) | deferred |
-| 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | partial (T04: ledger, tail repair, corruption stop; reconciliation T06-T09) |
+| 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | partial (T04: ledger, tail repair, corruption stop; T06: evidence layout, unreproducible submissions, sub ref re-pin; attempt and evaluation reconciliation T08-T09) |
 | 6 Durable worker pool on a coordinator store | JSONL under flock instead (DEV-STORE) | changed |
 | 6 Interruption table | section 8 of the architecture document; tests listed there | planned |
 | 7 One runner, two host adapters | `autoresearch_hosts`, `autoresearch_runner` | planned |
@@ -305,7 +305,7 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 7 pi-autoresearch import, community skill | not implemented (DEV-PI-IMPORT) | deferred |
 | 8 Automatic retrospectives (`autoresearch retro`) | `autoresearch_retro`, `autoresearch_overlays`, `autoresearch_retro_decide` | planned |
 | 8 Changes to trusted code become proposals | proposal campaign records; no auto-adoption | planned |
-| 9 Stage 1 clean evaluation | tests: `test_submission.py`, `test_evaluate.py`, `test_scope.py` | planned |
+| 9 Stage 1 clean evaluation | tests: `test_submission.py`, `test_evaluate.py`, `test_scope.py` | done (T06) |
 | 9 Stage 2 durable promotion | tests: `test_ledger.py`, `test_recovery.py`, `test_authority.py` | partial (T04: ledger, recovery and authority tests; promotion T07) |
 | 9 Stage 3 serial pilot | runner and tests; real pilot with spend left to the user | partial |
 | 9 Stage 4 matched-budget comparison | policies and `compare`; real comparison campaigns left to the user | partial |

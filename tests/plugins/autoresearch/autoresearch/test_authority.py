@@ -106,6 +106,7 @@ def attempt_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
             "status": "reserved",
             "fenced": False,
             "token_sha256": event["data"]["token_sha256"],
+            **{name: event["data"][name] for name in ("branch", "worktree", "parent_commit")},
         }
 
     def ended(state: dict[str, Any], event: dict[str, Any]) -> None:
@@ -182,5 +183,5 @@ def test_a_live_token_passes_the_guard_to_the_handler(
         "AUTORESEARCH_ATTEMPT": f"att-0001.{NONCE}",
     }
     status, payload = _cli(capsys, ["ask", "--question", "q"], env)
-    assert (status, payload["error"]["code"]) == (1, "not_implemented")  # T06 registers the handler
+    assert (status, payload["status"], payload["branch"]) == (0, "blocked", "x")
     assert authority.check_worker(workspace, env)["status"] == "reserved"

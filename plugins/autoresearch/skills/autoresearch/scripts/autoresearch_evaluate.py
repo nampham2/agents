@@ -1,0 +1,704 @@
+"""Clean local evaluation (section 6.5): one authoritative run in a fresh evaluator worktree.
+
+The evaluator worktree is a new linked checkout of the pinned commit (hooks off) plus the
+submission's declared artifacts and nothing else, so a worker's untracked files, caches and hooks
+cannot reach the score. Commands come from the profile frozen at the trusted base. Every child runs
+supervised with a timeout; the evidence is written before the evaluation event, `result.json` last.
+A crash, a timeout or a bad measurement gives a null score.
+"""
+
+import json
+import math
+import os
+import shutil
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from autoresearch_errors import UsageError
+from autoresearch_files import DIRECTORY_MODE, atomic_write, canonical_json, iso, sha256_bytes, sha256_file
+from autoresearch_state import register
+
+if TYPE_CHECKING:
+    import argparse
+
+    from autoresearch_cli import Context
+    from autoresearch_ledger import Ledger, Transaction
+    from autoresearch_procs import ProcResult
+    from autoresearch_workspace import Layout
+
+RESULT_VARIABLES = ("AUTORESEARCH_RESULT_FILE", "AUTORESEARCH_MEASUREMENTS_FILE")
+PASSED_THROUGH = ("PATH", "HOME")
+DONE = ("completed", "invalid")
+FIRST_SEGMENT = "seg-1"
+
+
+class EvidencePaths(NamedTuple):
+    directory: Path
+    result_file: Path
+    measurements_file: Path
+    tmp: Path
+    workload_path: str
+    evaluation: str
+
+
+def argv_of(command: Any) -> list[str]:
+    """A profile command as argv: a list as is, a string through `/bin/sh -c`."""
+    return ["/bin/sh", "-c", command] if isinstance(command, str) else list(command)
+
+
+def evaluator_env(
+    profile: dict[str, Any],
+    paths: EvidencePaths,
+    role: str,
+    workload: str | None,
+    *,
+    source: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """The harness environment of section 4.6: PATH, HOME, a fresh TMPDIR, `entry.env` names and ids."""
+    origin = os.environ if source is None else source
+    names = (*PASSED_THROUGH, *profile["entry"]["env"])
+    env = {name: origin[name] for name in names if name in origin}
+    env.update(
+        TMPDIR=str(paths.tmp),
+        AUTORESEARCH_RESULT_FILE=str(paths.result_file),
+        AUTORESEARCH_MEASUREMENTS_FILE=str(paths.measurements_file),
+        AUTORESEARCH_WORKLOAD=workload or "",
+        AUTORESEARCH_WORKLOAD_PATH=paths.workload_path,
+        AUTORESEARCH_EVALUATION=paths.evaluation,
+        AUTORESEARCH_ROLE=role,
+    )
+    return env
+
+
+class _DuplicateKeyError(ValueError):
+    pass
+
+
+class _NonFiniteError(ValueError):
+    pass
+
+
+def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise _DuplicateKeyError(keys)
+    return dict(pairs)
+
+
+def _constant(name: str) -> Any:
+    raise _NonFiniteError(name)
+
+
+def parse_json(data: bytes) -> tuple[Any, str | None]:
+    """A JSON document and None, or None and why it is unusable (duplicate key, NaN, not JSON)."""
+    try:
+        return json.loads(data, object_pairs_hook=_pairs, parse_constant=_constant), None
+    except _DuplicateKeyError:
+        return None, "duplicate_measurement"
+    except _NonFiniteError:
+        return None, "non_finite"
+    except ValueError:
+        return None, "malformed_result"
+
+
+def _finite(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+MISSING = object()
+
+
+def _lookup(document: Any, dotted: str) -> Any:
+    for part in dotted.split("."):
+        if not isinstance(document, dict) or part not in document:
+            return MISSING
+        document = document[part]
+    return document
+
+
+def validate_result(raw: Any, profile: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """The finite metrics of a harness result file's bytes, and the reason it is invalid (or None)."""
+    if not isinstance(raw, bytes):
+        return {}, "malformed_result"
+    document, reason = parse_json(raw)
+    if reason is not None:
+        return {}, reason
+    if not isinstance(document, dict) or not isinstance(document.get("metrics"), dict):
+        return {}, "malformed_result"
+    metrics = {name: value for name, value in document["metrics"].items() if _finite(value)}
+    value = _lookup(document, profile["metric"]["json_path"])
+    if value is MISSING:
+        return metrics, "missing_measurement"
+    if not _finite(value):
+        return metrics, "non_finite"
+    metrics[profile["metric"]["name"]] = value
+    return metrics, None
+
+
+def measurements_reason(path: Path) -> str | None:
+    """Why the measurements file is unusable, or None (an absent file is fine in deterministic mode)."""
+    if not path.exists():
+        return None
+    for line in path.read_bytes().splitlines():
+        if not line.strip():
+            continue
+        document, reason = parse_json(line)
+        if reason is not None:
+            return reason
+        if not isinstance(document, dict):
+            return "malformed_result"
+    return None
+
+
+def _digest(path: Path) -> str | None:
+    return sha256_file(path) if path.exists() else None
+
+
+def evidence_paths(layout: "Layout", campaign: str, evaluation: str, workload_path: str = "") -> EvidencePaths:
+    directory = layout.evidence_dir(campaign, evaluation)
+    return EvidencePaths(
+        directory,
+        directory / "harness-result.json",
+        directory / "measurements.jsonl",
+        directory / "tmp",
+        workload_path,
+        evaluation,
+    )
+
+
+def _fresh_directory(path: Path) -> None:
+    if path.exists():
+        shutil.rmtree(path)
+    path.mkdir(mode=DIRECTORY_MODE, parents=True)
+
+
+def workload_copy(repo: Path, resolved: dict[str, Any], name: str | None, directory: Path) -> str:
+    """A runner-owned copy of the workload from the base blob (or the external file); "" for none."""
+    if name is None:
+        return ""
+    from autoresearch_git import git_bytes
+
+    entry = resolved["resolution"]["workloads"][name]
+    if entry["source"] == "base":
+        data = git_bytes(repo, "cat-file", "blob", entry["blob"])
+    else:
+        data = Path(entry["path"]).read_bytes()
+    target = directory / "workload"
+    atomic_write(target, data)
+    return str(target)
+
+
+def _inside(root: Path, relative: str) -> Path:
+    target = (root / relative).resolve()
+    if relative.startswith("/") or (target != root.resolve() and root.resolve() not in target.parents):
+        raise UsageError("usage", f"artifact path {relative!r} escapes the worktree", {"path": relative})
+    return target
+
+
+def materialize(
+    layout: "Layout", repo: Path, campaign: str, evaluation: str, commit: str, manifest: list[dict[str, Any]]
+) -> Path:
+    """A fresh evaluator worktree at `commit` holding the manifest's artifacts and nothing else."""
+    from autoresearch_git import worktree_add, worktree_remove
+
+    worktree = layout.eval_worktree(campaign, evaluation)
+    if worktree.exists() and not worktree_remove(repo, worktree, force=True):
+        shutil.rmtree(worktree)  # left by a crashed run and no longer registered
+    worktree_add(repo, worktree, commit)
+    for item in manifest:
+        target = _inside(worktree, item["path"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(layout.artifact(campaign, item["sha256"]), target)
+    return worktree
+
+
+def harness_modified(repo: Path, commit: str, resolved: dict[str, Any]) -> bool:
+    """Whether the candidate's harness blobs differ from those frozen at init."""
+    from autoresearch_git import blob_ids
+
+    resolution = resolved["resolution"]
+    paths = [path for path in resolution["protected_paths"] if path != ".gitmodules"]
+    return blob_ids(repo, commit, paths) != resolution["harness_blobs"]
+
+
+class Run(NamedTuple):
+    checks: dict[str, dict[str, Any]]
+    entry: "ProcResult | None"
+    harness_modified: bool
+
+
+def _check_record(result: "ProcResult", log: Path) -> dict[str, Any]:
+    passed = result.exit_code == 0 and not result.timed_out
+    return {
+        "status": "pass" if passed else "fail",
+        "exit_code": result.exit_code,
+        "seconds": round(result.seconds, 3),
+        "log_sha256": _digest(log),
+    }
+
+
+def run_commands(
+    resolved: dict[str, Any], worktree: Path, paths: EvidencePaths, env: dict[str, str]
+) -> tuple[dict[str, dict[str, Any]], "ProcResult"]:
+    """Every required check, then the entry command, each supervised with its own timeout."""
+    from autoresearch_procs import run_supervised
+
+    profile = resolved["resolution"]["profile"]["document"]
+    grace = resolved["host"]["kill_grace_seconds"]
+    check_env = {name: value for name, value in env.items() if name not in RESULT_VARIABLES}
+    by_name = {check["name"]: check for check in profile["checks"]}
+    checks = {}
+    for name in resolved["required_checks"]:
+        check = by_name[name]
+        log = paths.directory / "checks" / f"{name}.log"
+        result = run_supervised(
+            argv_of(check["command"]),
+            cwd=worktree,
+            env=check_env,
+            stdout=log,
+            stderr=log,
+            timeout=check["timeout_seconds"],
+            grace=grace,
+        )
+        checks[name] = _check_record(result, log)
+    entry = profile["entry"]
+    result = run_supervised(
+        argv_of(entry["command"]),
+        cwd=worktree,
+        env=env,
+        stdout=paths.directory / "stdout.log",
+        stderr=paths.directory / "stderr.log",
+        timeout=entry["timeout_seconds"],
+        grace=grace,
+    )
+    return checks, result
+
+
+def invalid_reason(run: Run, paths: EvidencePaths, profile: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """The metrics and the reason the run is invalid: harness change, timeout, crash, bad measurements."""
+    if run.harness_modified or run.entry is None:
+        return {}, "harness_modified"
+    raw = paths.result_file.read_bytes() if paths.result_file.exists() else None
+    metrics, reason = validate_result(raw, profile)
+    reason = reason or measurements_reason(paths.measurements_file)
+    if run.entry.timed_out:
+        return metrics, "timeout"
+    if run.entry.exit_code != 0:
+        return metrics, "crash"
+    return metrics, reason
+
+
+def _entry_record(entry: "ProcResult | None", paths: EvidencePaths) -> dict[str, Any] | None:
+    if entry is None:
+        return None
+    return {
+        "exit_code": entry.exit_code,
+        "signal": entry.signal,
+        "timed_out": entry.timed_out,
+        "seconds": round(entry.seconds, 3),
+        "stdout_sha256": _digest(paths.directory / "stdout.log"),
+        "stderr_sha256": _digest(paths.directory / "stderr.log"),
+    }
+
+
+class Job(NamedTuple):
+    """Everything one evaluation needs, read from the state and the frozen contract."""
+
+    campaign: str
+    evaluation: str
+    record: dict[str, Any]
+    resolved: dict[str, Any]
+    repo: Path
+    manifest: list[dict[str, Any]]
+
+
+def result_document(job: Job, run: Run, paths: EvidencePaths, times: tuple[str, str]) -> dict[str, Any]:
+    """The runner-written `result.json` of section 4.11."""
+    resolution = job.resolved["resolution"]
+    profile = resolution["profile"]["document"]
+    metrics, reason = invalid_reason(run, paths, profile)
+    checks_passed = all(check["status"] == "pass" for check in run.checks.values())
+    score = metrics.get(profile["metric"]["name"]) if reason is None and checks_passed else None
+    workload = job.record["workload"]
+    return {
+        "schema_version": 1,
+        "campaign": job.campaign,
+        "evaluation": job.evaluation,
+        "submission": job.record["submission"],
+        "role": job.record["role"],
+        "stage": job.record["stage"],
+        "segment": job.record["segment"],
+        "commit": job.record["commit"],
+        "profile_sha256": resolution["profile"]["sha256"],
+        "workload": {"name": workload, "sha256": resolution["workloads"].get(workload, {}).get("sha256")},
+        "started_at": times[0],
+        "ended_at": times[1],
+        "entry": _entry_record(run.entry, paths),
+        "checks": run.checks,
+        "checks_passed": checks_passed,
+        "metrics": metrics,
+        "score": score,
+        "valid": reason is None,
+        "invalid_reason": reason,
+        "measurements_sha256": _digest(paths.measurements_file),
+        "harness_result_sha256": _digest(paths.result_file),
+        "artifacts": [{"path": item["path"], "sha256": item["sha256"]} for item in job.manifest],
+        "environment_sha256": resolution["environment_sha256"],
+        "paired": None,
+    }
+
+
+def _write_env(paths: EvidencePaths, env: dict[str, str], profile: dict[str, Any]) -> None:
+    allowed = {name: env[name] for name in profile["entry"]["env"] if name in env}
+    document = {"names": sorted(env), "values": allowed}
+    atomic_write(paths.directory / "env.json", (canonical_json(document) + "\n").encode())
+
+
+def execute(ctx: "Context", layout: "Layout", job: Job) -> dict[str, Any]:
+    """Run the evaluation and write its evidence; returns the `result.json` document (written last)."""
+    from autoresearch_git import worktree_remove
+
+    profile = job.resolved["resolution"]["profile"]["document"]
+    directory = layout.evidence_dir(job.campaign, job.evaluation)
+    _fresh_directory(directory)
+    workload = workload_copy(job.repo, job.resolved, job.record["workload"], directory)
+    paths = evidence_paths(layout, job.campaign, job.evaluation, workload)
+    paths.tmp.mkdir(mode=DIRECTORY_MODE)
+    env = evaluator_env(profile, paths, job.record["role"], job.record["workload"], source=ctx.env or None)
+    _write_env(paths, env, profile)
+    started = iso(ctx.now())
+    worktree = materialize(layout, job.repo, job.campaign, job.evaluation, job.record["commit"], job.manifest)
+    try:
+        if harness_modified(job.repo, job.record["commit"], job.resolved):
+            run = Run({}, None, True)
+        else:
+            run = Run(*run_commands(job.resolved, worktree, paths, env), False)
+    finally:
+        worktree_remove(job.repo, worktree, force=True)
+    document = result_document(job, run, paths, (started, iso(ctx.now())))
+    atomic_write(directory / "result.json", canonical_json(document).encode())
+    return document
+
+
+def missing_artifacts(layout: "Layout", campaign: str, manifest: list[dict[str, Any]]) -> list[dict[str, str]]:
+    return [
+        {"path": item["path"], "sha256": item["sha256"]}
+        for item in manifest
+        if not layout.artifact(campaign, item["sha256"]).is_file()
+    ]
+
+
+def _usage(seconds: float, reservation: dict[str, Any], evaluation: str) -> dict[str, Any]:
+    return {
+        "target_kind": "evaluation",
+        "target": evaluation,
+        "known": True,
+        "charged": {"evaluator_seconds": round(seconds, 3)},
+        "reservation": reservation,
+        "overshoot_tokens": 0,
+        "pool": reservation["pool"],
+    }
+
+
+def _seconds(document: dict[str, Any]) -> float:
+    entry = document["entry"] or {"seconds": 0}
+    return entry["seconds"] + sum(check["seconds"] for check in document["checks"].values())
+
+
+def _baseline_outcome(transaction: "Transaction", job: Job, document: dict[str, Any]) -> None:
+    segment = job.record["segment"]
+    if document["score"] is not None:
+        data = {"evaluation": job.evaluation, "score": document["score"], "metrics": document["metrics"]}
+        transaction.append(
+            "baseline_established", data, key=f"baseline-ok:{segment}", segment=segment, evaluation=job.evaluation
+        )
+        return
+    failed = sorted(name for name, check in document["checks"].items() if check["status"] != "pass")
+    reason = document["invalid_reason"] or "required check failed: " + ", ".join(failed)
+    transaction.append(
+        "baseline_invalid",
+        {"evaluation": job.evaluation, "reason": reason},
+        key=f"baseline-bad:{segment}:{job.evaluation}",
+        segment=segment,
+        evaluation=job.evaluation,
+    )
+    transaction.append("campaign_paused", {"reason": "baseline_invalid"})
+
+
+def record_outcome(ledger: "Ledger", ctx: "Context", job: Job, document: dict[str, Any]) -> None:
+    """Append the completion (or invalidity), the evaluator charge and, for a baseline, its outcome."""
+    from autoresearch_ledger import lock_timeout
+
+    result_sha = sha256_bytes(canonical_json(document).encode())
+    with ledger.transaction("operator", timeout=lock_timeout(ctx.env)) as transaction:
+        if f"done:{job.evaluation}" in transaction.state["keys"]:
+            return
+        ids = {"evaluation": job.evaluation}
+        if document["valid"]:
+            data = {
+                "valid": True,
+                "checks": document["checks"],
+                "checks_passed": document["checks_passed"],
+                "metrics": document["metrics"],
+                "score": document["score"],
+                "result_sha256": result_sha,
+                "measurements_sha256": document["measurements_sha256"],
+                "fenced": False,
+            }
+            transaction.append("evaluation_completed", data, key=f"done:{job.evaluation}", **ids)
+        else:
+            data = {"reason": document["invalid_reason"], "score": None, "fenced": False}
+            transaction.append("evaluation_invalid", data, key=f"done:{job.evaluation}", **ids)
+        usage = _usage(_seconds(document), job.record["reservation"], job.evaluation)
+        transaction.append("usage_reconciled", usage, key=f"usage:{job.evaluation}")
+        if job.record["role"] == "baseline":
+            _baseline_outcome(transaction, job, document)
+
+
+def mark_unreproducible(ledger: "Ledger", ctx: "Context", job: Job, missing: dict[str, Any]) -> None:
+    """The submission cannot be rebuilt: record it, close the evaluation with a null score, free its time."""
+    from autoresearch_ledger import lock_timeout
+
+    with ledger.transaction("operator", timeout=lock_timeout(ctx.env)) as transaction:
+        submission = job.record["submission"]
+        transaction.append("submission_unreproducible", missing, key=f"unrepro:{submission}", submission=submission)
+        data = {"reason": "unreproducible", "score": None, "fenced": False}
+        transaction.append("evaluation_invalid", data, key=f"done:{job.evaluation}", evaluation=job.evaluation)
+        usage = _usage(0.0, job.record["reservation"], job.evaluation)
+        transaction.append("usage_reconciled", usage, key=f"usage:{job.evaluation}")
+
+
+def summary(state: dict[str, Any], evaluation: str) -> dict[str, Any]:
+    record = state["evaluations"][evaluation]
+    done = record["status"] in DONE
+    return {
+        "evaluation": evaluation,
+        "valid": None if not done else record["status"] == "completed",
+        "score": record["score"],
+        "checks_passed": record.get("checks_passed"),
+        "invalid_reason": record.get("invalid_reason"),
+    }
+
+
+def load_job(ctx: "Context", campaign: str, evaluation: str) -> tuple["Ledger", Job | None, dict[str, Any]]:
+    """The ledger, the job (None once the evaluation is done) and the state it was read from."""
+    from autoresearch_contract import load_resolved
+    from autoresearch_ledger import campaign_ledger
+    from autoresearch_state import fold
+    from autoresearch_workspace import Layout
+
+    assert ctx.workspace is not None
+    ledger = campaign_ledger(ctx.workspace, campaign, now=ctx.now)
+    state = fold(ledger.read(), campaign)
+    record = state["evaluations"].get(evaluation)
+    if record is None:
+        raise UsageError("usage", f"no evaluation {evaluation} in campaign {campaign}", {"evaluation": evaluation})
+    if record["status"] in DONE:
+        return ledger, None, state
+    resolved = load_resolved(Layout(ctx.workspace), campaign, state)
+    assert resolved is not None  # an evaluation is only requested after the freeze
+    submission = state["submissions"].get(record["submission"] or "", {})
+    job = Job(campaign, evaluation, record, resolved, Path(state["repo"]), submission.get("artifacts", []))
+    return ledger, job, state
+
+
+def evaluate_local(ctx: "Context", campaign: str, evaluation: str) -> dict[str, Any]:
+    """Run one requested evaluation to its recorded outcome; a done evaluation is only summarized."""
+    from autoresearch_git import object_exists
+    from autoresearch_state import fold
+    from autoresearch_workspace import Layout
+
+    assert ctx.workspace is not None
+    ledger, job, state = load_job(ctx, campaign, evaluation)
+    if job is not None:
+        layout = Layout(ctx.workspace)
+        missing = missing_artifacts(layout, campaign, job.manifest)
+        if not object_exists(job.repo, job.record["commit"]):
+            mark_unreproducible(ledger, ctx, job, {"missing_commit": job.record["commit"]})
+        elif missing:
+            mark_unreproducible(ledger, ctx, job, {"missing": missing})
+        else:
+            record_outcome(ledger, ctx, job, execute(ctx, layout, job))
+        state = fold(ledger.read(), campaign)
+    return summary(state, evaluation)
+
+
+def baseline_ref(campaign: str, segment: str) -> str:
+    """`refs/autoresearch/<c>/baseline` for the first segment, `baseline-<seg>` for later ones."""
+    name = "baseline" if segment == FIRST_SEGMENT else f"baseline-{segment}"
+    return f"refs/autoresearch/{campaign}/{name}"
+
+
+def pin(repo: Path, ref: str, commit: str) -> None:
+    """Create `ref` at `commit`; an existing ref at the same commit is the same pin."""
+    from autoresearch_git import create_ref, ref_value
+
+    if ref_value(repo, ref) != commit:
+        create_ref(repo, ref, commit)
+
+
+def request_baseline(ctx: "Context", campaign: str) -> str | None:
+    """Pin the segment's baseline commit and request its evaluation once; the evaluation id, or None
+    when the profile's backend is not local (the command backend evaluates it, T09)."""
+    from autoresearch_budget import admit_evaluation
+    from autoresearch_contract import load_resolved
+    from autoresearch_git import tree_of
+    from autoresearch_ledger import campaign_ledger, lock_timeout
+    from autoresearch_state import fold
+    from autoresearch_workspace import Layout
+
+    assert ctx.workspace is not None
+    ledger = campaign_ledger(ctx.workspace, campaign, now=ctx.now)
+    state = fold(ledger.read(), campaign)
+    resolved = load_resolved(Layout(ctx.workspace), campaign, state)
+    assert resolved is not None
+    profile = resolved["resolution"]["profile"]["document"]
+    segment = state["segment"]
+    if profile["backend"]["kind"] != "local":
+        return None
+    repo = Path(state["repo"])
+    commit = state["segments"][segment]["baseline_commit"]
+    ref = baseline_ref(campaign, segment)
+    pin(repo, ref, commit)
+    tree = tree_of(repo, commit)
+    with ledger.transaction("operator", timeout=lock_timeout(ctx.env)) as transaction:
+        transaction.append(
+            "baseline_pinned", {"commit": commit, "tree": tree, "ref": ref}, key=f"baseline:{segment}", segment=segment
+        )
+        existing = transaction.state["segments"][segment].get("baseline_evaluation")
+        if existing is not None:
+            return existing
+        reservation = admit_evaluation(transaction.state, resolved, profile, "baseline")
+        evaluation = f"ev-{transaction.state['counters']['evaluation'] + 1:04d}"
+        data = {
+            "role": "baseline",
+            "stage": "development",
+            "commit": commit,
+            "workload": resolved["evaluation"]["search_workload"],
+            "backend": "local",
+            "reservation": reservation.data(),
+        }
+        transaction.append(
+            "evaluation_requested", data, key=f"eval:{evaluation}", segment=segment, evaluation=evaluation
+        )
+    return evaluation
+
+
+def establish_baseline(ctx: "Context", campaign: str) -> dict[str, Any]:
+    """Init's baseline step (section 5.1): pin, evaluate cleanly, record established or invalid."""
+    evaluation = request_baseline(ctx, campaign)
+    if evaluation is None:
+        return {"evaluation": None, "valid": None, "score": None, "status": "pending"}
+    result = evaluate_local(ctx, campaign, evaluation)
+    status = "established" if result["score"] is not None else "invalid"
+    return {"evaluation": evaluation, "valid": result["valid"], "score": result["score"], "status": status}
+
+
+def baseline_hook(ctx: "Context", layout: "Layout", campaign: str, resolved: dict[str, Any], deferred: bool) -> dict:
+    """`autoresearch_contract.BASELINE_HOOK`: the baseline evaluation, unless `--no-baseline` deferred it."""
+    if deferred:
+        return {"evaluation": None, "valid": None, "score": None, "status": "deferred"}
+    return establish_baseline(ctx, campaign)
+
+
+def request_candidate(ctx: "Context", campaign: str, submission: str) -> str:
+    """Request the evaluation of a pinned submission once; a submission already evaluated reuses it."""
+    from autoresearch_budget import admit_evaluation
+    from autoresearch_contract import load_resolved
+    from autoresearch_errors import RejectedError
+    from autoresearch_ledger import campaign_ledger, lock_timeout
+    from autoresearch_workspace import Layout
+
+    assert ctx.workspace is not None
+    ledger = campaign_ledger(ctx.workspace, campaign, now=ctx.now)
+    with ledger.transaction("operator", timeout=lock_timeout(ctx.env)) as transaction:
+        state = transaction.state
+        record = state["submissions"].get(submission)
+        if record is None:
+            raise UsageError("usage", f"no submission {submission} in campaign {campaign}", {"submission": submission})
+        if record["status"] in ("rejected", "unreproducible", "received"):
+            raise RejectedError(
+                record.get("code") or "not_a_commit",
+                f"{submission} is {record['status']}; only a pinned submission is evaluated",
+                {"submission": submission, "status": record["status"]},
+            )
+        if record["evaluations"]:
+            return record["evaluations"][0]
+        resolved = load_resolved(Layout(ctx.workspace), campaign, state)
+        assert resolved is not None
+        profile = resolved["resolution"]["profile"]["document"]
+        reservation = admit_evaluation(state, resolved, profile, "candidate")
+        evaluation = f"ev-{state['counters']['evaluation'] + 1:04d}"
+        data = {
+            "role": "candidate",
+            "stage": "development",
+            "commit": record["commit"],
+            "workload": resolved["evaluation"]["search_workload"],
+            "backend": "local",
+            "reservation": reservation.data(),
+        }
+        ids = {"segment": state["segment"], "submission": submission, "evaluation": evaluation}
+        transaction.append("evaluation_requested", data, key=f"eval:{evaluation}", **ids)
+    return evaluation
+
+
+def evaluate_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:
+    """`evaluate --submission S` or `--baseline`; `--final` and `--repeat` arrive with the decisions (T07)."""
+    if arguments.submission is not None:
+        evaluation = request_candidate(ctx, arguments.campaign, arguments.submission)
+    elif arguments.baseline:
+        evaluation = request_baseline(ctx, arguments.campaign)
+        if evaluation is None:
+            raise UsageError("usage", "the profile's backend is not local; poll evaluates it", {})
+    else:
+        from autoresearch_cli import CommandNotImplementedError
+
+        raise CommandNotImplementedError("evaluate --final/--repeat")
+    result = evaluate_local(ctx, arguments.campaign, evaluation)
+    return {**result, "decision": None}
+
+
+@register("evaluation_completed")
+def _on_completed(state: dict[str, Any], event: dict[str, Any]) -> None:
+    data = event["data"]
+    record = state["evaluations"][event["evaluation"]]
+    record.update(status="completed", score=data["score"], checks_passed=data["checks_passed"], fenced=data["fenced"])
+
+
+@register("evaluation_invalid")
+def _on_invalid(state: dict[str, Any], event: dict[str, Any]) -> None:
+    data = event["data"]
+    record = state["evaluations"][event["evaluation"]]
+    record.update(status="invalid", score=None, invalid_reason=data["reason"], fenced=data["fenced"])
+
+
+@register("baseline_pinned")
+def _on_baseline_pinned(state: dict[str, Any], event: dict[str, Any]) -> None:
+    state["baseline"] = {"commit": event["data"]["commit"], "evaluation": None, "score": None}
+    state["segments"][event["segment"]]["baseline_ref"] = event["data"]["ref"]
+
+
+@register("baseline_established")
+def _on_baseline_established(state: dict[str, Any], event: dict[str, Any]) -> None:
+    data = event["data"]
+    state["baseline"].update(evaluation=data["evaluation"], score=data["score"])
+    commit = state["baseline"]["commit"]
+    state["leader"] = {
+        "submission": None,
+        "commit": commit,
+        "score": data["score"],
+        "stage": "baseline",
+        "decision": None,
+    }
+    state["status"] = "active"
+
+
+@register("baseline_invalid")
+def _on_baseline_invalid(state: dict[str, Any], event: dict[str, Any]) -> None:
+    state["baseline"]["evaluation"] = event["data"]["evaluation"]
+
+
+@register("campaign_paused")
+def _on_campaign_paused(state: dict[str, Any], event: dict[str, Any]) -> None:
+    state["status"] = "paused"

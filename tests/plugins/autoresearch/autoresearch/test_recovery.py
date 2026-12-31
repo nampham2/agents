@@ -16,7 +16,7 @@ from autoresearch_errors import ConfigError, LedgerCorruptError
 from autoresearch_files import canonical_json
 from autoresearch_ledger import Ledger
 
-from .conftest import Clock, SimulatedCrash
+from .conftest import Clock, Opened, SimulatedCrash, commit, git, run_cli, submit
 
 Crash = Callable[[str], list[str]]
 APPEND_POINTS = ("before_append", "after_write", "after_append")
@@ -204,3 +204,82 @@ def test_preserved_bytes_are_canonical_events_up_to_the_tear(ledger: Ledger) -> 
     data = ledger.path.read_bytes()
     events = [json.loads(line) for line in data[: -len(partial)].splitlines()]
     assert data[: -len(partial)] == b"".join(canonical_json(event).encode() + b"\n" for event in events)
+
+
+def _artifact_submission(capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch) -> Path:
+    commit(opened.worktree, {"src/value.txt": "1\n"})
+    (opened.worktree / "model.bin").write_bytes(b"weights")
+    code, payload = submit(capsys, opened, monkeypatch, "--artifact", "model.bin")
+    assert code == 0, payload
+    stored = list((opened.ws / "campaigns/c-1/artifacts").iterdir())
+    assert len(stored) == 1
+    return stored[0]
+
+
+def test_missing_artifact_marks_unreproducible_and_keeps_incumbent(
+    capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = _artifact_submission(capsys, opened, monkeypatch)
+    stored.unlink()
+    ref = "refs/autoresearch/c-1/sub/sub-0001"
+    code, payload = _run_recover(capsys, opened.ws, "c-1")
+    assert code == 0, payload
+    assert payload["unreproducible"] == [
+        {"submission": "sub-0001", "missing": [{"path": "model.bin", "sha256": stored.name}]}
+    ]
+    assert payload["refs_rebuilt"] == []
+    events = Ledger(opened.ws / "campaigns/c-1/events.jsonl", "c-1").read()
+    assert events[-1]["type"] == "submission_unreproducible"
+    state = json.loads((opened.ws / "campaigns/c-1/derived/state.json").read_bytes())
+    assert state["submissions"]["sub-0001"]["status"] == "unreproducible"
+    assert state["leader"]["score"] == 16  # the incumbent stays
+    assert _run_recover(capsys, opened.ws, "c-1")[1]["unreproducible"] == []  # recorded once
+    argv = ["--workspace", str(opened.ws), "evaluate", "--campaign", "c-1", "--submission", "sub-0001"]
+    code, payload = run_cli(capsys, argv)
+    assert (code, payload["error"]["code"]) == (5, "artifact_missing")
+    assert git(opened.repo, "rev-parse", ref)  # the pin is kept for the record
+
+
+def test_an_artifact_lost_before_evaluation_gives_a_null_score_and_a_lost_ref_is_repinned(
+    capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import autoresearch_git
+
+    _artifact_submission(capsys, opened, monkeypatch)
+    ref = "refs/autoresearch/c-1/sub/sub-0001"
+    head = git(opened.repo, "rev-parse", ref)
+    git(opened.repo, "update-ref", "-d", ref)
+    code, payload = _run_recover(capsys, opened.ws, "c-1")
+    assert (payload["refs_rebuilt"], payload["unreproducible"]) == ([ref], [])
+    assert git(opened.repo, "rev-parse", ref) == head
+    monkeypatch.setattr(autoresearch_git, "object_exists", lambda repo, oid: False)
+    argv = ["--workspace", str(opened.ws), "evaluate", "--campaign", "c-1", "--submission", "sub-0001"]
+    code, payload = run_cli(capsys, argv)
+    assert (code, payload["valid"], payload["score"], payload["invalid_reason"]) == (0, False, None, "unreproducible")
+    events = Ledger(opened.ws / "campaigns/c-1/events.jsonl", "c-1").read()
+    unrepro = next(event for event in events if event["type"] == "submission_unreproducible")
+    assert unrepro["data"] == {"missing_commit": head}
+
+
+def test_recover_reports_a_missing_commit(
+    capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import autoresearch_git
+
+    _artifact_submission(capsys, opened, monkeypatch)
+    monkeypatch.setattr(autoresearch_git, "object_exists", lambda repo, oid: False)
+    payload = _run_recover(capsys, opened.ws, "c-1")[1]
+    assert sorted(payload["unreproducible"][0]) == ["missing_commit", "submission"]
+
+
+def test_an_artifact_lost_before_evaluation_makes_the_submission_unreproducible(
+    capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = _artifact_submission(capsys, opened, monkeypatch)
+    stored.unlink()
+    argv = ["--workspace", str(opened.ws), "evaluate", "--campaign", "c-1", "--submission", "sub-0001"]
+    code, payload = run_cli(capsys, argv)
+    assert (code, payload["valid"], payload["invalid_reason"]) == (0, False, "unreproducible")
+    events = Ledger(opened.ws / "campaigns/c-1/events.jsonl", "c-1").read()
+    unrepro = next(event for event in events if event["type"] == "submission_unreproducible")
+    assert unrepro["data"] == {"missing": [{"path": "model.bin", "sha256": stored.name}]}

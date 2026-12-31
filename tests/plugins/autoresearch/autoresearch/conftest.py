@@ -8,7 +8,7 @@ import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import autoresearch_ledger
 import pytest
@@ -91,8 +91,24 @@ checks:
   - {name: toy-check, command: [python3, .autoresearch/check.py], timeout_seconds: 30}
 metric: {name: bytes, json_path: metrics.bytes, direction: lower}
 harness_paths: [.autoresearch/]
+artifacts:
+  - {path: model.bin, required: false}
 workloads:
   search: {name: dev, path: traces/dev.jsonl}
+"""
+
+# The toy harness: the metric is the byte count of `src/` plus a declared `model.bin` artifact, as the
+# evaluator worktree holds them; `src/mode.txt` containing "crash" makes it exit 3 without a result.
+TOY_SCORE = """\
+import json, os, pathlib, sys
+src = pathlib.Path("src")
+mode = src / "mode.txt"
+if mode.is_file() and mode.read_text().strip() == "crash":
+    sys.exit(3)
+files = [path for path in src.rglob("*") if path.is_file()] + [pathlib.Path("model.bin")]
+total = sum(path.stat().st_size for path in files if path.is_file())
+result = {"schema_version": 1, "metrics": {"bytes": total}}
+pathlib.Path(os.environ["AUTORESEARCH_RESULT_FILE"]).write_text(json.dumps(result))
 """
 
 BUNDLE_PROFILE = TOY_PROFILE.replace("toy-v1", "bundle-bytes-v1")
@@ -146,7 +162,7 @@ TOY_FILES = {
     ".autoresearch/profiles/toy-v1.yaml": TOY_PROFILE,
     ".autoresearch/profiles/bundle-bytes-v1.yaml": BUNDLE_PROFILE,
     ".autoresearch/profiles/api-latency-v1.yaml": LATENCY_PROFILE,
-    ".autoresearch/score.py": "print('score')\n",
+    ".autoresearch/score.py": TOY_SCORE,
     ".autoresearch/check.py": "print('check')\n",
     "traces/dev.jsonl": '{"request": 1}\n',
     "traces/reserved.jsonl": '{"request": 2}\n',
@@ -213,3 +229,68 @@ def run_cli(
     out = capsys.readouterr().out
     assert out.count("\n") == 1, out
     return code, json.loads(out)
+
+
+CAMPAIGN_CONTRACT = """\
+task_id: bundle-size
+objective: Reduce packaged bytes while preserving behavior.
+mutable_paths: [src/]
+evaluation: {profile: bundle-bytes-v1}
+budget: {max_trials: 8}
+"""
+
+
+def init_campaign(
+    capsys: pytest.CaptureFixture[str], ws: Path, repo: Path, directory: Path, *extra: str
+) -> dict[str, Any]:
+    """`init` of the toy campaign `c-1` (with its baseline unless `--no-baseline` is passed)."""
+    contract = write_contract(directory, CAMPAIGN_CONTRACT, "campaign.yaml")
+    argv = ["--workspace", str(ws), "init", "--contract", str(contract), "--repo", str(repo)]
+    code, payload = run_cli(capsys, [*argv, "--campaign-id", "c-1", *extra])
+    assert code == 0, payload
+    return payload
+
+
+def worker_env(opened: dict[str, Any]) -> dict[str, str]:
+    """The environment `attempt` printed, plus PATH so the harness and git can run."""
+    return {**opened["env"], "PATH": os.environ["PATH"]}
+
+
+class Opened(NamedTuple):
+    ws: Path
+    repo: Path
+    attempt: dict[str, Any]
+    env: dict[str, str]
+
+    @property
+    def worktree(self) -> Path:
+        return Path(self.attempt["worktree"])
+
+
+def open_attempt(capsys: pytest.CaptureFixture[str], ws: Path, *extra: str) -> dict[str, Any]:
+    code, payload = run_cli(capsys, ["--workspace", str(ws), "attempt", "--campaign", "c-1", *extra])
+    assert code == 0, payload
+    return payload
+
+
+@pytest.fixture
+def opened(capsys: pytest.CaptureFixture[str], toy_repo: Path, ws: Path, tmp_path: Path, host_probe: None) -> Opened:
+    init_campaign(capsys, ws, toy_repo, tmp_path)
+    attempt = open_attempt(capsys, ws)
+    return Opened(ws, toy_repo, attempt, worker_env(attempt))
+
+
+def commit(worktree: Path, files: dict[str, str], message: str = "change") -> str:
+    for name, text in files.items():
+        (worktree / name).parent.mkdir(parents=True, exist_ok=True)
+        (worktree / name).write_text(text, encoding="utf-8")
+    git(worktree, "add", "-A")
+    git(worktree, "commit", "-q", "-m", message)
+    return git(worktree, "rev-parse", "HEAD")
+
+
+def submit(
+    capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch, *argv: str
+) -> tuple[int, dict[str, Any]]:
+    monkeypatch.chdir(opened.worktree)
+    return run_cli(capsys, ["submit", "--hypothesis", "smaller", *argv], opened.env)

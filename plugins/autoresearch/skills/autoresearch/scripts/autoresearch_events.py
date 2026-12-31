@@ -71,7 +71,7 @@ EVENT_TYPES: dict[str, EventSpec] = {
     "attempt_reserved": _spec(
         "branch dispatch_key host mode packet parent_commit worktree token_sha256 session_id reservation",
         "resume_session",
-        ids="job attempt round",
+        ids="job attempt",
     ),
     "attempt_started": _spec("pid pgid argv_sha256 prompt_path", ids="attempt"),
     "attempt_ended": _spec("outcome exit_code signal seconds stdout_path stderr_path", ids="attempt"),
@@ -87,7 +87,7 @@ EVENT_TYPES: dict[str, EventSpec] = {
     "evaluation_requested": _spec(
         "role stage commit workload backend reservation",
         "incumbent_commit repeat_of",
-        ids="segment submission evaluation round",
+        ids="segment evaluation",
     ),
     "evaluation_submitted": _spec("handle state", ids="evaluation"),
     "evaluation_status": _spec("state", ids="evaluation"),
