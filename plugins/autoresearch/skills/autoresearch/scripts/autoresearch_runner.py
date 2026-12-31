@@ -77,9 +77,12 @@ def _reserve(ctx: "Context", ledger: "Ledger", branch: str, worktree: Path, dige
         job = f"job-{state['counters']['job'] + 1:04d}"
         leader = state["leader"]
         parent = leader["commit"] if leader else resolved["resolution"]["base_commit"]
+        round_id = open_round_of(state, branch)
+        if round_id is not None:  # an interactive worker on a round's branch works inside the round
+            parent = plan_round_attempt(state, round_id, branch).parent
         data = {
             "branch": branch,
-            "dispatch_key": f"{ledger.campaign}:trunk:{branch}:{job}:1",
+            "dispatch_key": f"{ledger.campaign}:{round_id or 'trunk'}:{branch}:{job}:1",
             "host": resolved["host"]["name"],
             "mode": "interactive",
             "packet": "fresh",
@@ -89,8 +92,15 @@ def _reserve(ctx: "Context", ledger: "Ledger", branch: str, worktree: Path, dige
             "session_id": None,
             "reservation": reservation.data(),
         }
-        transaction.append("attempt_reserved", data, key=data["dispatch_key"], job=job, attempt=attempt)
+        transaction.append("attempt_reserved", data, key=data["dispatch_key"], job=job, attempt=attempt, round=round_id)
     return attempt, parent, resolved
+
+
+def open_round_of(state: dict[str, Any], branch: str) -> str | None:
+    """The open round the branch belongs to, or None."""
+    round_id = state["branches"].get(branch, {}).get("round")
+    record = state["rounds"].get(round_id or "")
+    return round_id if record is not None and record["status"] == "open" else None
 
 
 def open_attempt(ctx: "Context", campaign: str, branch: str | None) -> dict[str, Any]:
@@ -363,6 +373,7 @@ class Launch(NamedTuple):
     planned: Planned
     resolved: dict[str, Any]
     nonce: str
+    extra: str = ""
 
 
 def _open_branch(transaction: "Transaction", branch: str, worktree: Path, resolved: dict[str, Any]) -> None:
@@ -374,39 +385,67 @@ def _open_branch(transaction: "Transaction", branch: str, worktree: Path, resolv
     transaction.append("branch_opened", data, key=f"branch:{branch}")
 
 
-def reserve_headless(ctx: "Context", ledger: "Ledger", branch: str, worktree: Path) -> Launch:
-    """Admit, plan and reserve one headless attempt under the lock (BudgetError when refused)."""
+def reserve_headless(
+    ctx: "Context", ledger: "Ledger", branch: str, worktree: Path, round_id: str | None = None
+) -> Launch:
+    """Admit, plan and reserve one headless attempt under the lock (BudgetError when refused); in a
+    round the branch was opened with the round and plans from its own last submission or the round's
+    frozen parent."""
     from autoresearch_authority import mint_token
     from autoresearch_budget import admit_attempt
-    from autoresearch_hosts import ADAPTERS
 
     nonce, digest = mint_token()
     with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
         _refuse_status(transaction.state, branch)
         resolved = resolved_contract(ctx, ledger.campaign, transaction.state)
         reservation = admit_attempt(transaction.state, resolved, ctx.now())
-        _open_branch(transaction, branch, worktree, resolved)
-        planned = plan_attempt(transaction.state, resolved, branch)
+        if round_id is None:
+            _open_branch(transaction, branch, worktree, resolved)
+            planned = plan_attempt(transaction.state, resolved, branch)
+        else:
+            planned = plan_round_attempt(transaction.state, round_id, branch)
         if planned.reset:
             transaction.append("branch_tip_moved", {"branch": branch, "tip": planned.parent, "reason": "reset"})
         host = resolved["host"]
         attempt = f"att-{transaction.state['counters']['attempt'] + 1:04d}"
         data = {
             "branch": branch,
-            "dispatch_key": f"{ledger.campaign}:trunk:{branch}:{planned.job}:{planned.ordinal}",
+            "dispatch_key": f"{ledger.campaign}:{round_id or 'trunk'}:{branch}:{planned.job}:{planned.ordinal}",
             "host": host["name"],
             "mode": "headless",
             "packet": planned.packet,
             "parent_commit": planned.parent,
             "worktree": str(worktree),
             "token_sha256": digest,
-            "session_id": planned.resume_session or ADAPTERS[host["name"]].session_id(host),
+            "session_id": _session(host, planned.resume_session),
             "reservation": reservation.data(),
             "resume_session": planned.resume_session,
         }
-        transaction.append("attempt_reserved", data, key=data["dispatch_key"], job=planned.job, attempt=attempt)
+        ids = {"job": planned.job, "attempt": attempt, "round": round_id}
+        transaction.append("attempt_reserved", data, key=data["dispatch_key"], **ids)
         record = transaction.state["attempts"][attempt]
     return Launch(attempt, record, planned, resolved, nonce)
+
+
+def _session(host: dict[str, Any], resume: str | None) -> str | None:
+    """The session id of a headless attempt; host `none` (optimizer direct mode) has none."""
+    from autoresearch_hosts import ADAPTERS
+
+    adapter = ADAPTERS.get(host["name"])
+    return resume or (adapter.session_id(host) if adapter else None)
+
+
+def plan_round_attempt(state: dict[str, Any], round_id: str, branch: str) -> Planned:
+    """A fresh packet from the branch's last pinned submission, else the round's frozen parent; a
+    failed attempt is retried under its job."""
+    pinned = [
+        record["commit"]
+        for _, record in sorted(state["submissions"].items())
+        if record["branch"] == branch and record["status"] != "rejected" and record["ref"] is not None
+    ]
+    job, ordinal = _job(state, branch)
+    parent = pinned[-1] if pinned else state["rounds"][round_id]["parent_commit"]
+    return Planned("fresh", parent, None, job, ordinal, False)
 
 
 def prepare_worktree(ctx: "Context", ledger: "Ledger", launch: Launch) -> Path:
@@ -427,14 +466,20 @@ def prepare_worktree(ctx: "Context", ledger: "Ledger", launch: Launch) -> Path:
 
 
 def render_packet(ledger: "Ledger", launch: Launch) -> str:
-    from autoresearch_packets import fresh_packet, recovery_packet
+    """The recovery packet after an answer; in a round the round's branch packet, the same text for
+    every branch's first attempt; else the fresh packet. The launch's extra text is appended."""
+    from autoresearch_packets import fresh_packet, recovery_packet, round_packet
 
     state = _read(ledger)
     attempt = {**launch.record, "attempt": launch.attempt}
     overlay = launch.resolved["resolution"]["overlay"]["document"]
     if launch.planned.packet == "recovery":
-        return recovery_packet(state, launch.resolved, attempt, overlay, answer=launch.planned.answer)
-    return fresh_packet(state, launch.resolved, attempt, overlay)
+        text = recovery_packet(state, launch.resolved, attempt, overlay, answer=launch.planned.answer)
+    elif launch.record["round"] is not None:
+        text = round_packet(state, launch.resolved, attempt, overlay, state["rounds"][launch.record["round"]])
+    else:
+        text = fresh_packet(state, launch.resolved, attempt, overlay)
+    return text + launch.extra
 
 
 def _write_launch_files(directory: Path, argv: list[str], prompt: str) -> str:
@@ -493,11 +538,18 @@ def _end_after_exit(ctx: "Context", ledger: "Ledger", launch: Launch, ending: En
         return transaction.state["attempts"][launch.attempt]["outcome"]
 
 
-def execute_attempt(ctx: "Context", ledger: "Ledger", launch: Launch) -> dict[str, Any]:
-    """Prepare, launch, wait and end one reserved headless attempt (section 5.2)."""
+class Prepared(NamedTuple):
+    worktree: Path
+    argv: list[str]
+    directory: Path
+    argv_digest: str
+    env: dict[str, str]
+
+
+def prepare_launch(ctx: "Context", ledger: "Ledger", launch: Launch) -> Prepared:
+    """The worktree, packet, argv record and worker environment of one reserved headless attempt."""
     from autoresearch_authority import format_token
     from autoresearch_hosts import ADAPTERS
-    from autoresearch_procs import spawn
 
     assert ctx.workspace is not None
     worktree = prepare_worktree(ctx, ledger, launch)
@@ -506,40 +558,95 @@ def execute_attempt(ctx: "Context", ledger: "Ledger", launch: Launch) -> dict[st
     argv = ADAPTERS[host["name"]].argv(launch.record, host, prompt, launch.planned.resume_session)
     directory = _attempt_files(ctx.workspace, ledger.campaign, launch.attempt)
     argv_digest = _write_launch_files(directory, argv, prompt)
-    token = format_token(launch.attempt, launch.nonce)
-    env = _host_env(ctx, ledger.campaign, token, host)
+    env = _host_env(ctx, ledger.campaign, format_token(launch.attempt, launch.nonce), host)
+    return Prepared(worktree, argv, directory, argv_digest, env)
+
+
+def record_start(ctx: "Context", ledger: "Ledger", launch: Launch, prepared: Prepared, pid: int) -> None:
+    """The pid file first (it resolves an ambiguous launch), then `attempt_started`."""
+    (prepared.directory / "pid").write_text(str(pid), encoding="utf-8")
+    with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+        data = {
+            "pid": pid,
+            "pgid": pid,
+            "argv_sha256": prepared.argv_digest,
+            "prompt_path": str(prepared.directory / "prompt.md"),
+        }
+        transaction.append("attempt_started", data, key=f"start:{launch.attempt}", attempt=launch.attempt)
+
+
+def finish_attempt(
+    ctx: "Context", ledger: "Ledger", launch: Launch, waited: tuple[bool, int | None, int | None], seconds: float
+) -> str:
+    """End an attempt whose host exited or was killed; a timed-out attempt is fenced first, so its
+    retry supersedes it and nothing it left behind can still submit."""
+    assert ctx.workspace is not None
+    if waited[0]:
+        with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+            data = {"reason": "superseded"}
+            transaction.append("attempt_fenced", data, key=f"fence:{launch.attempt}", attempt=launch.attempt)
+    state = _read(ledger)
+    outcome = "timeout" if waited[0] else _outcome(state["attempts"][launch.attempt], state, waited)
+    directory = _attempt_files(ctx.workspace, ledger.campaign, launch.attempt)
+    return _end_after_exit(ctx, ledger, launch, Ending(outcome, waited[1], waited[2], seconds), directory)
+
+
+def host_missing(ctx: "Context", ledger: "Ledger", launch: Launch, directory: Path) -> dict[str, Any]:
+    ending = Ending("crashed", error="host_missing")
+    outcome = _end_after_exit(ctx, ledger, launch, ending, directory)
+    return {"attempt": launch.attempt, "outcome": outcome, "error": "host_missing"}
+
+
+def execute_attempt(ctx: "Context", ledger: "Ledger", launch: Launch) -> dict[str, Any]:
+    """Prepare, launch, wait and end one reserved headless attempt (section 5.2)."""
+    from autoresearch_procs import spawn
+
+    prepared = prepare_launch(ctx, ledger, launch)
     start = time.monotonic()
     try:
         process = spawn(
-            argv,
-            cwd=worktree,
-            env=env,
-            stdout=directory / "stdout.log",
-            stderr=directory / "stderr.log",
+            prepared.argv,
+            cwd=prepared.worktree,
+            env=prepared.env,
+            stdout=prepared.directory / "stdout.log",
+            stderr=prepared.directory / "stderr.log",
             stdin=subprocess.DEVNULL,
         )
     except OSError:
-        ending = Ending("crashed", error="host_missing")
-        return {
-            "attempt": launch.attempt,
-            "outcome": _end_after_exit(ctx, ledger, launch, ending, directory),
-            "error": "host_missing",
-        }
-    (directory / "pid").write_text(str(process.pid), encoding="utf-8")
-    with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
-        data = {
-            "pid": process.pid,
-            "pgid": process.pid,
-            "argv_sha256": argv_digest,
-            "prompt_path": str(directory / "prompt.md"),
-        }
-        transaction.append("attempt_started", data, key=f"start:{launch.attempt}", attempt=launch.attempt)
+        return host_missing(ctx, ledger, launch, prepared.directory)
+    record_start(ctx, ledger, launch, prepared, process.pid)
     autoresearch_ledger.fault("after_launch")
-    waited = _wait(process, launch.record["reservation"]["seconds"], host["kill_grace_seconds"])
-    state = _read(ledger)
-    outcome = _outcome(state["attempts"][launch.attempt], state, waited)
-    ending = Ending(outcome, waited[1], waited[2], time.monotonic() - start)
-    return {"attempt": launch.attempt, "outcome": _end_after_exit(ctx, ledger, launch, ending, directory)}
+    waited = _wait(process, launch.record["reservation"]["seconds"], launch.resolved["host"]["kill_grace_seconds"])
+    outcome = finish_attempt(ctx, ledger, launch, waited, time.monotonic() - start)
+    return {"attempt": launch.attempt, "outcome": outcome}
+
+
+def pool_launch(ctx: "Context", ledger: "Ledger", launch: Launch, progress: "Progress") -> dict[str, Any]:
+    """The pool's launch of a reserved headless attempt (section 7.3): its callbacks record the start
+    and, once, the end with its usage."""
+    prepared = prepare_launch(ctx, ledger, launch)
+
+    def on_end(result: dict[str, Any]) -> None:
+        if result["error"] == "host_missing":
+            progress.attempts.append(host_missing(ctx, ledger, launch, prepared.directory))
+            return
+        waited = (result["timed_out"], result["exit_code"], result["signal"])
+        outcome = finish_attempt(ctx, ledger, launch, waited, result["seconds"])
+        progress.attempts.append({"attempt": launch.attempt, "outcome": outcome})
+
+    return {
+        "key": launch.record["dispatch_key"],
+        "argv": prepared.argv,
+        "cwd": prepared.worktree,
+        "env": prepared.env,
+        "stdout": prepared.directory / "stdout.log",
+        "stderr": prepared.directory / "stderr.log",
+        "timeout": launch.record["reservation"]["seconds"],
+        "grace": launch.resolved["host"]["kill_grace_seconds"],
+        "timing": False,
+        "on_start": lambda pid: record_start(ctx, ledger, launch, prepared, pid),
+        "on_end": on_end,
+    }
 
 
 def _host_env(ctx: "Context", campaign: str, token: str, host: dict[str, Any]) -> dict[str, str]:
@@ -595,7 +702,7 @@ def process_queue(ctx: "Context", campaign: str) -> list[dict[str, Any]]:
     direction = resolved_contract(ctx, campaign, state)["evaluation"]["direction"]
     done: list[dict[str, Any]] = []
     for name, record in sorted(state["submissions"].items()):
-        if record["status"] != "pinned" or record["evaluations"]:
+        if record["status"] != "pinned" or record["evaluations"] or _in_round(state, record):
             continue
         try:
             evaluation = request_candidate(ctx, campaign, name)
@@ -606,6 +713,11 @@ def process_queue(ctx: "Context", campaign: str) -> list[dict[str, Any]]:
         advance_branch(ctx, ledger, name, direction)
         done.append({"submission": name, **result})
     return done
+
+
+def _in_round(state: dict[str, Any], submission: dict[str, Any]) -> bool:
+    """A round's submissions are evaluated at its cutoff and decided together when it closes."""
+    return state["attempts"][submission["attempt"]]["round"] is not None
 
 
 # Ending a campaign.
@@ -670,6 +782,8 @@ class Progress:
         self.attempts: list[dict[str, Any]] = []
         self.submissions: list[dict[str, Any]] = []
         self.refused: dict[str, Any] | None = None
+        self.rounds: list[dict[str, Any]] = []
+        self.trials: list[dict[str, Any]] = []
 
     def add_queue(self, items: list[dict[str, Any]]) -> None:
         self.submissions += items
@@ -752,13 +866,11 @@ def run(ctx: "Context", campaign: str, *, max_attempts: int | None) -> dict[str,
         state = _read(ledger)
         if state["status"] in ("closed", "closing", "cancelled"):
             _refuse_status(state, TRUNK)
-        if resolved_contract(ctx, campaign, state)["host"]["name"] not in _headless_hosts():
-            raise UsageError("usage", "host none runs no headless worker; use `attempt`", {"host": "none"})
+        policy = _policy(resolved_contract(ctx, campaign, state))
         progress = Progress()
-        stop = None
         with marker_scope():
-            while stop is None:
-                stop = _step(ctx, ledger, progress, max_attempts)
+            reconcile_launches(ctx, ledger)
+            stop = policy(ctx, ledger, progress, max_attempts)
     state = _read(ledger)
     answer = {
         "campaign": campaign,
@@ -770,6 +882,10 @@ def run(ctx: "Context", campaign: str, *, max_attempts: int | None) -> dict[str,
     }
     if progress.refused is not None:
         answer["refused"] = progress.refused
+    if progress.rounds:
+        answer["rounds"] = progress.rounds
+    if progress.trials:
+        answer["trials"] = progress.trials
     return answer
 
 
@@ -777,6 +893,45 @@ def _headless_hosts() -> tuple[str, ...]:
     from autoresearch_hosts import ADAPTERS
 
     return tuple(ADAPTERS)
+
+
+def run_serial(ctx: "Context", ledger: "Ledger", progress: Progress, max_attempts: int | None) -> str:
+    stop = None
+    while stop is None:
+        stop = _step(ctx, ledger, progress, max_attempts)
+    return stop
+
+
+def _policy(resolved: dict[str, Any]) -> Any:
+    """The loop of the contract's search policy; host `none` runs only the optimizer's direct mode."""
+    from autoresearch_optimizer import require_direct, run_optimizer
+    from autoresearch_rounds import run_rounds
+
+    policy = resolved["search"]["policy"]
+    if policy == "optimizer":
+        require_direct(resolved)
+        return run_optimizer
+    if resolved["host"]["name"] not in _headless_hosts():
+        raise UsageError("usage", "host none runs no headless worker; use `attempt`", {"host": "none"})
+    return run_serial if policy == "serial" else run_rounds
+
+
+def reconcile_launches(ctx: "Context", ledger: "Ledger") -> list[str]:
+    """Before any dispatch: a headless attempt a dead runner left reserved or started is resolved
+    (its group killed when alive, ended `lost` with its usage), so its retry is a new attempt."""
+    from autoresearch_recover import stray_attempts
+
+    assert ctx.workspace is not None
+    stray = stray_attempts(ctx, ledger, _read(ledger))
+    if stray:
+        with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+            for name in stray:
+                directory = _attempt_files(ctx.workspace, ledger.campaign, name)
+                record = transaction.state["attempts"][name]
+                usage = parse_attempt_usage(transaction.state, record, directory)
+                cancelled = record["fenced"] or transaction.state["intents"]["cancel"]
+                record_end(transaction, name, Ending("cancelled" if cancelled else "lost"), usage, directory)
+    return stray
 
 
 # Operator lifecycle commands: the intent is appended first; with no live runner the command also
@@ -930,6 +1085,7 @@ def _on_branch_opened(state: dict[str, Any], event: dict[str, Any]) -> None:
     data = event["data"]
     record = _branch_record(state, data["branch"])
     record.update(worktree=data["worktree"], parent=data["parent_commit"], origin=data["origin"])
+    record["round"] = event["round"]
     state["counters"]["branch"] += 1
 
 

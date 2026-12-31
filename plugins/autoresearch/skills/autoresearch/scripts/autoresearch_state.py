@@ -24,6 +24,8 @@ HANDLER_MODULES = (
     "autoresearch_decide",
     "autoresearch_runner",
     "autoresearch_backend",
+    "autoresearch_rounds",
+    "autoresearch_optimizer",
 )
 COUNTERS = ("branch", "round", "job", "attempt", "submission", "evaluation", "decision")
 

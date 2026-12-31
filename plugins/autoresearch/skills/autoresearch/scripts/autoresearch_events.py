@@ -104,12 +104,14 @@ EVENT_TYPES: dict[str, EventSpec] = {
     "evaluation_cancelled": _spec("confirmed", ids="evaluation"),
     "decision_recorded": _spec("decision kind rule expected_leader new_leader evaluations reason stats"),
     "round_opened": _spec(
-        "kind width parent_commit parent_submission allocation cutoff_at result_deadline_at branches", ids="round"
+        "kind width parent_commit parent_submission allocation cutoff_at result_deadline_at branches",
+        "phase expected_leader",
+        ids="round",
     ),
     "round_cutoff": _spec("admitted missing_branches fenced_attempts", ids="round"),
     "round_closed": _spec("decision late_submissions unconfirmed", ids="round"),
     "optimizer_asked": _spec("trial params optimizer_sha256", ids="job"),
-    "optimizer_told": _spec("trial score status", ids="job"),
+    "optimizer_told": _spec("trial score status", "reason", ids="job"),
     "pause_requested": _spec("scope reason", "branch", keyed=False),
     "campaign_paused": _spec("reason", keyed=False),
     "resume_requested": _spec("scope", "branch", keyed=False),

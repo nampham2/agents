@@ -108,7 +108,7 @@ def _grace(ctx: Context, campaign: str, state: dict[str, Any]) -> float:
     return resolved_contract(ctx, campaign, state)["host"]["kill_grace_seconds"]
 
 
-def _stray_attempts(ctx: Context, ledger: Ledger, state: dict[str, Any]) -> list[str]:
+def stray_attempts(ctx: Context, ledger: Ledger, state: dict[str, Any]) -> list[str]:
     """Kill the group of every headless attempt not ended; returns them. Interactive ones are live."""
     from autoresearch_procs import group_alive, kill_group
 
@@ -141,7 +141,7 @@ def reconcile(ctx: Context, ledger: Ledger, state: dict[str, Any]) -> tuple[list
     with run_lock(ctx.workspace, ledger.campaign) as held:
         if not held:
             return [], []
-        stray = _stray_attempts(ctx, ledger, state)
+        stray = stray_attempts(ctx, ledger, state)
         with ledger.transaction("recover", timeout=lock_timeout(ctx.env)) as transaction:
             current = transaction.state
             for name in stray:

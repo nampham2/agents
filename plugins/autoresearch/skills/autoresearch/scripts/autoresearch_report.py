@@ -437,3 +437,118 @@ def pointer_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str
     text = pointer_text(arguments.kind)
     sys.stderr.write(text)
     return {"text": text}
+
+
+# `compare` (T10): whole closed campaigns grouped by policy (and host and model) under matched budgets,
+# with confirmed gains, cost, failures and retries in their native units.
+
+BUDGET_KEYS = ("max_trials", "model_token_cap", "per_attempt_tokens", "deadline_minutes", "evaluator_compute_minutes")
+
+
+def _retries(state: dict[str, Any]) -> int:
+    """Attempts that re-ran a job (dispatch key ordinal above 1)."""
+    return sum(1 for record in state["attempts"].values() if not str(record.get("dispatch_key", "")).endswith(":1"))
+
+
+def campaign_row(state: dict[str, Any], resolved: dict[str, Any]) -> dict[str, Any]:
+    """One closed campaign: its policy, budget, confirmed gain over the baseline and what it cost."""
+    from autoresearch_budget import FAILURES
+    from autoresearch_decide import signed_gain
+
+    evaluation = resolved["evaluation"]
+    baseline = (state["baseline"] or {}).get("score")
+    leader = state["leader"] or {}
+    promoted = leader.get("submission") is not None and baseline is not None
+    charged = state["budget"]["charged"]
+    return {
+        "campaign": state["campaign"],
+        "task_id": resolved["task_id"],
+        "policy": resolved["search"]["policy"],
+        "host": resolved["host"]["name"],
+        "model": resolved["host"]["model"],
+        "budget": {key: resolved["budget"][key] for key in BUDGET_KEYS},
+        "closed_reason": state["closed_reason"],
+        "baseline_score": baseline,
+        "leader_score": leader.get("score"),
+        "leader_stage": leader.get("stage"),
+        "confirmed_gain": signed_gain(baseline, leader["score"], evaluation["direction"]) if promoted else 0,
+        "promotions": sum(1 for item in state["decisions"] if item["kind"] == "promote"),
+        "cost": {
+            "tokens": charged["tokens"],
+            "cost_usd": charged["cost_usd"],
+            "evaluator_seconds": charged["evaluator_seconds"],
+            "worker_seconds": charged["worker_seconds"],
+        },
+        "attempts": len(state["attempts"]),
+        "failures": sum(1 for record in state["attempts"].values() if record["outcome"] in FAILURES),
+        "retries": _retries(state),
+    }
+
+
+def _group(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    gains = [row["confirmed_gain"] for row in rows]
+    total = {key: round(sum(row["cost"][key] or 0 for row in rows), 6) for key in rows[0]["cost"]}
+    return {
+        "policy": rows[0]["policy"],
+        "host": rows[0]["host"],
+        "model": rows[0]["model"],
+        "campaigns": [row["campaign"] for row in rows],
+        "budgets": [row["budget"] for row in rows],
+        "confirmed_gains": gains,
+        "mean_confirmed_gain": sum(gains) / len(gains),
+        "improved": sum(1 for gain in gains if gain > 0),
+        "cost": total,
+        "failures": sum(row["failures"] for row in rows),
+        "retries": sum(row["retries"] for row in rows),
+        "attempts": sum(row["attempts"] for row in rows),
+    }
+
+
+def _task(rows: list[dict[str, Any]], resolved: dict[str, Any]) -> dict[str, Any]:
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    for row in rows:
+        groups.setdefault((row["policy"], row["host"], row["model"] or ""), []).append(row)
+    budgets = {canonical(row["budget"]) for row in rows}
+    evaluation = resolved["evaluation"]
+    unit = resolved["resolution"]["profile"]["document"]["metric"].get("unit")
+    return {
+        "metric": {"name": evaluation["metric"], "direction": evaluation["direction"], "unit": unit},
+        "units": {"tokens": "tokens", "cost_usd": "USD", "evaluator_seconds": "s", "worker_seconds": "s"},
+        "matched_budgets": len(budgets) == 1,
+        "groups": [_group(items) for _, items in sorted(groups.items())],
+    }
+
+
+def canonical(value: Any) -> str:
+    from autoresearch_files import canonical_json
+
+    return canonical_json(value)
+
+
+def _selected(layout: Layout, campaigns: list[str]) -> list[str]:
+    return campaigns or [item["campaign"] for item in campaign_list(layout)]
+
+
+def compare(ctx: "Context", task: str | None, campaigns: list[str]) -> dict[str, Any]:
+    """Group whole closed campaigns by task, then policy, host and model; the rest are skipped."""
+    assert ctx.workspace is not None
+    layout = Layout(ctx.workspace)
+    rows: dict[str, list[dict[str, Any]]] = {}
+    contracts: dict[str, dict[str, Any]] = {}
+    skipped = []
+    for campaign in _selected(layout, campaigns):
+        state = _state(ctx.workspace, campaign)
+        resolved = load_resolved(layout, campaign, state)
+        if resolved is None or (task is not None and resolved["task_id"] != task):
+            continue
+        if state["status"] != "closed":
+            skipped.append({"campaign": campaign, "status": state["status"]})
+            continue
+        rows.setdefault(resolved["task_id"], []).append(campaign_row(state, resolved))
+        contracts.setdefault(resolved["task_id"], resolved)
+    tasks = {name: _task(items, contracts[name]) for name, items in sorted(rows.items())}
+    return {"tasks": tasks, "skipped": skipped}
+
+
+def compare_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:
+    return compare(ctx, arguments.task, arguments.campaign or [])

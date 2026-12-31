@@ -44,7 +44,7 @@ class Attempt(NamedTuple):
     state: dict[str, Any]
 
 
-def current_attempt(ctx: "Context") -> Attempt:
+def current_attempt(ctx: "Context", *, late_ok: bool = False) -> Attempt:
     from autoresearch_ledger import campaign_ledger
     from autoresearch_state import fold
     from autoresearch_workspace import Layout
@@ -53,7 +53,7 @@ def current_attempt(ctx: "Context") -> Attempt:
     campaign = ctx.env.get(CAMPAIGN_VARIABLE, "")
     ledger = campaign_ledger(ctx.workspace, campaign, now=ctx.now)
     state = fold(ledger.read(), campaign)
-    record = require_worker(ctx.env, state)
+    record = require_worker(ctx.env, state, late_ok=late_ok)
     return Attempt(ledger, Layout(ctx.workspace), campaign, parse_token(ctx.env)[0], record, state)
 
 
@@ -137,7 +137,7 @@ def _receive(current: Attempt, ctx: "Context", data: dict[str, Any], code: str |
     key = f"submit:{current.attempt}:{data['commit']}"
     with current.ledger.transaction("worker", timeout=lock_timeout(ctx.env)) as transaction:
         state = transaction.state
-        record = require_worker(ctx.env, state)
+        record = require_worker(ctx.env, state, late_ok=code == "round_closed")
         if key in state["keys"]:
             submission = transaction.events[state["keys"][key] - 1]["submission"]
             existing = state["submissions"][submission]
@@ -197,9 +197,12 @@ def verify_and_pin(ctx: "Context", current: Attempt, commit: str, hypothesis: st
 
 def submit(ctx: "Context", *, commit: str | None, hypothesis: str, artifacts: list[str]) -> dict[str, Any]:
     """`submit`: refuse a wrong directory, reject a non-descendant or out-of-scope commit, pin the rest."""
+    from autoresearch_authority import late_for_round
     from autoresearch_git import rev_parse_commit
 
-    current = current_attempt(ctx)
+    current = current_attempt(ctx, late_ok=True)
+    if late_for_round(current.state, current.record):
+        return submit_late(ctx, current, commit, hypothesis)
     worktree = Path(current.record["worktree"])
     check_cwd(ctx.cwd, worktree)
     try:
@@ -215,6 +218,34 @@ def submit(ctx: "Context", *, commit: str | None, hypothesis: str, artifacts: li
             {"submission": result.submission, "commit": full, "violations": result.violations},
         )
     return {"submission": result.submission, "commit": full, "status": "pinned", "violations": []}
+
+
+def submit_late(ctx: "Context", current: Attempt, commit: str | None, hypothesis: str) -> dict[str, Any]:
+    """A submission after the round's cutoff: recorded with its rejection (`round_closed`), never
+    pinned or evaluated, so the round's report can list it as late."""
+    from autoresearch_git import rev_parse_commit, tree_of
+
+    repo = Path(current.state["repo"])
+    worktree = Path(current.record["worktree"])
+    try:
+        full = rev_parse_commit(worktree if worktree.is_dir() else repo, commit or "HEAD")
+    except ExternalError:
+        raise RejectedError("not_a_commit", f"{commit or 'HEAD'} names no commit", {"commit": commit}) from None
+    data = {
+        "branch": current.record["branch"],
+        "commit": full,
+        "tree": tree_of(repo, full),
+        "parent": current.record["parent_commit"],
+        "hypothesis": hypothesis,
+        "dirty_worktree": False,
+        "artifacts": [],
+    }
+    result = _receive(current, ctx, data, "round_closed", [])
+    raise RejectedError(
+        "round_closed",
+        f"{result.submission} arrived after the round's cutoff; recorded as late",
+        {"submission": result.submission, "commit": full, "violations": []},
+    )
 
 
 def _head(worktree: Path, fallback: str) -> str:

@@ -795,7 +795,9 @@ def request_candidate(ctx: "Context", campaign: str, submission: str) -> str:
             "backend": profile["backend"]["kind"],
             "reservation": reservation.data(),
         }
-        return append_request(ctx, transaction, campaign, data, segment=state["segment"], submission=submission)
+        round_id = state["attempts"][record["attempt"]]["round"]  # a round's candidate carries its round
+        ids = {"segment": state["segment"], "submission": submission, "round": round_id}
+        return append_request(ctx, transaction, campaign, data, **ids)
 
 
 def request_repeat(ctx: "Context", campaign: str, original: str) -> str:

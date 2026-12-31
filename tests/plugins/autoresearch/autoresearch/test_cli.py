@@ -143,18 +143,18 @@ def test_a_resolved_workspace_reaches_the_not_implemented_handler(
     capsys: pytest.CaptureFixture[str], tmp_path: Path, source: str
 ) -> None:
     if source == "flag":
-        argv, env = ["--workspace", str(tmp_path), "compare", "--campaign", "c1"], {}
+        argv, env = ["--workspace", str(tmp_path), "retro", "--profile", "p"], {}
     else:
-        argv, env = ["compare", "--campaign", "c1"], {"AUTORESEARCH_WORKSPACE": str(tmp_path)}
+        argv, env = ["retro", "--profile", "p"], {"AUTORESEARCH_WORKSPACE": str(tmp_path)}
     code, payload = _run(capsys, argv, env)
     assert code == cli.EXIT_INTERNAL == 1
     assert payload == {
         "ok": False,
-        "command": "compare",
+        "command": "retro",
         "error": {
             "code": "not_implemented",
-            "message": "compare is not implemented yet",
-            "details": {"command": "compare"},
+            "message": "retro is not implemented yet",
+            "details": {"command": "retro"},
         },
     }
 
@@ -183,9 +183,14 @@ def test_a_worker_accepts_a_flag_equal_to_its_attempt_s_workspace(tmp_path: Path
     assert cli.resolve_workspace(tmp_path, env, "worker") == tmp_path
 
 
-def test_a_free_command_needs_no_workspace(capsys: pytest.CaptureFixture[str]) -> None:
-    code, payload = _run(capsys, ["optimizer-random"], {})
-    assert (code, payload["error"]["code"]) == (1, "not_implemented")
+def test_a_free_command_needs_no_workspace(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import sys
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    code = cli.main(["optimizer-random"], env={})
+    payload = json.loads(capsys.readouterr().out)
+    assert (code, payload) == (2, {"error": "invalid request"})  # the protocol's answer, not the envelope
     assert cli.resolve_workspace(Path("/ignored"), {}, "free") is None
 
 
@@ -211,7 +216,7 @@ def test_main_reads_the_process_environment_by_default(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("AUTORESEARCH_WORKSPACE", str(tmp_path))
-    assert cli.main(["compare"]) == 1
+    assert cli.main(["retro", "--profile", "p"]) == 1
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "not_implemented"
 
 

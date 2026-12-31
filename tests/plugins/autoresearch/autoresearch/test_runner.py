@@ -6,6 +6,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -160,13 +161,28 @@ def test_timeout_kills_process_group(
     tmp_path: Path,
     host_probe: None,
     fake_hosts: FakeHosts,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     init_contract(capsys, ws, toy_repo, tmp_path, _contract(trials=3, failures=1, timeout=0.005), "--no-baseline")
     fake_hosts.plan([{"sleep": 30}])
+    child_pid = fake_hosts.state / "child.pid"
+    wait = autoresearch_runner._wait
+
+    def started_then_wait(process: Any, timeout: float, grace: float) -> tuple:
+        # The 0.3 s timeout runs from the moment the fake host has started its sleeping child, so a
+        # slow interpreter start under parallel load cannot fire it before child.pid exists.
+        for _ in range(1000):
+            if child_pid.exists() or process.poll() is not None:
+                break
+            time.sleep(0.01)
+        return wait(process, timeout, grace)
+
+    monkeypatch.setattr(autoresearch_runner, "_wait", started_then_wait)
     code, payload = _run(capsys, ws, fake_hosts)
     assert (code, payload["stop_reason"]) == (0, "paused")
     ended = _of(ws, "attempt_ended")
     assert [event["data"]["outcome"] for event in ended] == ["timeout"]
+    assert _of(ws, "attempt_fenced")[0]["data"] == {"reason": "superseded"}  # its retry supersedes it
     child = int((fake_hosts.state / "child.pid").read_text())
     assert not group_alive(child)
     with pytest.raises(ProcessLookupError):

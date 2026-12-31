@@ -294,7 +294,7 @@ def _on_attempt_ended(state: dict[str, Any], event: dict[str, Any]) -> None:
 
 @register("attempt_fenced")
 def _on_attempt_fenced(state: dict[str, Any], event: dict[str, Any]) -> None:
-    state["attempts"][event["attempt"]]["fenced"] = True
+    state["attempts"][event["attempt"]].update(fenced=True, fence_reason=event["data"]["reason"])
 
 
 @register("evaluation_requested")

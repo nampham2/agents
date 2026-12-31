@@ -206,16 +206,16 @@ def fence_reason(state: dict[str, Any], record: dict[str, Any]) -> str | None:
         return "cancelled"
     if state["status"] in ("closing", "closed"):
         return "campaign_closed"
+    round_ = state["rounds"].get(record.get("round") or "")
+    if round_ is not None and round_["status"] == "closed":
+        return "round_closed"
     submission = state["submissions"].get(record.get("submission") or "")
     attempt = state["attempts"].get((submission or {}).get("attempt") or "")
-    if attempt is not None and attempt["fenced"]:
-        return "superseded"
+    if attempt is not None and attempt["fenced"] and attempt.get("fence_reason") != "round_cutoff":
+        return "superseded"  # a round's admitted work was fenced only to stop it at the cutoff
     incumbent = record.get("incumbent_commit")
     if record.get("role") == "confirmation" and incumbent != (state["leader"] or {}).get("commit"):
         return "superseded"  # confirmed against an incumbent that is no longer the leader
-    round_ = state["rounds"].get(record.get("round") or "")
-    if round_ is not None and round_["status"] != "open":
-        return "round_closed"
     return None
 
 
@@ -229,7 +229,7 @@ def _decision_fence(state: dict[str, Any], evaluations: list[str]) -> str | None
     return reason
 
 
-def _append_decision(transaction: "Transaction", verdict: Verdict, data: dict[str, Any], key: str, round: str | None):
+def append_decision(transaction: "Transaction", verdict: Verdict, data: dict[str, Any], key: str, round: str | None):
     state = transaction.state
     if verdict.kind == "promote":
         commit = state["submissions"][verdict.submission]["commit"]
@@ -275,7 +275,7 @@ def record_decision(
             "reason": verdict.reason,
             "stats": verdict.stats,
         }
-        _append_decision(transaction, verdict, data, key, round)
+        append_decision(transaction, verdict, data, key, round)
         return data
 
 
@@ -443,8 +443,8 @@ def conclude(ctx: "Context", campaign: str, evaluation: str) -> dict[str, Any] |
     assert ctx.workspace is not None
     ledger = campaign_ledger(ctx.workspace, campaign, now=ctx.now)
     record = ledger_state(ledger)["evaluations"][evaluation]
-    if record["role"] not in ("candidate", "repeat") or record["status"] not in DONE:
-        return None
+    if record["role"] not in ("candidate", "repeat") or record["status"] not in DONE or record["round"]:
+        return None  # a round's candidates are decided together when the round closes
     data = _decide_once(ctx, ledger, campaign, evaluation) or _decide_once(ctx, ledger, campaign, evaluation)
     if data is None:
         return {"decision": None, "kind": None, "reason": "the leader kept moving; decide again"}

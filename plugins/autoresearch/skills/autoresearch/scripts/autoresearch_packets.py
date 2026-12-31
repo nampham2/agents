@@ -4,13 +4,16 @@ The fresh branch packet supplies the objective, the checkpoint, its verified art
 constraints, the evaluator contract, the score stage, the budget and the submission interface. It
 omits any previous transcript, recommended next move or assigned strategy. The recovery packet
 resumes the same branch: its own working tip, session id, artifacts, remaining budget and, after a
-question, the operator's answer. The active overlay may append text and choose the handoff format.
+question, the operator's answer. The round packet (T10) is the fresh packet of a round's branch: it
+names the round, not the attempt or branch, and gives the round's equal per-branch allocation, so
+every branch of a round starts from the same text (`packet-v2` added it). The active overlay may
+append text and choose the handoff format.
 """
 
 from typing import Any
 
 # Bumped whenever the fresh or recovery packet text changes, so a frozen contract names its packet.
-PROMPT_VERSION = "packet-v1"
+PROMPT_VERSION = "packet-v2"
 
 INTERFACE = """\
 ## Submission interface
@@ -121,3 +124,17 @@ def recovery_packet(
         recovery += [f"- Your question: {branch.get('question')}", f"- Operator answer: {answer}"]
     title = f"# Autoresearch attempt {attempt['attempt']} on branch {attempt['branch']} (Recovery)"
     return _render(title, [("Recovery", recovery), *_sections(state, resolved, attempt, overlay)], overlay)
+
+
+def round_packet(
+    state: dict[str, Any], resolved: dict[str, Any], attempt: dict[str, Any], overlay: dict, round: dict[str, Any]
+) -> str:
+    """The round's branch packet: identical for every branch that starts from the round's parent."""
+    allocation = round["allocation"]
+    budget = [
+        f"- Each branch of this round: {allocation['tokens']} tokens, {allocation['trials']} trial(s),"
+        f" {allocation['seconds']:g} seconds",
+        f"- Branches: {round['width']}, from the same checkpoint; submit before the cutoff",
+    ]
+    sections = [*_sections(state, resolved, attempt, overlay)[:-1], ("Budget", budget)]
+    return _render(f"# Autoresearch round {round['id']} branch", sections, overlay)

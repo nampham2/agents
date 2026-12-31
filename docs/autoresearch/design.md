@@ -292,8 +292,8 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 4 Noisy scores, final untouched inputs | `autoresearch_stats`, `autoresearch_confirm`, `autoresearch_decide` | done (T07: seeded paired order under a timing slot, throughput floor, median paired gain with bootstrap lower bound, final held-out run once per final set) |
 | 5 Pointers: working tip, best verified, leader | `autoresearch_state`, `autoresearch_report` | done (T08: tip and best per branch, leader by decision; shown by `status` and `report`) |
 | 5 Serial policy | `autoresearch_runner` | done (T08: per-trial records, bounded sequence before a reset to the leader, failure limit, stop reasons) |
-| 5 Fork policy, paper schedule, local pilot | `autoresearch_schedule`, `autoresearch_rounds`, `autoresearch_pool` | planned |
-| 5 Fresh branch packet, recovery packet | `autoresearch_packets` | done (T08; overlay prompt and handoff applied) |
+| 5 Fork policy, paper schedule, local pilot | `autoresearch_schedule`, `autoresearch_rounds`, `autoresearch_pool` | done (T10: `paper` and `local-pilot` presets with overrides, fresh starts sharing the budget, rounds that freeze the leader and allocate branches equally, cutoff and result deadline, missing and late submissions recorded, deterministic ranking with a submission-order tie break, one confirmed finalist on noisy scores, the incumbent kept when nothing qualifies, the trunk continuing from the winner) |
+| 5 Fresh branch packet, recovery packet | `autoresearch_packets` | done (T08; overlay prompt and handoff applied; T10: the round's branch packet, identical for every branch of a round, `packet-v2`) |
 | 5 Full tree-search scheduler (AIDE) | not implemented (optional in the design) | deferred |
 | 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | partial (T04: ledger, tail repair, corruption stop; T06: evidence layout, unreproducible submissions, sub ref re-pin; T08: lost attempts, interrupted local evaluations, summary view; T09: only evaluations whose process died are interrupted, command-backend evaluations reconciled by status lookup) |
 | 6 Durable worker pool on a coordinator store | JSONL under flock instead (DEV-STORE) | changed |
@@ -308,8 +308,8 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 9 Stage 1 clean evaluation | tests: `test_submission.py`, `test_evaluate.py`, `test_scope.py` | done (T06) |
 | 9 Stage 2 durable promotion | tests: `test_ledger.py`, `test_recovery.py`, `test_authority.py`, `test_decide.py` | done (T04: ledger, recovery and authority; T07: promotion transaction, crash points, fences) |
 | 9 Stage 3 serial pilot | runner and tests; real pilot with spend left to the user | partial (T08: runner and fake-host tests) |
-| 9 Stage 4 matched-budget comparison | policies and `compare`; real comparison campaigns left to the user | partial |
-| 9 Stage 5 durable fan-out | `autoresearch_pool`, timing slots; factory UI not implemented | partial |
+| 9 Stage 4 matched-budget comparison | policies and `compare`; real comparison campaigns left to the user | partial (T10: serial, fresh-starts, fork and optimizer policies through `run`, the `optimizer-random` reference and the ask/tell command protocol, `compare` grouping closed campaigns by policy with confirmed gains, cost, failures and retries; real campaigns left to the user) |
+| 9 Stage 5 durable fan-out | `autoresearch_pool`, timing slots; factory UI not implemented | partial (T10: supervised workers up to `maximum_active_workers` in their own worktrees and process groups, timing runs serialized on workspace timing slots, dispatch keys, ambiguous launches reconciled before redispatch, expired and cut-off attempts fenced, completions charged once; factory UI not implemented) |
 | 9 Stage 6 retro on the serial runner | `autoresearch_retro` and tests | planned |
 | 9 Completion report | `autoresearch_report` | done (T08: `report`, `derived/summary.md`) |
 | CLI name `ar` | `autoresearch` (DEV-CLI) | changed |

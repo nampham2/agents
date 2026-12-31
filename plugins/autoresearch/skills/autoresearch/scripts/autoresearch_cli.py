@@ -247,6 +247,12 @@ def report_command(arguments: argparse.Namespace, context: Context) -> dict[str,
     return handler(arguments, context)
 
 
+def compare_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_report import compare_command as handler
+
+    return handler(arguments, context)
+
+
 def pointer_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
     from autoresearch_report import pointer_command as handler
 
@@ -260,6 +266,7 @@ HANDLERS: dict[str, Handler] = {
     "cancel": _runner("cancel_command"),
     "answer": _runner("answer_command"),
     "report": report_command,
+    "compare": compare_command,
     "poll": poll_command,
     "pointer": pointer_command,
     "recover": recover_command,
@@ -337,13 +344,17 @@ def _emit(payload: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     arguments = build_parser().parse_args(argv)
     environment = os.environ if env is None else env
+    if arguments.command == "optimizer-random":  # the protocol's one JSON answer, not the CLI envelope
+        from autoresearch_optimizer import serve_stdio
+
+        return serve_stdio(sys.stdin, sys.stdout)
     spec = COMMANDS[arguments.command]
     try:
         if spec.role == "operator":
             require_operator(environment)
         workspace = resolve_workspace(arguments.workspace, environment, spec.role)
         if spec.role == "worker" and workspace is not None:
-            check_worker(workspace, environment)
+            check_worker(workspace, environment, late_ok=arguments.command == "submit")
         result = spec.handler(arguments, Context(workspace=workspace, env=environment))
     except AutoresearchError as error:
         print(f"{PROG} {arguments.command}: {error}", file=sys.stderr)

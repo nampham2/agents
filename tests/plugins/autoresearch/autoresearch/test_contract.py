@@ -137,7 +137,7 @@ def test_minimal_contract_init_freezes_a_resolved_contract(
         "thinking": None,
         "permission": "allowlist",
     }
-    assert resolution["prompt_version"] == "packet-v1"
+    assert resolution["prompt_version"] == "packet-v2"
     assert set(resolution["check_sha256"]) == {"toy-check"}
     assert resolved["required_checks"] == ["toy-check"]
     assert resolved["evaluation"] == {
