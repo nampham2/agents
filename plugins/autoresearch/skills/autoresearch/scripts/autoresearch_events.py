@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from autoresearch_errors import LedgerCorrupt
+from autoresearch_errors import LedgerCorruptError
 from autoresearch_files import iso
 
 SCHEMA_VERSION = 1
@@ -183,8 +183,8 @@ def make_event(
     }
 
 
-def _corrupt(line: int, reason: str, code: str = "ledger_corrupt") -> LedgerCorrupt:
-    return LedgerCorrupt(code, f"ledger line {line}: {reason}", {"line": line, "reason": reason})
+def _corrupt(line: int, reason: str, code: str = "ledger_corrupt") -> LedgerCorruptError:
+    return LedgerCorruptError(code, f"ledger line {line}: {reason}", {"line": line, "reason": reason})
 
 
 def _is_text(value: Any, pattern: re.Pattern[str]) -> bool:
@@ -210,7 +210,7 @@ def _envelope_problem(event: dict[str, Any]) -> str | None:
 
 
 def validate_event(event: dict[str, Any], *, line: int) -> None:
-    """Raise `LedgerCorrupt` unless `event` is a well-formed version-1 envelope of a known type."""
+    """Raise `LedgerCorruptError` unless `event` is a well-formed version-1 envelope of a known type."""
     if not isinstance(event, dict) or event.keys() != ENVELOPE:
         raise _corrupt(line, "envelope fields differ")
     version = event["schema_version"]

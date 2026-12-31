@@ -7,7 +7,7 @@ from typing import Any
 
 import autoresearch_events as events
 import pytest
-from autoresearch_errors import LedgerCorrupt
+from autoresearch_errors import LedgerCorruptError
 
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
 
@@ -101,14 +101,14 @@ def _mutated(**changes: Any) -> dict[str, Any]:
     ],
 )
 def test_a_malformed_line_is_ledger_corruption(event: Any, reason: str) -> None:
-    with pytest.raises(LedgerCorrupt) as raised:
+    with pytest.raises(LedgerCorruptError) as raised:
         events.validate_event(event, line=7)
     assert (raised.value.code, raised.value.exit_code) == ("ledger_corrupt", 6)
     assert raised.value.details == {"line": 7, "reason": reason}
 
 
 def test_a_newer_schema_version_is_its_own_code() -> None:
-    with pytest.raises(LedgerCorrupt) as raised:
+    with pytest.raises(LedgerCorruptError) as raised:
         events.validate_event(_mutated(schema_version=2, type="from_the_future"), line=3)
     assert raised.value.code == "ledger_schema_newer"
 

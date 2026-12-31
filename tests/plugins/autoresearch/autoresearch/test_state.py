@@ -7,7 +7,7 @@ from typing import Any
 
 import autoresearch_state as state_module
 import pytest
-from autoresearch_errors import LedgerCorrupt
+from autoresearch_errors import LedgerCorruptError
 from autoresearch_events import GENESIS, make_event
 
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
@@ -78,7 +78,7 @@ def _broken(index: int, **changes: Any) -> list[dict[str, Any]]:
     ],
 )
 def test_a_broken_chain_is_corruption(chain: list[dict[str, Any]], line: int, reason: str) -> None:
-    with pytest.raises(LedgerCorrupt) as raised:
+    with pytest.raises(LedgerCorruptError) as raised:
         state_module.fold(chain, "c1")
     assert raised.value.details == {"line": line, "reason": reason}
 
@@ -86,7 +86,7 @@ def test_a_broken_chain_is_corruption(chain: list[dict[str, Any]], line: int, re
 def test_a_repeated_key_is_corruption() -> None:
     chain = _chain(2)
     forged = {**chain[1], "key": "k1"}
-    with pytest.raises(LedgerCorrupt, match="idempotency key 'k1' repeated"):
+    with pytest.raises(LedgerCorruptError, match="idempotency key 'k1' repeated"):
         state_module.fold([chain[0], forged])
 
 

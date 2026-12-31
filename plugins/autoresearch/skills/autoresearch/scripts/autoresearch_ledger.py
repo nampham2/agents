@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from autoresearch_errors import ConfigError, LedgerCorrupt, LockTimeout
+from autoresearch_errors import ConfigError, LedgerCorruptError, LockTimeoutError
 from autoresearch_events import make_event, validate_event
 from autoresearch_files import (
     DIRECTORY_MODE,
@@ -74,7 +74,7 @@ def _committed(data: bytes) -> bytes:
 
 
 def parse_all(data: bytes, campaign: str) -> list[dict[str, Any]]:
-    """Every committed event, checked line by line and folded for the chain; raises LedgerCorrupt."""
+    """Every committed event, checked line by line and folded for the chain; raises LedgerCorruptError."""
     events: list[dict[str, Any]] = []
     offset = 0
     for line, raw in enumerate(_committed(data).split(b"\n")[:-1], 1):
@@ -82,12 +82,12 @@ def parse_all(data: bytes, campaign: str) -> list[dict[str, Any]]:
             try:
                 event = json.loads(raw)
             except ValueError:
-                raise LedgerCorrupt("ledger_corrupt", f"ledger line {line}: not JSON", {"line": line}) from None
+                raise LedgerCorruptError("ledger_corrupt", f"ledger line {line}: not JSON", {"line": line}) from None
             validate_event(event, line=line)
             if canonical_json(event).encode() != raw:
-                raise LedgerCorrupt("ledger_corrupt", f"ledger line {line}: not canonical JSON", {"line": line})
+                raise LedgerCorruptError("ledger_corrupt", f"ledger line {line}: not canonical JSON", {"line": line})
             events.append(event)
-        except LedgerCorrupt as error:
+        except LedgerCorruptError as error:
             error.details["offset"] = offset
             raise
         offset += len(raw) + 1
@@ -98,7 +98,7 @@ def parse_all(data: bytes, campaign: str) -> list[dict[str, Any]]:
 def _check_chain(events: list[dict[str, Any]], campaign: str, data: bytes) -> None:
     try:
         fold(events, campaign)
-    except LedgerCorrupt as error:
+    except LedgerCorruptError as error:
         lines = _committed(data).split(b"\n")
         error.details["offset"] = sum(len(raw) + 1 for raw in lines[: error.details["line"] - 1])
         raise
@@ -167,7 +167,7 @@ class Ledger:
                 return
             except BlockingIOError:
                 if self._monotonic() > deadline:
-                    raise LockTimeout(
+                    raise LockTimeoutError(
                         "lock_timeout",
                         f"{self.lock_path} stayed locked for {timeout:g} s",
                         {"lock": str(self.lock_path), "timeout": timeout},
@@ -178,7 +178,7 @@ class Ledger:
         data = self._bytes()
         try:
             return parse_all(data, self.campaign)
-        except LedgerCorrupt as error:
+        except LedgerCorruptError as error:
             error.details["preserved"] = str(self._preserve("events.jsonl", data))
             raise
 

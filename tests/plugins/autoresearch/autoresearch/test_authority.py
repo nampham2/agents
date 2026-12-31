@@ -11,7 +11,7 @@ import autoresearch_authority as authority
 import autoresearch_cli as cli
 import autoresearch_state as state_module
 import pytest
-from autoresearch_errors import Refused
+from autoresearch_errors import RefusedError
 from autoresearch_files import sha256_bytes
 from autoresearch_ledger import Ledger
 
@@ -92,7 +92,7 @@ def test_a_live_token_returns_its_attempt_record() -> None:
     ],
 )
 def test_a_bad_token_is_refused(env: dict[str, str], state: dict[str, Any], code: str) -> None:
-    with pytest.raises(Refused) as raised:
+    with pytest.raises(RefusedError) as raised:
         authority.require_worker(env, state)
     assert (raised.value.code, raised.value.exit_code) == (code, 3)
 

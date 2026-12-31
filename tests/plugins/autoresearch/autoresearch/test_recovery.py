@@ -12,7 +12,7 @@ import autoresearch_cli as cli
 import autoresearch_recover as recover_module
 import autoresearch_state as state_module
 import pytest
-from autoresearch_errors import ConfigError, LedgerCorrupt
+from autoresearch_errors import ConfigError, LedgerCorruptError
 from autoresearch_files import canonical_json
 from autoresearch_ledger import Ledger
 
@@ -182,7 +182,7 @@ def test_mid_file_corruption_stops_and_preserves(
     assert Path(details["preserved"]).read_bytes() == damaged
     assert ledger.path.read_bytes() == damaged  # nothing written, nothing truncated
     assert not (ledger.path.parent / "derived").exists()
-    with pytest.raises(LedgerCorrupt), ledger.transaction("operator", timeout=1) as transaction:
+    with pytest.raises(LedgerCorruptError), ledger.transaction("operator", timeout=1) as transaction:
         transaction.append("campaign_resumed", {})
     assert ledger.path.read_bytes() == damaged
 

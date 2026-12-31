@@ -22,7 +22,7 @@ class UsageError(AutoresearchError):
     exit_code = 2
 
 
-class Refused(AutoresearchError):
+class RefusedError(AutoresearchError):
     exit_code = 3
 
 
@@ -30,11 +30,11 @@ class ConfigError(AutoresearchError):
     exit_code = 4
 
 
-class Rejected(AutoresearchError):
+class RejectedError(AutoresearchError):
     exit_code = 5
 
 
-class LedgerCorrupt(AutoresearchError):
+class LedgerCorruptError(AutoresearchError):
     exit_code = 6
 
 
@@ -46,7 +46,7 @@ class ExternalError(AutoresearchError):
     exit_code = 8
 
 
-class LockTimeout(AutoresearchError):
+class LockTimeoutError(AutoresearchError):
     exit_code = 9
 
 

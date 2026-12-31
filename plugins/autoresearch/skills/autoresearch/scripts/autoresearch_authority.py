@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from autoresearch_errors import ConfigError, Refused
+from autoresearch_errors import ConfigError, RefusedError
 from autoresearch_files import sha256_bytes
 
 ATTEMPT_VARIABLE = "AUTORESEARCH_ATTEMPT"
@@ -33,14 +33,14 @@ def format_token(attempt: str, nonce: str) -> str:
 def require_operator(env: Mapping[str, str]) -> None:
     """Refuse an operator command started from inside an attempt."""
     if env.get(ATTEMPT_VARIABLE):
-        raise Refused(
+        raise RefusedError(
             "operator_in_attempt",
             f"operator commands refuse to run inside an attempt ({ATTEMPT_VARIABLE} is set)",
         )
 
 
-def _refuse(code: str, message: str, attempt: str | None = None) -> Refused:
-    return Refused(code, message, {"attempt": attempt} if attempt else {})
+def _refuse(code: str, message: str, attempt: str | None = None) -> RefusedError:
+    return RefusedError(code, message, {"attempt": attempt} if attempt else {})
 
 
 def parse_token(env: Mapping[str, str]) -> tuple[str, str]:

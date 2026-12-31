@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 from autoresearch_authority import check_worker, require_operator
-from autoresearch_errors import AutoresearchError, ConfigError, Refused, error_payload
+from autoresearch_errors import AutoresearchError, ConfigError, RefusedError, error_payload
 
 Role = Literal["operator", "worker", "both", "free"]
 
@@ -229,7 +229,7 @@ def resolve_workspace(flag: Path | None, env: Mapping[str, str], role: Role) -> 
         return None
     variable = env.get(WORKSPACE_VARIABLE) or None
     if role == "worker" and flag is not None and variable is not None and Path(variable) != flag:
-        raise Refused(
+        raise RefusedError(
             "workspace_mismatch",
             f"--workspace {flag} differs from {WORKSPACE_VARIABLE}={variable}",
             {"flag": str(flag), "environment": variable},

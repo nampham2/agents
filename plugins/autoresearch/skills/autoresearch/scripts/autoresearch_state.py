@@ -8,7 +8,7 @@ handler per event type with `register`; a type without a handler changes only th
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from autoresearch_errors import LedgerCorrupt
+from autoresearch_errors import LedgerCorruptError
 from autoresearch_events import GENESIS
 from autoresearch_files import canonical_json, sha256_bytes
 
@@ -82,7 +82,7 @@ def apply(state: dict[str, Any], event: dict[str, Any]) -> None:
     elif event["key"] is not None and event["key"] in state["keys"]:
         reason = f"idempotency key {event['key']!r} repeated"
     if reason:
-        raise LedgerCorrupt("ledger_corrupt", f"ledger line {line}: {reason}", {"line": line, "reason": reason})
+        raise LedgerCorruptError("ledger_corrupt", f"ledger line {line}: {reason}", {"line": line, "reason": reason})
     handler = HANDLERS.get(event["type"])
     if handler is not None:
         handler(state, event)

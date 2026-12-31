@@ -217,16 +217,16 @@ def test_each_error_class_carries_its_exit_code_and_payload() -> None:
     classes = {
         errors.AutoresearchError: 1,
         errors.UsageError: 2,
-        errors.Refused: 3,
+        errors.RefusedError: 3,
         errors.ConfigError: 4,
-        errors.Rejected: 5,
-        errors.LedgerCorrupt: 6,
+        errors.RejectedError: 5,
+        errors.LedgerCorruptError: 6,
         errors.BudgetError: 7,
         errors.ExternalError: 8,
-        errors.LockTimeout: 9,
+        errors.LockTimeoutError: 9,
     }
     for error_class, exit_code in classes.items():
         error = error_class("some_code", "a message", {"k": 1})
         assert error.exit_code == exit_code
         assert errors.error_payload(error) == {"code": "some_code", "message": "a message", "details": {"k": 1}}
-    assert errors.Refused("c", "m").details == {}
+    assert errors.RefusedError("c", "m").details == {}

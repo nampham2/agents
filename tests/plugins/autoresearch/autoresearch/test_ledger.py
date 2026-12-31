@@ -11,7 +11,7 @@ from typing import Any
 
 import autoresearch_ledger as ledger_module
 import pytest
-from autoresearch_errors import ConfigError, LedgerCorrupt, LockTimeout
+from autoresearch_errors import ConfigError, LedgerCorruptError, LockTimeoutError
 from autoresearch_events import GENESIS
 from autoresearch_files import canonical_json
 from autoresearch_ledger import Ledger
@@ -132,7 +132,7 @@ def test_a_held_lock_times_out_with_exit_9(workspace: Path) -> None:
     holder = os.open(ledger.lock_path, os.O_RDWR | os.O_CREAT)
     fcntl.flock(holder, fcntl.LOCK_EX)
     try:
-        with pytest.raises(LockTimeout) as raised, ledger.transaction("operator", timeout=0.05):
+        with pytest.raises(LockTimeoutError) as raised, ledger.transaction("operator", timeout=0.05):
             pass
     finally:
         os.close(holder)
@@ -176,7 +176,7 @@ def test_a_reader_reports_the_corrupt_line_and_its_offset(
     second = {**first, "sequence": 2, "prev": event_digest(first)}
     with ledger.path.open("ab") as handle:
         handle.write(damage if damage is not None else (canonical_json(second) + " \n").encode())
-    with pytest.raises(LedgerCorrupt, match=reason) as raised:
+    with pytest.raises(LedgerCorruptError, match=reason) as raised:
         ledger.read()
     assert raised.value.details == {"line": line, "offset": offset}
 
@@ -186,7 +186,7 @@ def test_a_chain_break_reports_its_offset(ledger: Ledger) -> None:
     offset = ledger.path.stat().st_size
     with ledger.path.open("ab") as handle:
         handle.write((canonical_json({**first, "sequence": 3}) + "\n").encode())
-    with pytest.raises(LedgerCorrupt) as raised:
+    with pytest.raises(LedgerCorruptError) as raised:
         ledger.read()
     assert raised.value.details["offset"] == offset
     assert raised.value.details["line"] == 2
