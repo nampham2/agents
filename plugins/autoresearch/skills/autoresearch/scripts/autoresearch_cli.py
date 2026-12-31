@@ -11,15 +11,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
+from autoresearch_authority import check_worker, require_operator
+from autoresearch_errors import AutoresearchError, ConfigError, Refused, error_payload
+
 Role = Literal["operator", "worker", "both", "free"]
 
 PROG = "autoresearch"
 MANIFEST = Path(__file__).resolve().parents[3] / ".claude-plugin/plugin.json"
 WORKSPACE_VARIABLE = "AUTORESEARCH_WORKSPACE"
-# Exit codes of section 4.10 used by the skeleton; later tasks add the rest with their errors.
+# Exit code of section 4.10 for an internal error; the other classes live in autoresearch_errors.
 EXIT_INTERNAL = 1
-EXIT_REFUSED = 3
-EXIT_CONFIG = 4
 # A pointer is written for a target repository's instruction file; its kind is that file's stem.
 POINTER_KINDS = tuple(name.removesuffix(".md").lower() for name in ("CLAUDE.md", "AGENTS.md"))
 
@@ -42,24 +43,11 @@ class CommandSpec(NamedTuple):
     handler: Handler
 
 
-class CliError(Exception):
-    """A refusal the CLI reports as one JSON object and an exit code."""
+class CommandNotImplementedError(AutoresearchError):
+    exit_code = EXIT_INTERNAL
 
-    def __init__(self, code: str, message: str, exit_code: int, details: dict[str, Any] | None = None) -> None:
-        super().__init__(message)
-        self.code = code
-        self.exit_code = exit_code
-        self.details = details or {}
-
-
-class CommandNotImplementedError(CliError):
     def __init__(self, command: str) -> None:
-        super().__init__(
-            "not_implemented",
-            f"{command} is not implemented yet",
-            EXIT_INTERNAL,
-            {"command": command},
-        )
+        super().__init__("not_implemented", f"{command} is not implemented yet", {"command": command})
 
 
 def not_implemented(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -182,8 +170,17 @@ DEFINITIONS: dict[str, CommandDefinition] = {
     ),
 }
 
+
+def recover_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_recover import recover
+
+    return recover(context, arguments.campaign)
+
+
+HANDLERS: dict[str, Handler] = {"recover": recover_command}
+
 COMMANDS: dict[str, CommandSpec] = {
-    name: CommandSpec(definition.role, not_implemented) for name, definition in DEFINITIONS.items()
+    name: CommandSpec(definition.role, HANDLERS.get(name, not_implemented)) for name, definition in DEFINITIONS.items()
 }
 
 
@@ -232,19 +229,14 @@ def resolve_workspace(flag: Path | None, env: Mapping[str, str], role: Role) -> 
         return None
     variable = env.get(WORKSPACE_VARIABLE) or None
     if role == "worker" and flag is not None and variable is not None and Path(variable) != flag:
-        raise CliError(
+        raise Refused(
             "workspace_mismatch",
             f"--workspace {flag} differs from {WORKSPACE_VARIABLE}={variable}",
-            EXIT_REFUSED,
             {"flag": str(flag), "environment": variable},
         )
     chosen = flag if flag is not None else variable
     if chosen is None:
-        raise CliError(
-            "workspace_missing",
-            f"no workspace: pass --workspace PATH or set {WORKSPACE_VARIABLE}",
-            EXIT_CONFIG,
-        )
+        raise ConfigError("workspace_missing", f"no workspace: pass --workspace PATH or set {WORKSPACE_VARIABLE}")
     return Path(chosen).expanduser().absolute()
 
 
@@ -257,17 +249,15 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     environment = os.environ if env is None else env
     spec = COMMANDS[arguments.command]
     try:
+        if spec.role == "operator":
+            require_operator(environment)
         workspace = resolve_workspace(arguments.workspace, environment, spec.role)
+        if spec.role == "worker" and workspace is not None:
+            check_worker(workspace, environment)
         result = spec.handler(arguments, Context(workspace=workspace, env=environment))
-    except CliError as error:
+    except AutoresearchError as error:
         print(f"{PROG} {arguments.command}: {error}", file=sys.stderr)
-        _emit(
-            {
-                "ok": False,
-                "command": arguments.command,
-                "error": {"code": error.code, "message": str(error), "details": error.details},
-            }
-        )
+        _emit({"ok": False, "command": arguments.command, "error": error_payload(error)})
         return error.exit_code
     _emit({"ok": True, "command": arguments.command, **result})
     return 0

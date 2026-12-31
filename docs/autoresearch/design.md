@@ -295,7 +295,7 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 5 Fork policy, paper schedule, local pilot | `autoresearch_schedule`, `autoresearch_rounds`, `autoresearch_pool` | planned |
 | 5 Fresh branch packet, recovery packet | `autoresearch_packets` | planned |
 | 5 Full tree-search scheduler (AIDE) | not implemented (optional in the design) | deferred |
-| 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | planned |
+| 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | partial (T04: ledger, tail repair, corruption stop; reconciliation T06-T09) |
 | 6 Durable worker pool on a coordinator store | JSONL under flock instead (DEV-STORE) | changed |
 | 6 Interruption table | section 8 of the architecture document; tests listed there | planned |
 | 7 One runner, two host adapters | `autoresearch_hosts`, `autoresearch_runner` | planned |
@@ -306,7 +306,7 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 8 Automatic retrospectives (`autoresearch retro`) | `autoresearch_retro`, `autoresearch_overlays`, `autoresearch_retro_decide` | planned |
 | 8 Changes to trusted code become proposals | proposal campaign records; no auto-adoption | planned |
 | 9 Stage 1 clean evaluation | tests: `test_submission.py`, `test_evaluate.py`, `test_scope.py` | planned |
-| 9 Stage 2 durable promotion | tests: `test_ledger.py`, `test_recovery.py`, `test_authority.py` | planned |
+| 9 Stage 2 durable promotion | tests: `test_ledger.py`, `test_recovery.py`, `test_authority.py` | partial (T04: ledger, recovery and authority tests; promotion T07) |
 | 9 Stage 3 serial pilot | runner and tests; real pilot with spend left to the user | partial |
 | 9 Stage 4 matched-budget comparison | policies and `compare`; real comparison campaigns left to the user | partial |
 | 9 Stage 5 durable fan-out | `autoresearch_pool`, timing slots; factory UI not implemented | partial |

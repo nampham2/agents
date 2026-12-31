@@ -209,3 +209,24 @@ def test_main_reads_the_process_environment_by_default(
     monkeypatch.setenv("AUTORESEARCH_WORKSPACE", str(tmp_path))
     assert cli.main(["poll"]) == 1
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "not_implemented"
+
+
+def test_each_error_class_carries_its_exit_code_and_payload() -> None:
+    import autoresearch_errors as errors
+
+    classes = {
+        errors.AutoresearchError: 1,
+        errors.UsageError: 2,
+        errors.Refused: 3,
+        errors.ConfigError: 4,
+        errors.Rejected: 5,
+        errors.LedgerCorrupt: 6,
+        errors.BudgetError: 7,
+        errors.ExternalError: 8,
+        errors.LockTimeout: 9,
+    }
+    for error_class, exit_code in classes.items():
+        error = error_class("some_code", "a message", {"k": 1})
+        assert error.exit_code == exit_code
+        assert errors.error_payload(error) == {"code": "some_code", "message": "a message", "details": {"k": 1}}
+    assert errors.Refused("c", "m").details == {}

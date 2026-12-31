@@ -1,0 +1,206 @@
+"""Crash recovery (section 6.3): every persistence step can die and replay gives one state; a torn
+tail is repaired with its bytes kept; corruption in the middle stops with the file preserved."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import autoresearch_cli as cli
+import autoresearch_recover as recover_module
+import autoresearch_state as state_module
+import pytest
+from autoresearch_errors import ConfigError, LedgerCorrupt
+from autoresearch_files import canonical_json
+from autoresearch_ledger import Ledger
+
+from .conftest import Clock, SimulatedCrash
+
+Crash = Callable[[str], list[str]]
+APPEND_POINTS = ("before_append", "after_write", "after_append")
+
+
+@pytest.fixture(autouse=True)
+def cancel_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A handler with a visible effect, so a replayed state can be compared with the incremental one."""
+
+    def cancel(state: dict[str, Any], event: dict[str, Any]) -> None:
+        state["intents"]["cancel"] = True
+        state["closed_reason"] = event["data"]["reason"]
+
+    monkeypatch.setitem(state_module.HANDLERS, "cancel_requested", cancel)
+
+
+def _request_cancel(ledger: Ledger) -> dict[str, Any]:
+    with ledger.transaction("operator", timeout=1) as transaction:
+        transaction.append("campaign_resumed", {})
+        transaction.append("cancel_requested", {"reason": "stop"}, key="cancel")
+        return transaction.state
+
+
+def _replayed(ledger: Ledger) -> dict[str, Any]:
+    return state_module.fold(ledger.read(), ledger.campaign)
+
+
+def _comparable(state: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in state.items() if key != "last_digest"}
+
+
+@pytest.mark.parametrize("point", APPEND_POINTS)
+def test_a_crash_at_each_append_step_replays_to_one_state(ledger: Ledger, crash_at: Crash, point: str) -> None:
+    seen = crash_at(f"{point}:cancel_requested")
+    with pytest.raises(SimulatedCrash):
+        _request_cancel(ledger)
+    assert f"{point}:cancel_requested" in seen
+    after_crash = _replayed(ledger)
+    assert after_crash == _replayed(ledger)  # replay is deterministic
+    durable = point != "before_append"
+    assert after_crash["intents"]["cancel"] is durable
+    assert after_crash["last_sequence"] == (2 if durable else 1)
+    crash_at("none")
+    with ledger.transaction("operator", timeout=1) as transaction:
+        retry = transaction.append("cancel_requested", {"reason": "stop"}, key="cancel")
+        incremental = transaction.state
+    assert retry.duplicate is durable
+    assert _replayed(ledger) == incremental
+    assert [event["type"] for event in ledger.read()] == ["campaign_resumed", "cancel_requested"]
+
+
+def test_without_a_crash_replay_equals_the_incremental_state(ledger: Ledger, workspace: Path) -> None:
+    incremental = _request_cancel(ledger)
+    other = Ledger(ledger.path, "c1")
+    assert _replayed(other) == incremental
+    assert _comparable(incremental)["closed_reason"] == "stop"
+
+
+def _torn(ledger: Ledger) -> bytes:
+    _request_cancel(ledger)
+    partial = b'{"schema_version":1,"id":"abc'
+    with ledger.path.open("ab") as handle:
+        handle.write(partial)
+    return partial
+
+
+def test_trailing_partial_record_repaired_and_preserved(ledger: Ledger) -> None:
+    partial = _torn(ledger)
+    clean = ledger.path.read_bytes()[: -len(partial)]
+    with ledger.transaction("operator", timeout=1) as transaction:
+        report = transaction.repair
+        assert transaction.state["last_sequence"] == 2
+        transaction.append("campaign_resumed", {})
+    assert report.repaired_bytes == len(partial)
+    assert report.preserved == ledger.corrupt_dir / "20261231T120000.123Z-tail.bytes"
+    assert report.preserved.read_bytes() == partial
+    assert ledger.path.read_bytes().startswith(clean)
+    assert [event["sequence"] for event in ledger.read()] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("point", ["before_preserve", "after_preserve", "after_truncate"])
+def test_a_crash_during_tail_repair_is_repaired_on_the_next_transaction(
+    ledger: Ledger, crash_at: Crash, clock: Clock, point: str
+) -> None:
+    partial = _torn(ledger)
+    crash_at(point)
+    with pytest.raises(SimulatedCrash), ledger.transaction("operator", timeout=1):
+        pass
+    crash_at("none")
+    clock.advance(1)
+    with ledger.transaction("operator", timeout=1) as transaction:
+        assert transaction.state["last_sequence"] == 2
+    kept = sorted(ledger.corrupt_dir.glob("*-tail.bytes")) if ledger.corrupt_dir.exists() else []
+    assert {path.read_bytes() for path in kept} == {partial}
+    assert len(_replayed(ledger)["keys"]) == 1
+
+
+def _run_recover(capsys: pytest.CaptureFixture[str], workspace: Path, campaign: str = "c1") -> tuple[int, Any]:
+    code = cli.main(["--workspace", str(workspace), "recover", "--campaign", campaign], env={})
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_recover_repairs_the_tail_and_rebuilds_the_state_view(
+    ledger: Ledger, workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    partial = _torn(ledger)
+    code, payload = _run_recover(capsys, workspace)
+    assert code == 0
+    preserved = Path(payload.pop("preserved_path"))
+    assert preserved.read_bytes() == partial
+    assert payload == {
+        "ok": True,
+        "command": "recover",
+        "campaign": "c1",
+        "repaired_tail_bytes": len(partial),
+        "reconciled_attempts": [],
+        "reconciled_evaluations": [],
+        "refs_rebuilt": [],
+        "unreproducible": [],
+        "views_rebuilt": ["derived/state.json"],
+    }
+    view = json.loads((ledger.path.parent / "derived/state.json").read_text())
+    assert view == state_module.to_json(_replayed(ledger))
+    assert view["intents"] == {"branch_pauses": [], "cancel": True, "pause": False}
+
+
+def test_recover_on_a_clean_ledger_reports_nothing_repaired(
+    ledger: Ledger, workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _request_cancel(ledger)
+    code, payload = _run_recover(capsys, workspace)
+    assert (code, payload["repaired_tail_bytes"], payload["preserved_path"]) == (0, 0, None)
+
+
+@pytest.mark.parametrize("point", ["before_views", "after_views"])
+def test_a_crash_while_writing_views_is_fixed_by_the_next_recover(
+    ledger: Ledger, workspace: Path, capsys: pytest.CaptureFixture[str], crash_at: Crash, point: str
+) -> None:
+    _request_cancel(ledger)
+    crash_at(point)
+    with pytest.raises(SimulatedCrash):
+        _run_recover(capsys, workspace)
+    capsys.readouterr()
+    crash_at("none")
+    assert _run_recover(capsys, workspace)[0] == 0
+    view = json.loads((ledger.path.parent / "derived/state.json").read_text())
+    assert view == state_module.to_json(_replayed(ledger))
+
+
+def test_mid_file_corruption_stops_and_preserves(
+    ledger: Ledger, workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _request_cancel(ledger)
+    lines = ledger.path.read_bytes().split(b"\n")
+    lines[0] = lines[0].replace(b'"actor":"operator"', b'"actor":"intruder"')
+    damaged = b"\n".join(lines)
+    ledger.path.write_bytes(damaged)
+    code, payload = _run_recover(capsys, workspace)
+    assert (code, payload["error"]["code"]) == (6, "ledger_corrupt")
+    details = payload["error"]["details"]
+    assert (details["line"], details["offset"]) == (1, 0)
+    assert Path(details["preserved"]).name.endswith("Z-events.jsonl.bytes")
+    assert Path(details["preserved"]).read_bytes() == damaged
+    assert ledger.path.read_bytes() == damaged  # nothing written, nothing truncated
+    assert not (ledger.path.parent / "derived").exists()
+    with pytest.raises(LedgerCorrupt), ledger.transaction("operator", timeout=1) as transaction:
+        transaction.append("campaign_resumed", {})
+    assert ledger.path.read_bytes() == damaged
+
+
+def test_recover_of_an_unknown_campaign_is_a_configuration_error(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, payload = _run_recover(capsys, workspace, "nope")
+    assert (code, payload["error"]["code"]) == (4, "campaign_missing")
+
+
+def test_recover_needs_a_workspace() -> None:
+    with pytest.raises(ConfigError, match="needs a workspace"):
+        recover_module.recover(cli.Context(workspace=None, env={}), "c1")
+
+
+def test_preserved_bytes_are_canonical_events_up_to_the_tear(ledger: Ledger) -> None:
+    partial = _torn(ledger)
+    data = ledger.path.read_bytes()
+    events = [json.loads(line) for line in data[: -len(partial)].splitlines()]
+    assert data[: -len(partial)] == b"".join(canonical_json(event).encode() + b"\n" for event in events)
