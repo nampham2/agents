@@ -281,9 +281,9 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 2 Ownership and execution | runner (coordinator), hosts (adapter), evaluate (evaluator) | planned |
 | 2 Git worktrees | `autoresearch_git`, `autoresearch_runner` | planned |
 | 2 Separate permissions for an enforced boundary | not implemented; documented deployment option | deferred |
-| 3 Experiment contract (minimal and expanded) | `autoresearch_contract`, `autoresearch_yaml` | planned |
-| 3 Four limits, reservations, worker-minutes | `autoresearch_budget` | planned |
-| 3 Connecting an existing repository, onboarding test | `autoresearch_profiles`; operator reference | planned |
+| 3 Experiment contract (minimal and expanded) | `autoresearch_contract`, `autoresearch_yaml` | partial (T05: schema, resolution, freeze at init; baseline evaluation T06) |
+| 3 Four limits, reservations, worker-minutes | `autoresearch_budget` | partial (T05: caps, admission, reconciliation fold; runner enforcement T08) |
+| 3 Connecting an existing repository, onboarding test | `autoresearch_profiles`; operator reference | partial (T05: profiles read at base, schema; operator reference T12) |
 | 3 Evaluations that outlive the agent | `autoresearch_backend` (generic command backend) | planned |
 | 3 Vendor CI, ML scheduler, replay backends | not implemented | deferred |
 | 4 Identify, verify and pin, check the full change | `autoresearch_submit`, `autoresearch_scope` | planned |

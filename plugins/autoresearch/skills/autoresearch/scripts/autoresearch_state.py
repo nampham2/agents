@@ -5,6 +5,7 @@ handler per event type with `register`; a type without a handler changes only th
 (sequence, digest, keys). The fold checks the chain itself, so a forged or reordered list fails.
 """
 
+import importlib
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -14,6 +15,8 @@ from autoresearch_files import canonical_json, sha256_bytes
 
 Handler = Callable[[dict[str, Any], dict[str, Any]], None]
 HANDLERS: dict[str, Handler] = {}
+# The modules that register fold handlers; imported once this module is ready, so every fold sees them.
+HANDLER_MODULES = ("autoresearch_contract", "autoresearch_budget")
 COUNTERS = ("branch", "round", "job", "attempt", "submission", "evaluation", "decision")
 
 
@@ -110,3 +113,12 @@ def to_json(value: Any) -> Any:
     if isinstance(value, (set, frozenset)):
         return sorted(value)
     return value
+
+
+def load_handlers() -> None:
+    """Import every handler-owning module (each registers its handlers on first import)."""
+    for name in HANDLER_MODULES:
+        importlib.import_module(name)
+
+
+load_handlers()

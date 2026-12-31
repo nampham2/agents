@@ -12,13 +12,14 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 from autoresearch_authority import check_worker, require_operator
-from autoresearch_errors import AutoresearchError, ConfigError, RefusedError, error_payload
+from autoresearch_errors import AutoresearchError, RefusedError, error_payload
+from autoresearch_workspace import WORKSPACE_VARIABLE
+from autoresearch_workspace import resolve_workspace as workspace_path
 
 Role = Literal["operator", "worker", "both", "free"]
 
 PROG = "autoresearch"
 MANIFEST = Path(__file__).resolve().parents[3] / ".claude-plugin/plugin.json"
-WORKSPACE_VARIABLE = "AUTORESEARCH_WORKSPACE"
 # Exit code of section 4.10 for an internal error; the other classes live in autoresearch_errors.
 EXIT_INTERNAL = 1
 # A pointer is written for a target repository's instruction file; its kind is that file's stem.
@@ -177,7 +178,19 @@ def recover_command(arguments: argparse.Namespace, context: Context) -> dict[str
     return recover(context, arguments.campaign)
 
 
-HANDLERS: dict[str, Handler] = {"recover": recover_command}
+def init_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_contract import init_command as handler
+
+    return handler(arguments, context)
+
+
+def status_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_report import status_command as handler
+
+    return handler(arguments, context)
+
+
+HANDLERS: dict[str, Handler] = {"recover": recover_command, "init": init_command, "status": status_command}
 
 COMMANDS: dict[str, CommandSpec] = {
     name: CommandSpec(definition.role, HANDLERS.get(name, not_implemented)) for name, definition in DEFINITIONS.items()
@@ -234,10 +247,7 @@ def resolve_workspace(flag: Path | None, env: Mapping[str, str], role: Role) -> 
             f"--workspace {flag} differs from {WORKSPACE_VARIABLE}={variable}",
             {"flag": str(flag), "environment": variable},
         )
-    chosen = flag if flag is not None else variable
-    if chosen is None:
-        raise ConfigError("workspace_missing", f"no workspace: pass --workspace PATH or set {WORKSPACE_VARIABLE}")
-    return Path(chosen).expanduser().absolute()
+    return workspace_path(flag, env)
 
 
 def _emit(payload: dict[str, Any]) -> None:
