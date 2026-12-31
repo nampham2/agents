@@ -1,29 +1,45 @@
-"""The attempt lifecycle (catalogue entry T08). T06 lands the interactive `attempt` command (D-T06-ATTEMPT).
+"""The attempt lifecycle and the serial runner (catalogue entry T08; sections 5.2, 5.7, 6.7, 7.3, 8).
 
-`attempt --campaign C` reserves an attempt through budget admission, mints its token, creates the
-branch's linked worktree detached at the assigned commit (never touching the operator's checkout)
-and prints the `cd` and environment an interactive worker needs. `attempt --close ATT` ends it,
-keeps the reservation as the charge (usage unknown) and cleans the worktree up: a clean tree is
-removed, a dirty one is preserved and recorded.
+`run` dispatches one headless worker at a time on the serial trunk: it reserves through budget
+admission, prepares the branch worktree, renders the packet, launches the host in its own process
+group, waits (killing the group at the timeout), ends the attempt with its usage, evaluates and
+decides what was submitted, and moves the branch pointers. It stops on budget exhaustion,
+cancellation, a pause, a blocked branch or a refused admission. `pause`, `resume`, `cancel` and
+`answer` persist the operator's intent first; a live runner acts on it at its next checkpoint.
+
+T06 landed the interactive `attempt` command (D-T06-ATTEMPT): `attempt --campaign C` reserves an
+attempt, creates the branch's linked worktree detached at the assigned commit and prints the `cd`
+and environment an interactive worker needs; `attempt --close ATT` ends it and cleans up.
 """
 
+import fcntl
+import os
 import shlex
+import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
-from autoresearch_errors import RefusedError, UsageError
+import autoresearch_ledger
+from autoresearch_errors import BudgetError, RefusedError, UsageError
+from autoresearch_state import register
 
 if TYPE_CHECKING:
     import argparse
     from datetime import datetime
 
     from autoresearch_cli import Context
-    from autoresearch_ledger import Ledger
+    from autoresearch_hosts import Usage
+    from autoresearch_ledger import Ledger, Transaction
 
 TRUNK = "b01"
 OPEN_STATUSES = ("active", "baselining")
 REFUSALS = {"closed": "campaign_closed", "closing": "campaign_closed", "cancelling": "campaign_cancelled"}
 LAUNCHER = Path(__file__).resolve().parent / "autoresearch"
+PENDING = ("requested", "submitted", "queued", "running", "unknown", "cancel_requested")
+RESUMABLE = ("operator", "check_infrastructure", "profile_paused")
 
 
 def _refuse_status(state: dict[str, Any], branch: str) -> None:
@@ -37,17 +53,10 @@ def _refuse_status(state: dict[str, Any], branch: str) -> None:
 
 def worker_env(ctx: "Context", campaign: str, token: str, identity: dict[str, str]) -> dict[str, str]:
     """The worker environment of section 4.9 (the operator's own variables are left to the shell)."""
+    from autoresearch_hosts import worker_env as host_env
+
     assert ctx.workspace is not None
-    return {
-        "AUTORESEARCH_WORKSPACE": str(ctx.workspace),
-        "AUTORESEARCH_CAMPAIGN": campaign,
-        "AUTORESEARCH_ATTEMPT": token,
-        "AUTORESEARCH_BIN": str(LAUNCHER),
-        "GIT_AUTHOR_NAME": identity["name"],
-        "GIT_COMMITTER_NAME": identity["name"],
-        "GIT_AUTHOR_EMAIL": identity["email"],
-        "GIT_COMMITTER_EMAIL": identity["email"],
-    }
+    return host_env({}, workspace=ctx.workspace, campaign=campaign, token=token, bin_path=LAUNCHER, identity=identity)
 
 
 def _reserve(ctx: "Context", ledger: "Ledger", branch: str, worktree: Path, digest: str) -> tuple[str, str, dict]:
@@ -184,3 +193,777 @@ def attempt_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str
     if arguments.close is not None:
         return close_attempt(ctx, arguments.campaign, arguments.close)
     return open_attempt(ctx, arguments.campaign, arguments.branch)
+
+
+# The run lock (section 7.2): held by the one live `run` of a campaign, and taken briefly by `pause`,
+# `cancel` and `recover` to learn that no runner is live before they act in its place.
+
+
+@contextmanager
+def run_lock(ws: Path, campaign: str) -> Iterator[bool]:
+    """Try the campaign's `run.lock` without waiting; yields whether it is held."""
+    from autoresearch_files import FILE_MODE
+
+    fd = os.open(ws / "campaigns" / campaign / "run.lock", os.O_RDWR | os.O_CREAT, FILE_MODE)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)
+
+
+def _ledger(ctx: "Context", campaign: str) -> "Ledger":
+    from autoresearch_ledger import campaign_ledger
+
+    assert ctx.workspace is not None
+    return campaign_ledger(ctx.workspace, campaign, now=ctx.now)
+
+
+def _read(ledger: "Ledger") -> dict[str, Any]:
+    from autoresearch_state import fold
+
+    return fold(ledger.read(), ledger.campaign)
+
+
+def resolved_contract(ctx: "Context", campaign: str, state: dict[str, Any]) -> dict[str, Any]:
+    from autoresearch_contract import load_resolved
+    from autoresearch_workspace import Layout
+
+    assert ctx.workspace is not None
+    resolved = load_resolved(Layout(ctx.workspace), campaign, state)
+    assert resolved is not None  # every campaign with a ledger was frozen by init
+    return resolved
+
+
+def _timeout(ctx: "Context") -> float:
+    from autoresearch_ledger import lock_timeout
+
+    return lock_timeout(ctx.env)
+
+
+# Ending an attempt: one `attempt_ended` and one `usage_reconciled` (actual usage, or the whole
+# reservation when the host reported none), both keyed so a second report changes nothing.
+
+
+class Ending(NamedTuple):
+    outcome: str
+    exit_code: int | None = None
+    signal: int | None = None
+    seconds: float = 0.0
+    error: str | None = None
+
+
+def _attempt_files(ws: Path, campaign: str, attempt: str) -> Path:
+    return ws / "campaigns" / campaign / "attempts" / attempt
+
+
+def parse_attempt_usage(state: dict[str, Any], record: dict[str, Any], directory: Path) -> "Usage | None":
+    """The usage the attempt's host printed to `stdout.log`, or None (unknown host, no file, no usage)."""
+    from autoresearch_hosts import ADAPTERS
+
+    adapter = ADAPTERS.get(record.get("host") or "")
+    stdout = directory / "stdout.log"
+    if adapter is None or not stdout.is_file():
+        return None
+    return adapter.parse_usage(stdout.read_bytes())
+
+
+def record_end(transaction: "Transaction", attempt: str, ending: Ending, usage: "Usage | None", directory: Path):
+    """Append the attempt's end and its usage charge (no-ops when already recorded)."""
+    from autoresearch_budget import charge_for
+    from autoresearch_hosts import ADAPTERS
+
+    record = transaction.state["attempts"][attempt]
+    adapter = ADAPTERS.get(record.get("host") or "")
+    session = (usage.session_id if usage else None) or record["session_id"]
+    ended = {
+        "outcome": ending.outcome,
+        "exit_code": ending.exit_code,
+        "signal": ending.signal,
+        "seconds": round(ending.seconds, 3),
+        "stdout_path": str(directory / "stdout.log"),
+        "stderr_path": str(directory / "stderr.log"),
+        "session_id": session,
+        "transcript": adapter.transcript(Path(record["worktree"]), session) if adapter else None,
+        "error": ending.error,
+    }
+    transaction.append("attempt_ended", ended, key=f"end:{attempt}", attempt=attempt)
+    charged = charge_for(record["reservation"], None if usage is None else usage._asdict())
+    data = {
+        "target_kind": "attempt",
+        "target": attempt,
+        "known": charged["known"],
+        "charged": {**charged, "worker_seconds": round(ending.seconds, 3)},
+        "reservation": record["reservation"],
+        "overshoot_tokens": charged["overshoot_tokens"],
+        "pool": "search",
+    }
+    transaction.append("usage_reconciled", data, key=f"usage:{attempt}")
+
+
+# The serial trial (section 5.2).
+
+
+class Planned(NamedTuple):
+    packet: str
+    parent: str
+    resume_session: str | None
+    job: str
+    ordinal: int
+    reset: bool
+    answer: str | None = None
+
+
+def consecutive_rejections(state: dict[str, Any], branch: str) -> int:
+    """Decisions against the branch's submissions since its last promotion or reset."""
+    count = 0
+    for decision in state["decisions"][state["branches"][branch].get("since", 0) :]:
+        submission = state["submissions"].get(decision["submission"] or "")
+        if submission is not None and submission["branch"] == branch:
+            count = 0 if decision["kind"] == "promote" else count + 1
+    return count
+
+
+def _job(state: dict[str, Any], branch: str) -> tuple[str, int]:
+    """A failed last attempt is retried under its job; otherwise a new job starts."""
+    from autoresearch_budget import FAILURES
+
+    attempts = [record for record in state["attempts"].values() if record["branch"] == branch]
+    if attempts and attempts[-1]["outcome"] in FAILURES:
+        job = attempts[-1]["job"]
+        return job, sum(1 for record in attempts if record["job"] == job) + 1
+    return f"job-{state['counters']['job'] + 1:04d}", 1
+
+
+def plan_attempt(state: dict[str, Any], resolved: dict[str, Any], branch: str) -> Planned:
+    """Recovery after an answer; else a fresh packet from the working tip, or from the leader once the
+    branch has used its bounded sequence of rejected changes (`reset_after_rejections`)."""
+    record = state["branches"][branch]
+    blocked = state["attempts"].get(record.get("blocked_attempt") or "")
+    if record.get("answer") is not None and blocked is not None:
+        job = blocked["job"]
+        ordinal = sum(1 for item in state["attempts"].values() if item["job"] == job) + 1
+        resume = blocked["session_id"]
+        return Planned("recovery", blocked["parent_commit"], resume, job, ordinal, False, record["answer"])
+    leader = state["leader"]["commit"] if state["leader"] else resolved["resolution"]["base_commit"]
+    tip = record["tip"]
+    job, ordinal = _job(state, branch)
+    if tip is not None and consecutive_rejections(state, branch) < resolved["search"]["reset_after_rejections"]:
+        return Planned("fresh", tip, None, job, ordinal, False)
+    return Planned("fresh", leader, None, job, ordinal, tip is not None and tip != leader)
+
+
+class Launch(NamedTuple):
+    attempt: str
+    record: dict[str, Any]
+    planned: Planned
+    resolved: dict[str, Any]
+    nonce: str
+
+
+def _open_branch(transaction: "Transaction", branch: str, worktree: Path, resolved: dict[str, Any]) -> None:
+    state = transaction.state
+    if branch in state["branches"] and state["branches"][branch].get("worktree"):
+        return
+    parent = state["leader"]["commit"] if state["leader"] else resolved["resolution"]["base_commit"]
+    data = {"branch": branch, "parent_commit": parent, "origin": "serial", "worktree": str(worktree)}
+    transaction.append("branch_opened", data, key=f"branch:{branch}")
+
+
+def reserve_headless(ctx: "Context", ledger: "Ledger", branch: str, worktree: Path) -> Launch:
+    """Admit, plan and reserve one headless attempt under the lock (BudgetError when refused)."""
+    from autoresearch_authority import mint_token
+    from autoresearch_budget import admit_attempt
+    from autoresearch_hosts import ADAPTERS
+
+    nonce, digest = mint_token()
+    with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+        _refuse_status(transaction.state, branch)
+        resolved = resolved_contract(ctx, ledger.campaign, transaction.state)
+        reservation = admit_attempt(transaction.state, resolved, ctx.now())
+        _open_branch(transaction, branch, worktree, resolved)
+        planned = plan_attempt(transaction.state, resolved, branch)
+        if planned.reset:
+            transaction.append("branch_tip_moved", {"branch": branch, "tip": planned.parent, "reason": "reset"})
+        host = resolved["host"]
+        attempt = f"att-{transaction.state['counters']['attempt'] + 1:04d}"
+        data = {
+            "branch": branch,
+            "dispatch_key": f"{ledger.campaign}:trunk:{branch}:{planned.job}:{planned.ordinal}",
+            "host": host["name"],
+            "mode": "headless",
+            "packet": planned.packet,
+            "parent_commit": planned.parent,
+            "worktree": str(worktree),
+            "token_sha256": digest,
+            "session_id": planned.resume_session or ADAPTERS[host["name"]].session_id(host),
+            "reservation": reservation.data(),
+            "resume_session": planned.resume_session,
+        }
+        transaction.append("attempt_reserved", data, key=data["dispatch_key"], job=planned.job, attempt=attempt)
+        record = transaction.state["attempts"][attempt]
+    return Launch(attempt, record, planned, resolved, nonce)
+
+
+def prepare_worktree(ctx: "Context", ledger: "Ledger", launch: Launch) -> Path:
+    """Create the branch worktree at the parent, or move a kept one to it for a fresh packet."""
+    from autoresearch_git import checkout_detached, git, worktree_add
+
+    worktree = Path(launch.record["worktree"])
+    parent = launch.planned.parent
+    if worktree.exists():
+        if launch.planned.packet == "fresh" and git(worktree, "rev-parse", "HEAD") != parent:
+            checkout_detached(worktree, parent)
+        return worktree
+    worktree_add(Path(_read(ledger)["repo"]), worktree, parent)
+    with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+        data = {"path": str(worktree), "commit": parent, "purpose": "worker", "branch": launch.record["branch"]}
+        transaction.append("worktree_created", data, key=f"wt:{worktree}:{launch.attempt}")
+    return worktree
+
+
+def render_packet(ledger: "Ledger", launch: Launch) -> str:
+    from autoresearch_packets import fresh_packet, recovery_packet
+
+    state = _read(ledger)
+    attempt = {**launch.record, "attempt": launch.attempt}
+    overlay = launch.resolved["resolution"]["overlay"]["document"]
+    if launch.planned.packet == "recovery":
+        return recovery_packet(state, launch.resolved, attempt, overlay, answer=launch.planned.answer)
+    return fresh_packet(state, launch.resolved, attempt, overlay)
+
+
+def _write_launch_files(directory: Path, argv: list[str], prompt: str) -> str:
+    """`prompt.md` and `argv.json` (the prompt replaced by its digest); returns the argv digest."""
+    from autoresearch_files import atomic_write, canonical_json, sha256_bytes
+
+    directory.mkdir(parents=True, exist_ok=True)
+    digest = sha256_bytes(prompt.encode())
+    atomic_write(directory / "prompt.md", prompt.encode())
+    recorded = canonical_json([f"<prompt sha256:{digest}>" if item == prompt else item for item in argv]).encode()
+    atomic_write(directory / "argv.json", recorded)
+    return sha256_bytes(recorded)
+
+
+def _wait(process: "subprocess.Popen[bytes]", timeout: float, grace: float) -> tuple[bool, int | None, int | None]:
+    """Wait for the host; at the timeout its whole process group is killed. (timed_out, exit, signal)"""
+    from autoresearch_procs import kill_group
+
+    timed_out = False
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_group(process.pid, grace)
+        process.wait()
+    else:
+        kill_group(process.pid, 0)  # a background grandchild left in the group goes with its parent
+    code = process.returncode
+    return timed_out, (None if code < 0 else code), (-code if code < 0 else None)
+
+
+def _outcome(record: dict[str, Any], state: dict[str, Any], waited: tuple[bool, int | None, int | None]) -> str:
+    timed_out, exit_code, signal = waited
+    if timed_out:
+        return "timeout"
+    if record["fenced"] or state["intents"]["cancel"]:
+        return "cancelled"
+    if record["submissions"]:
+        return "submitted"
+    if signal is not None:
+        return "killed"
+    return "exited" if exit_code == 0 else "crashed"
+
+
+def _end_after_exit(ctx: "Context", ledger: "Ledger", launch: Launch, ending: Ending, directory: Path) -> str:
+    """Record the end and its usage; pause the branch at its failure limit. Returns the outcome."""
+    with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+        state = transaction.state
+        usage = parse_attempt_usage(state, launch.record, directory)
+        record_end(transaction, launch.attempt, ending, usage, directory)
+        branch = launch.record["branch"]
+        failures = transaction.state["branches"][branch]["failures"]
+        limit = launch.resolved["search"]["max_consecutive_branch_failures"]
+        if failures >= limit and transaction.state["branches"][branch]["status"] != "paused":
+            transaction.append("branch_paused", {"branch": branch, "reason": "failure_limit"})
+        return transaction.state["attempts"][launch.attempt]["outcome"]
+
+
+def execute_attempt(ctx: "Context", ledger: "Ledger", launch: Launch) -> dict[str, Any]:
+    """Prepare, launch, wait and end one reserved headless attempt (section 5.2)."""
+    from autoresearch_authority import format_token
+    from autoresearch_hosts import ADAPTERS
+    from autoresearch_procs import spawn
+
+    assert ctx.workspace is not None
+    worktree = prepare_worktree(ctx, ledger, launch)
+    host = launch.resolved["host"]
+    prompt = render_packet(ledger, launch)
+    argv = ADAPTERS[host["name"]].argv(launch.record, host, prompt, launch.planned.resume_session)
+    directory = _attempt_files(ctx.workspace, ledger.campaign, launch.attempt)
+    argv_digest = _write_launch_files(directory, argv, prompt)
+    token = format_token(launch.attempt, launch.nonce)
+    env = _host_env(ctx, ledger.campaign, token, host)
+    start = time.monotonic()
+    try:
+        process = spawn(
+            argv,
+            cwd=worktree,
+            env=env,
+            stdout=directory / "stdout.log",
+            stderr=directory / "stderr.log",
+            stdin=subprocess.DEVNULL,
+        )
+    except OSError:
+        ending = Ending("crashed", error="host_missing")
+        return {
+            "attempt": launch.attempt,
+            "outcome": _end_after_exit(ctx, ledger, launch, ending, directory),
+            "error": "host_missing",
+        }
+    (directory / "pid").write_text(str(process.pid), encoding="utf-8")
+    with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+        data = {
+            "pid": process.pid,
+            "pgid": process.pid,
+            "argv_sha256": argv_digest,
+            "prompt_path": str(directory / "prompt.md"),
+        }
+        transaction.append("attempt_started", data, key=f"start:{launch.attempt}", attempt=launch.attempt)
+    autoresearch_ledger.fault("after_launch")
+    waited = _wait(process, launch.record["reservation"]["seconds"], host["kill_grace_seconds"])
+    state = _read(ledger)
+    outcome = _outcome(state["attempts"][launch.attempt], state, waited)
+    ending = Ending(outcome, waited[1], waited[2], time.monotonic() - start)
+    return {"attempt": launch.attempt, "outcome": _end_after_exit(ctx, ledger, launch, ending, directory)}
+
+
+def _host_env(ctx: "Context", campaign: str, token: str, host: dict[str, Any]) -> dict[str, str]:
+    from autoresearch_hosts import worker_env as host_env
+
+    assert ctx.workspace is not None
+    return host_env(
+        dict(ctx.env),
+        workspace=ctx.workspace,
+        campaign=campaign,
+        token=token,
+        bin_path=LAUNCHER,
+        identity=host["git_identity"],
+    )
+
+
+# The queue: pinned submissions not yet evaluated are evaluated and decided, then the branch's
+# working tip and best verified submission move (the global leader moves only by decision).
+
+
+def _better(direction: str, score: float, best: dict[str, Any] | None) -> bool:
+    if best is None:
+        return True
+    return score < best["score"] if direction == "lower" else score > best["score"]
+
+
+def advance_branch(ctx: "Context", ledger: "Ledger", submission: str, direction: str) -> None:
+    with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+        state = transaction.state
+        record = state["submissions"][submission]
+        branch = state["branches"][record["branch"]]  # every attempt's start opened its branch record
+        if branch["tip"] != record["commit"]:
+            data = {"branch": record["branch"], "tip": record["commit"], "reason": "submission"}
+            transaction.append("branch_tip_moved", data)
+        evaluation = state["evaluations"][record["evaluations"][0]]
+        if evaluation["status"] != "completed" or evaluation["score"] is None or not evaluation["checks_passed"]:
+            return
+        leader = state["leader"] or {}
+        confirmed = leader.get("submission") == submission and leader["stage"] == "confirmation"
+        stage = "confirmation" if confirmed else "development"
+        score = leader["score"] if stage == "confirmation" else evaluation["score"]
+        if _better(direction, score, branch["best"]):
+            data = {"branch": record["branch"], "submission": submission, "stage": stage, "score": score}
+            transaction.append("branch_best_updated", data)
+
+
+def process_queue(ctx: "Context", campaign: str) -> list[dict[str, Any]]:
+    """Evaluate and decide every pinned, unevaluated submission, in submission order."""
+    from autoresearch_evaluate import evaluate_and_decide, request_candidate
+
+    ledger = _ledger(ctx, campaign)
+    state = _read(ledger)
+    direction = resolved_contract(ctx, campaign, state)["evaluation"]["direction"]
+    done: list[dict[str, Any]] = []
+    for name, record in sorted(state["submissions"].items()):
+        if record["status"] != "pinned" or record["evaluations"]:
+            continue
+        try:
+            evaluation = request_candidate(ctx, campaign, name)
+        except BudgetError as error:
+            done.append({"submission": name, "refused": error.code})
+            break
+        result = evaluate_and_decide(ctx, campaign, evaluation)
+        advance_branch(ctx, ledger, name, direction)
+        done.append({"submission": name, **result})
+    return done
+
+
+# Ending a campaign.
+
+
+def _leader_summary(state: dict[str, Any]) -> dict[str, Any] | None:
+    leader = state["leader"]
+    if leader is None:
+        return None
+    return {name: leader.get(name) for name in ("submission", "commit", "score", "stage")}
+
+
+def _final_evaluation(state: dict[str, Any]) -> str | None:
+    finals = [name for name, record in sorted(state["evaluations"].items()) if record["role"] == "final"]
+    return finals[-1] if finals else None
+
+
+def close_campaign(ctx: "Context", ledger: "Ledger", reason: str) -> None:
+    """Close every branch and the campaign, then clean the worker worktrees up (dirty ones are kept)."""
+    with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+        state = transaction.state
+        for branch, record in sorted(state["branches"].items()):
+            if record["status"] != "closed":
+                transaction.append("branch_closed", {"branch": branch, "reason": reason}, key=f"branch-close:{branch}")
+        data = {"reason": reason, "leader": _leader_summary(state), "final_evaluation": _final_evaluation(state)}
+        transaction.append("campaign_closed", data, key="closed")
+        worktrees = [record["worktree"] for record in state["branches"].values() if record.get("worktree")]
+        repo = Path(state["repo"])
+    for worktree in worktrees:
+        cleanup_worktree(ctx, ledger, repo, Path(worktree))
+
+
+def _live(state: dict[str, Any]) -> list[str]:
+    return sorted(name for name, record in state["attempts"].items() if record["status"] != "ended")
+
+
+def finish_cancel(ctx: "Context", ledger: "Ledger") -> None:
+    """With no runner live: end what is left (`cancelled`, usage reconciled) and record the cancellation."""
+    assert ctx.workspace is not None
+    with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+        state = transaction.state
+        for attempt in _live(state):
+            directory = _attempt_files(ctx.workspace, ledger.campaign, attempt)
+            usage = parse_attempt_usage(state, state["attempts"][attempt], directory)
+            record_end(transaction, attempt, Ending("cancelled"), usage, directory)
+        pending = sorted(name for name, record in state["evaluations"].items() if record["status"] in PENDING)
+        transaction.append("campaign_cancelled", {"outstanding_evaluations": pending}, key="cancelled")
+
+
+# The serial loop.
+
+
+class Progress:
+    """What one `run` did, for its JSON answer."""
+
+    def __init__(self) -> None:
+        self.attempts: list[dict[str, Any]] = []
+        self.submissions: list[dict[str, Any]] = []
+        self.refused: dict[str, Any] | None = None
+
+    def add_queue(self, items: list[dict[str, Any]]) -> None:
+        self.submissions += items
+
+
+def _checkpoint(ctx: "Context", ledger: "Ledger", state: dict[str, Any], branch: str) -> str | None:
+    """Act on intents before any new work: cancel, campaign pause, branch pause."""
+    if state["intents"]["cancel"]:
+        finish_cancel(ctx, ledger)
+        return "cancelled"
+    if state["status"] == "paused":
+        return "paused"
+    if state["intents"]["pause"]:
+        with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+            transaction.append("campaign_paused", {"reason": "operator"})
+        return "paused"
+    record = state["branches"].get(branch, {})
+    if branch in state["intents"]["branch_pauses"] and record.get("status") != "paused":
+        with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
+            transaction.append("branch_paused", {"branch": branch, "reason": "operator"})
+        return "paused"
+    return None
+
+
+def _branch_stop(state: dict[str, Any], branch: str) -> str | None:
+    status = state["branches"].get(branch, {}).get("status")
+    return status if status in ("blocked", "paused") else None
+
+
+def _exhausted(ctx: "Context", ledger: "Ledger", state: dict[str, Any]) -> str | None:
+    from autoresearch_budget import exhausted
+
+    resolved = resolved_contract(ctx, ledger.campaign, state)
+    reason = exhausted(state, resolved, ctx.now(), resolved["resolution"]["profile"]["document"])
+    if reason is not None:
+        close_campaign(ctx, ledger, reason)
+        return "budget_exhausted"
+    return None
+
+
+def _step(ctx: "Context", ledger: "Ledger", progress: Progress, max_attempts: int | None) -> str | None:
+    """One pass of the serial loop; a stop reason ends the run."""
+    assert ctx.workspace is not None
+    branch = TRUNK
+    stop = _checkpoint(ctx, ledger, _read(ledger), branch)
+    if stop is not None:
+        return stop
+    progress.add_queue(process_queue(ctx, ledger.campaign))
+    state = _read(ledger)
+    stop = _branch_stop(state, branch) or _checkpoint(ctx, ledger, state, branch) or _exhausted(ctx, ledger, state)
+    if stop is not None:
+        return stop
+    if max_attempts is not None and len(progress.attempts) >= max_attempts:
+        return "max_attempts"
+    try:
+        launch = reserve_headless(ctx, ledger, branch, ctx.workspace / "worktrees" / ledger.campaign / branch)
+    except BudgetError as error:
+        progress.refused = {"code": error.code, **error.details}
+        return "idle"
+    progress.attempts.append(execute_attempt(ctx, ledger, launch))
+    return None
+
+
+def _decisions(state: dict[str, Any], submissions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [item["decision"] for item in submissions if item.get("decision") and item["decision"].get("decision")]
+
+
+def run(ctx: "Context", campaign: str, *, max_attempts: int | None) -> dict[str, Any]:
+    """`run`: the serial policy until a stop reason (section 5.2)."""
+    assert ctx.workspace is not None
+    ledger = _ledger(ctx, campaign)
+    with run_lock(ctx.workspace, campaign) as held:
+        if not held:
+            raise RefusedError("runner_active", f"another run of {campaign} holds its run lock", {"campaign": campaign})
+        state = _read(ledger)
+        if state["status"] in ("closed", "closing", "cancelled"):
+            _refuse_status(state, TRUNK)
+        if resolved_contract(ctx, campaign, state)["host"]["name"] not in _headless_hosts():
+            raise UsageError("usage", "host none runs no headless worker; use `attempt`", {"host": "none"})
+        progress = Progress()
+        stop = None
+        while stop is None:
+            stop = _step(ctx, ledger, progress, max_attempts)
+    state = _read(ledger)
+    answer = {
+        "campaign": campaign,
+        "status": state["status"],
+        "attempts": progress.attempts,
+        "submissions": progress.submissions,
+        "decisions": _decisions(state, progress.submissions),
+        "stop_reason": stop,
+    }
+    if progress.refused is not None:
+        answer["refused"] = progress.refused
+    return answer
+
+
+def _headless_hosts() -> tuple[str, ...]:
+    from autoresearch_hosts import ADAPTERS
+
+    return tuple(ADAPTERS)
+
+
+# Operator lifecycle commands: the intent is appended first; with no live runner the command also
+# reaches the checkpoint itself.
+
+
+def _refuse_finished(state: dict[str, Any]) -> None:
+    status = state["status"]
+    if status in ("closed", "closing", "cancelled", "cancelling"):
+        code = REFUSALS.get(status, "campaign_cancelled")
+        raise RefusedError(code, f"campaign {state['campaign']} is {status}", {"status": status})
+
+
+def pause(ctx: "Context", campaign: str, branch: str | None, reason: str | None) -> dict[str, Any]:
+    assert ctx.workspace is not None
+    ledger = _ledger(ctx, campaign)
+    intent = {"scope": "branch" if branch else "campaign", "branch": branch, "reason": reason or "operator"}
+    with ledger.transaction("operator", timeout=_timeout(ctx)) as transaction:
+        _refuse_finished(transaction.state)
+        data = {key: value for key, value in intent.items() if value is not None}
+        transaction.append("pause_requested", data)
+    with run_lock(ctx.workspace, campaign) as held:
+        if held:
+            _checkpoint(ctx, ledger, _read(ledger), branch or TRUNK)
+    return {"campaign": campaign, "intent": intent}
+
+
+def resume(ctx: "Context", campaign: str, branch: str | None) -> dict[str, Any]:
+    ledger = _ledger(ctx, campaign)
+    with ledger.transaction("operator", timeout=_timeout(ctx)) as transaction:
+        state = transaction.state
+        _refuse_finished(state)
+        if branch is not None:
+            transaction.append("resume_requested", {"scope": "branch", "branch": branch})
+            if state["branches"].get(branch, {}).get("status") == "paused":
+                transaction.append("branch_resumed", {"branch": branch})
+        else:
+            reason = state.get("paused_reason")
+            if state["status"] == "paused" and reason not in RESUMABLE:
+                message = f"paused for {reason}: the profile and baseline must be re-established (a new segment)"
+                raise RefusedError("campaign_paused", message, {"reason": reason})
+            transaction.append("resume_requested", {"scope": "campaign"})
+            if state["status"] == "paused":
+                transaction.append("campaign_resumed", {})
+        status = transaction.state["status"]
+    return {"campaign": campaign, "status": status}
+
+
+def cancel(ctx: "Context", campaign: str, reason: str | None) -> dict[str, Any]:
+    """Persist the cancellation, fence and kill live attempts; without a runner, finish it here."""
+    from autoresearch_procs import kill_group
+
+    assert ctx.workspace is not None
+    ledger = _ledger(ctx, campaign)
+    with ledger.transaction("operator", timeout=_timeout(ctx)) as transaction:
+        state = transaction.state
+        if state["status"] in ("closed", "closing"):
+            _refuse_finished(state)
+        transaction.append("cancel_requested", {"reason": reason or "operator"}, key="cancel")
+        live = _live(state)
+        for attempt in live:
+            transaction.append("attempt_fenced", {"reason": "cancelled"}, key=f"fence:{attempt}", attempt=attempt)
+        groups = [state["attempts"][attempt]["pgid"] for attempt in live if state["attempts"][attempt]["pgid"]]
+        grace = resolved_contract(ctx, campaign, state)["host"]["kill_grace_seconds"]
+    for pgid in groups:
+        kill_group(pgid, grace)
+    with run_lock(ctx.workspace, campaign) as held:
+        if held and _read(ledger)["status"] != "cancelled":
+            finish_cancel(ctx, ledger)
+    return {
+        "campaign": campaign,
+        "killed_attempts": live,
+        "cancel_requested_evaluations": [],
+        "status": _read(ledger)["status"],
+    }
+
+
+def answer(ctx: "Context", campaign: str, branch: str, text: str) -> dict[str, Any]:
+    """Record the operator's reply to a blocked branch; the next `run` resumes it with a recovery packet."""
+    ledger = _ledger(ctx, campaign)
+    with ledger.transaction("operator", timeout=_timeout(ctx)) as transaction:
+        record = transaction.state["branches"].get(branch)
+        if record is None or record["status"] != "blocked":
+            raise UsageError("usage", f"branch {branch} is not waiting for an answer", {"branch": branch})
+        key = f"answer:{branch}:{record['answers'] + 1}"
+        transaction.append("branch_answered", {"branch": branch, "answer": text}, key=key)
+        status = transaction.state["branches"][branch]["status"]
+    return {"campaign": campaign, "branch": branch, "status": status}
+
+
+def run_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:
+    return run(ctx, arguments.campaign, max_attempts=arguments.max_attempts)
+
+
+def pause_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:
+    return pause(ctx, arguments.campaign, arguments.branch, arguments.reason)
+
+
+def resume_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:
+    return resume(ctx, arguments.campaign, arguments.branch)
+
+
+def cancel_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:
+    return cancel(ctx, arguments.campaign, arguments.reason)
+
+
+def answer_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, Any]:
+    text = arguments.text if arguments.text is not None else arguments.file.read_text(encoding="utf-8")
+    return answer(ctx, arguments.campaign, arguments.branch, text)
+
+
+# Fold handlers of the branch, intent and campaign-end events (section 4.3).
+
+
+def _branch_record(state: dict[str, Any], name: str) -> dict[str, Any]:
+    from autoresearch_submit import new_branch
+
+    return state["branches"].setdefault(name, new_branch())
+
+
+@register("branch_opened")
+def _on_branch_opened(state: dict[str, Any], event: dict[str, Any]) -> None:
+    data = event["data"]
+    record = _branch_record(state, data["branch"])
+    record.update(worktree=data["worktree"], parent=data["parent_commit"], origin=data["origin"])
+    state["counters"]["branch"] += 1
+
+
+@register("branch_tip_moved")
+def _on_tip_moved(state: dict[str, Any], event: dict[str, Any]) -> None:
+    record = _branch_record(state, event["data"]["branch"])
+    record["tip"] = event["data"]["tip"]
+    if event["data"].get("reason") == "reset":
+        record["since"] = len(state["decisions"])
+
+
+@register("branch_best_updated")
+def _on_best_updated(state: dict[str, Any], event: dict[str, Any]) -> None:
+    data = event["data"]
+    best = {"submission": data["submission"], "stage": data["stage"], "score": data["score"]}
+    _branch_record(state, data["branch"])["best"] = best
+
+
+@register("branch_answered")
+def _on_answered(state: dict[str, Any], event: dict[str, Any]) -> None:
+    record = _branch_record(state, event["data"]["branch"])
+    record.update(status="idle", answer=event["data"]["answer"], answers=record["answers"] + 1)
+
+
+@register("branch_paused")
+def _on_branch_paused(state: dict[str, Any], event: dict[str, Any]) -> None:
+    _branch_record(state, event["data"]["branch"])["status"] = "paused"
+
+
+@register("branch_resumed")
+def _on_branch_resumed(state: dict[str, Any], event: dict[str, Any]) -> None:
+    _branch_record(state, event["data"]["branch"]).update(status="idle", failures=0)
+    state["intents"]["branch_pauses"].discard(event["data"]["branch"])
+
+
+@register("branch_closed")
+def _on_branch_closed(state: dict[str, Any], event: dict[str, Any]) -> None:
+    _branch_record(state, event["data"]["branch"])["status"] = "closed"
+
+
+@register("pause_requested")
+def _on_pause_requested(state: dict[str, Any], event: dict[str, Any]) -> None:
+    if event["data"]["scope"] == "branch":
+        state["intents"]["branch_pauses"].add(event["data"]["branch"])
+    else:
+        state["intents"]["pause"] = True
+
+
+@register("resume_requested")
+def _on_resume_requested(state: dict[str, Any], event: dict[str, Any]) -> None:
+    if event["data"]["scope"] == "branch":
+        state["intents"]["branch_pauses"].discard(event["data"]["branch"])
+    else:
+        state["intents"]["pause"] = False
+
+
+@register("campaign_resumed")
+def _on_campaign_resumed(state: dict[str, Any], event: dict[str, Any]) -> None:
+    state["status"] = "active" if state["leader"] is not None else "baselining"
+    state["paused_reason"] = None
+
+
+@register("cancel_requested")
+def _on_cancel_requested(state: dict[str, Any], event: dict[str, Any]) -> None:
+    state["intents"]["cancel"] = True
+    state["status"] = "cancelling"
+
+
+@register("campaign_cancelled")
+def _on_campaign_cancelled(state: dict[str, Any], event: dict[str, Any]) -> None:
+    state.update(status="cancelled", closed_reason="cancelled", closed_at=event["timestamp"])
+
+
+@register("campaign_closed")
+def _on_campaign_closed(state: dict[str, Any], event: dict[str, Any]) -> None:
+    state.update(status="closed", closed_reason=event["data"]["reason"], closed_at=event["timestamp"])

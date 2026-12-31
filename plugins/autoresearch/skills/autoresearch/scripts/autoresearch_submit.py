@@ -317,7 +317,18 @@ def ask_command(arguments: "argparse.Namespace", ctx: "Context") -> dict[str, An
 
 
 def new_branch() -> dict[str, Any]:
-    return {"status": "idle", "tip": None, "best": None, "question": None, "failures": 0, "worktree": None}
+    return {
+        "status": "idle",
+        "tip": None,
+        "best": None,
+        "question": None,
+        "failures": 0,
+        "worktree": None,
+        "answer": None,
+        "answers": 0,
+        "blocked_attempt": None,
+        "since": 0,
+    }
 
 
 @register("submission_received")
@@ -367,7 +378,8 @@ def _on_unreproducible(state: dict[str, Any], event: dict[str, Any]) -> None:
 def _on_blocked(state: dict[str, Any], event: dict[str, Any]) -> None:
     data = event["data"]
     branch = state["branches"].setdefault(data["branch"], new_branch())
-    branch.update(status="blocked", question=data["question"], tip=data["tip"])
+    branch.update(status="blocked", question=data["question"], blocked_tip=data["tip"])
+    branch["blocked_attempt"] = event["attempt"]
 
 
 @register("dev_score_recorded")

@@ -818,3 +818,4 @@ def _on_baseline_invalid(state: dict[str, Any], event: dict[str, Any]) -> None:
 @register("campaign_paused")
 def _on_campaign_paused(state: dict[str, Any], event: dict[str, Any]) -> None:
     state["status"] = "paused"
+    state["paused_reason"] = event["data"]["reason"]

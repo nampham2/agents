@@ -20,6 +20,8 @@ from autoresearch_state import register
 CONFIRMATION_ROLES = ("confirmation", "final")
 POOLS = ("search", "confirmation", "development")
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_write_tokens", "cache_read_tokens")
+# Attempt outcomes that count one branch failure (section 7.3); a submission resets the count.
+FAILURES = ("timeout", "crashed", "lost", "killed")
 
 
 class Reservation(NamedTuple):
@@ -245,11 +247,24 @@ def _on_attempt_reserved(state: dict[str, Any], event: dict[str, Any]) -> None:
         "reconciled": False,
         "started_at": None,
         "dev_scores": 0,
+        "mode": data["mode"],
+        "host": data["host"],
+        "packet": data["packet"],
+        "dispatch_key": data["dispatch_key"],
+        "resume_session": data.get("resume_session"),
     }
+    if data["packet"] == "recovery":
+        _branch(state, data["branch"])["answer"] = None
     state["counters"]["attempt"] += 1
     state["counters"]["job"] = max(state["counters"]["job"], _number(event["job"]))
     state["budget"]["reserved"]["tokens"] += data["reservation"]["tokens"]
     state["budget"]["reserved"]["trials"] += 1
+
+
+def _branch(state: dict[str, Any], name: str) -> dict[str, Any]:
+    from autoresearch_submit import new_branch
+
+    return state["branches"].setdefault(name, new_branch())
 
 
 @register("attempt_started")
@@ -258,12 +273,23 @@ def _on_attempt_started(state: dict[str, Any], event: dict[str, Any]) -> None:
     attempt.update(
         status="running", pid=event["data"]["pid"], pgid=event["data"]["pgid"], started_at=event["timestamp"]
     )
+    branch = _branch(state, attempt["branch"])
+    if branch["status"] == "idle":
+        branch["status"] = "running"
 
 
 @register("attempt_ended")
 def _on_attempt_ended(state: dict[str, Any], event: dict[str, Any]) -> None:
     attempt = state["attempts"][event["attempt"]]
-    attempt.update(status="ended", outcome=event["data"]["outcome"], seconds=event["data"]["seconds"])
+    outcome = event["data"]["outcome"]
+    attempt.update(status="ended", outcome=outcome, seconds=event["data"]["seconds"])
+    branch = _branch(state, attempt["branch"])
+    if branch["status"] == "running":
+        branch["status"] = "idle"
+    if outcome in FAILURES:
+        branch["failures"] += 1
+    elif outcome == "submitted":
+        branch["failures"] = 0
 
 
 @register("attempt_fenced")

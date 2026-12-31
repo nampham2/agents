@@ -3,7 +3,10 @@ bytes preserved, reconcile live work and rebuild the derived views from the ledg
 
 T04 owns the tail repair, the corruption stop and the state view; T06 adds the submission check
 (a missing artifact or commit makes a submission unreproducible, a missing pin ref is re-created);
-T08 and T09 add the reconciliation of attempts and evaluations.
+T08 adds the reconciliation of attempts (a headless attempt whose runner died is killed if its group
+is still alive and ended `lost`, charged its reported usage or its whole reservation) and of local
+evaluations left requested (`invalid(interrupted)`), both only while no runner holds the run lock,
+and the summary view; T09 adds the command backend.
 """
 
 from pathlib import Path
@@ -17,6 +20,7 @@ from autoresearch_ledger import Ledger, campaign_ledger, lock_timeout
 from autoresearch_state import to_json
 
 STATE_VIEW = "derived/state.json"
+SUMMARY_VIEW = "derived/summary.md"
 
 
 def ledger_state(ledger: Ledger) -> dict[str, Any]:
@@ -30,9 +34,12 @@ def rebuild_views(ledger: Ledger, state: dict[str, Any]) -> list[str]:
     derived = ledger.path.parent / "derived"
     derived.mkdir(mode=DIRECTORY_MODE, exist_ok=True)
     autoresearch_ledger.fault("before_views")  # looked up at call time so tests can replace it
+    from autoresearch_report import summary_for
+
     atomic_write(ledger.path.parent / STATE_VIEW, (canonical_json(to_json(state)) + "\n").encode())
+    atomic_write(ledger.path.parent / SUMMARY_VIEW, summary_for(ledger.path, ledger.campaign, state).encode())
     autoresearch_ledger.fault("after_views")
-    return [STATE_VIEW]
+    return [STATE_VIEW, SUMMARY_VIEW]
 
 
 CHECKED = ("pinned", "evaluating", "decided")
@@ -89,6 +96,78 @@ def rebuild_leader_ref(state: dict[str, Any]) -> list[str]:
     return [leader_ref(state["campaign"])]
 
 
+# Roles of a local evaluation that `recover` closes as interrupted. A baseline left requested is
+# re-run by `evaluate --baseline` instead, so an interrupted init does not pause the campaign.
+INTERRUPTIBLE = ("candidate", "repeat", "confirmation", "final")
+
+
+def _grace(ctx: Context, campaign: str, state: dict[str, Any]) -> float:
+    from autoresearch_runner import resolved_contract
+
+    return resolved_contract(ctx, campaign, state)["host"]["kill_grace_seconds"]
+
+
+def _stray_attempts(ctx: Context, ledger: Ledger, state: dict[str, Any]) -> list[str]:
+    """Kill the group of every headless attempt not ended; returns them. Interactive ones are live."""
+    from autoresearch_procs import group_alive, kill_group
+
+    assert ctx.workspace is not None
+    stray = []
+    for name, record in sorted(state["attempts"].items()):
+        if record["status"] == "ended" or record.get("mode") != "headless":
+            continue
+        pid_file = ctx.workspace / "campaigns" / ledger.campaign / "attempts" / name / "pid"
+        pgid = record["pgid"] or (int(pid_file.read_text()) if pid_file.is_file() else None)
+        if pgid and group_alive(pgid):
+            kill_group(pgid, _grace(ctx, ledger.campaign, state))
+        stray.append(name)
+    return stray
+
+
+def _interrupted(state: dict[str, Any]) -> list[str]:
+    return [
+        name
+        for name, record in sorted(state["evaluations"].items())
+        if record["status"] == "requested" and record["backend"] == "local" and record["role"] in INTERRUPTIBLE
+    ]
+
+
+def reconcile(ctx: Context, ledger: Ledger, state: dict[str, Any]) -> tuple[list[dict[str, str]], list[str]]:
+    """End stray attempts `lost` and close interrupted local evaluations, while no runner is live."""
+    from autoresearch_runner import Ending, parse_attempt_usage, record_end, run_lock
+
+    assert ctx.workspace is not None
+    with run_lock(ctx.workspace, ledger.campaign) as held:
+        if not held:
+            return [], []
+        stray = _stray_attempts(ctx, ledger, state)
+        with ledger.transaction("recover", timeout=lock_timeout(ctx.env)) as transaction:
+            current = transaction.state
+            for name in stray:
+                directory = ctx.workspace / "campaigns" / ledger.campaign / "attempts" / name
+                usage = parse_attempt_usage(current, current["attempts"][name], directory)
+                record_end(transaction, name, Ending("lost"), usage, directory)
+            evaluations = _interrupted(current)
+            for name in evaluations:
+                _close_interrupted(transaction, name, current["evaluations"][name]["reservation"])
+    return [{"attempt": name, "outcome": "lost"} for name in stray], evaluations
+
+
+def _close_interrupted(transaction: Any, evaluation: str, reservation: dict[str, Any]) -> None:
+    data = {"reason": "interrupted", "score": None, "fenced": False}
+    transaction.append("evaluation_invalid", data, key=f"done:{evaluation}", evaluation=evaluation)
+    usage = {
+        "target_kind": "evaluation",
+        "target": evaluation,
+        "known": False,
+        "charged": {"evaluator_seconds": reservation["evaluator_seconds"]},
+        "reservation": reservation,
+        "overshoot_tokens": 0,
+        "pool": reservation["pool"],
+    }
+    transaction.append("usage_reconciled", usage, key=f"usage:{evaluation}")
+
+
 def recover(ctx: Context, campaign: str) -> dict[str, Any]:
     if ctx.workspace is None:  # an operator command always resolves one; guard the contract anyway
         raise ConfigError("workspace_missing", "recover needs a workspace")
@@ -96,15 +175,16 @@ def recover(ctx: Context, campaign: str) -> dict[str, Any]:
     with ledger.transaction("recover", timeout=lock_timeout(ctx.env)) as transaction:
         repair = transaction.repair
         state = transaction.state
+    attempts, evaluations = reconcile(ctx, ledger, state)
     unreproducible, refs = check_submissions(ctx, ledger, state)
-    state = state if not unreproducible else ledger_state(ledger)
+    state = ledger_state(ledger)
     refs += rebuild_leader_ref(state)
     return {
         "campaign": campaign,
         "repaired_tail_bytes": repair.repaired_bytes,
         "preserved_path": None if repair.preserved is None else str(repair.preserved),
-        "reconciled_attempts": [],
-        "reconciled_evaluations": [],
+        "reconciled_attempts": attempts,
+        "reconciled_evaluations": evaluations,
         "refs_rebuilt": refs,
         "unreproducible": unreproducible,
         "views_rebuilt": rebuild_views(ledger, state),

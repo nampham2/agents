@@ -60,8 +60,8 @@ EVENT_TYPES: dict[str, EventSpec] = {
     "worktree_created": _spec("path commit purpose", "branch"),
     "worktree_removed": _spec("path"),
     "worktree_preserved": _spec("path reason"),
-    "branch_opened": _spec("branch parent_commit origin worktree", "round", ids="round"),
-    "branch_tip_moved": _spec("branch tip", keyed=False),
+    "branch_opened": _spec("branch parent_commit origin worktree", "round"),
+    "branch_tip_moved": _spec("branch tip", "reason", keyed=False),
     "branch_best_updated": _spec("branch submission stage score", keyed=False),
     "branch_blocked": _spec("branch question tip", ids="attempt"),
     "branch_answered": _spec("branch answer"),
@@ -74,7 +74,9 @@ EVENT_TYPES: dict[str, EventSpec] = {
         ids="job attempt",
     ),
     "attempt_started": _spec("pid pgid argv_sha256 prompt_path", ids="attempt"),
-    "attempt_ended": _spec("outcome exit_code signal seconds stdout_path stderr_path", ids="attempt"),
+    "attempt_ended": _spec(
+        "outcome exit_code signal seconds stdout_path stderr_path", "session_id transcript error", ids="attempt"
+    ),
     "attempt_fenced": _spec("reason", ids="attempt"),
     "usage_reconciled": _USAGE,
     "submission_received": _spec(

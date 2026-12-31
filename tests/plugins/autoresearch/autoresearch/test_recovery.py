@@ -136,7 +136,7 @@ def test_recover_repairs_the_tail_and_rebuilds_the_state_view(
         "reconciled_evaluations": [],
         "refs_rebuilt": [],
         "unreproducible": [],
-        "views_rebuilt": ["derived/state.json"],
+        "views_rebuilt": ["derived/state.json", "derived/summary.md"],
     }
     view = json.loads((ledger.path.parent / "derived/state.json").read_text())
     assert view == state_module.to_json(_replayed(ledger))

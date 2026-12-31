@@ -130,6 +130,11 @@ def worktree_add(repo: Path, path: Path, commit: str) -> None:
     git(repo, "worktree", "add", "--quiet", "--detach", str(path), commit)
 
 
+def checkout_detached(worktree: Path, commit: str) -> None:
+    """Move a worker worktree to `commit`, detached, discarding its tracked changes (a fresh checkpoint)."""
+    git(worktree, "checkout", "--quiet", "--force", "--detach", commit)
+
+
 def worktree_remove(repo: Path, path: Path, *, force: bool) -> bool:
     """Remove a linked worktree; False when git refuses (a dirty tree without `force`)."""
     if _status(repo, "worktree", "remove", *(["--force", "--force"] if force else []), str(path)) != 0:

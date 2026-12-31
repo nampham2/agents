@@ -294,3 +294,107 @@ def submit(
 ) -> tuple[int, dict[str, Any]]:
     monkeypatch.chdir(opened.worktree)
     return run_cli(capsys, ["submit", "--hypothesis", "smaller", *argv], opened.env)
+
+
+# Fake host executables (section 10.1): one script installed as both host names on a PATH directory.
+# Each invocation records its argv, cwd and worker environment to `calls.jsonl`, then follows the next
+# plan of `plan.json` (the last plan repeats): write files, commit, submit or ask through
+# `$AUTORESEARCH_BIN`, sleep in a child of its own process group, print usage or omit it, exit.
+FAKE_HOST = """\
+import json, os, pathlib, subprocess, sys
+
+name = pathlib.Path(sys.argv[0]).name
+state = pathlib.Path(os.environ["FAKE_HOST_DIR"])
+calls = state / "calls.jsonl"
+count = len(calls.read_text().splitlines()) if calls.exists() else 0
+names = ("AUTORESEARCH_", "GIT_AUTHOR", "GIT_COMMITTER")
+record = {"name": name, "argv": sys.argv[1:], "cwd": os.getcwd(),
+          "env": {key: value for key, value in os.environ.items() if key.startswith(names)}}
+with calls.open("a") as handle:
+    handle.write(json.dumps(record) + "\\n")
+plans = json.loads((state / "plan.json").read_text())
+plan = plans[min(count, len(plans) - 1)]
+git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+argv = sys.argv[1:]
+flag = "--resume" if "--resume" in argv else "--session-id"
+session = argv[argv.index(flag) + 1] if flag in argv else None
+usage, code = True, 0
+for step in plan:
+    (kind, value), = step.items()
+    if kind == "write":
+        for path, text in value.items():
+            pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+            pathlib.Path(path).write_text(text)
+    elif kind == "commit":
+        subprocess.run(["git", "add", "-A"], check=True, env=git_env)
+        subprocess.run(["git", "commit", "-q", "-m", value], check=True, env=git_env)
+    elif kind in ("submit", "ask"):
+        option = "--hypothesis" if kind == "submit" else "--question"
+        bin = os.environ["AUTORESEARCH_BIN"]
+        subprocess.run([bin, kind, option, value], stdout=sys.stderr, check=False)
+    elif kind == "sleep":
+        child = subprocess.Popen(["sleep", str(value)])
+        (state / "child.pid").write_text(str(child.pid))
+        child.wait()
+    elif kind == "usage":
+        usage = value
+    elif kind == "exit":
+        code = value
+if name == "pi":
+    print(json.dumps({"type": "session", "id": session or "none"}))
+    if usage:
+        counts = {"input": 100, "output": 50, "cacheWrite": 10, "cacheRead": 5, "cost": {"total": 0.25}}
+        message = {"role": "assistant", "usage": counts}
+        print(json.dumps({"type": "message_end", "message": message}))
+else:
+    result = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 3, "session_id": session}
+    if usage:
+        result["total_cost_usd"] = 0.25
+        result["usage"] = {"input_tokens": 100, "output_tokens": 50, "cache_creation_input_tokens": 10,
+                           "cache_read_input_tokens": 5}
+    print(json.dumps(result))
+sys.exit(code)
+"""
+
+
+class FakeHosts(NamedTuple):
+    bin: Path
+    state: Path
+
+    def plan(self, *plans: list[dict[str, Any]]) -> None:
+        (self.state / "plan.json").write_text(json.dumps(list(plans)), encoding="utf-8")
+
+    def calls(self) -> list[dict[str, Any]]:
+        path = self.state / "calls.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def env(self, **extra: str) -> dict[str, str]:
+        """The operator environment of a `run`: the fake hosts first on PATH."""
+        return {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "FAKE_HOST_DIR": str(self.state), **extra}
+
+
+@pytest.fixture
+def fake_hosts(tmp_path: Path) -> FakeHosts:
+    import sys
+
+    directory, state = tmp_path / "fake-bin", tmp_path / "fake-state"
+    directory.mkdir()
+    state.mkdir()
+    for name in ("claude", "pi"):
+        path = directory / name
+        path.write_text(f"#!{sys.executable}\n{FAKE_HOST}", encoding="utf-8")
+        path.chmod(0o755)
+    hosts = FakeHosts(directory, state)
+    hosts.plan([])
+    return hosts
+
+
+def init_contract(
+    capsys: pytest.CaptureFixture[str], ws: Path, repo: Path, directory: Path, text: str, *extra: str
+) -> dict[str, Any]:
+    """`init` of campaign `c-1` from a contract text."""
+    contract = write_contract(directory, text, "campaign.yaml")
+    argv = ["--workspace", str(ws), "init", "--contract", str(contract), "--repo", str(repo), "--campaign-id", "c-1"]
+    code, payload = run_cli(capsys, [*argv, *extra])
+    assert code == 0, payload
+    return payload

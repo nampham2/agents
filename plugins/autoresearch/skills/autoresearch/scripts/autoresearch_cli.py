@@ -220,7 +220,37 @@ def ask_command(arguments: argparse.Namespace, context: Context) -> dict[str, An
     return handler(arguments, context)
 
 
+def _runner(name: str) -> Handler:
+    """A handler that imports `autoresearch_runner` on call (keeps `--help` fast)."""
+
+    def handler(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+        import autoresearch_runner
+
+        return getattr(autoresearch_runner, name)(arguments, context)
+
+    return handler
+
+
+def report_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_report import report_command as handler
+
+    return handler(arguments, context)
+
+
+def pointer_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_report import pointer_command as handler
+
+    return handler(arguments, context)
+
+
 HANDLERS: dict[str, Handler] = {
+    "run": _runner("run_command"),
+    "pause": _runner("pause_command"),
+    "resume": _runner("resume_command"),
+    "cancel": _runner("cancel_command"),
+    "answer": _runner("answer_command"),
+    "report": report_command,
+    "pointer": pointer_command,
     "recover": recover_command,
     "init": init_command,
     "status": status_command,

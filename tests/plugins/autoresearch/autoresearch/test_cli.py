@@ -143,15 +143,15 @@ def test_a_resolved_workspace_reaches_the_not_implemented_handler(
     capsys: pytest.CaptureFixture[str], tmp_path: Path, source: str
 ) -> None:
     if source == "flag":
-        argv, env = ["--workspace", str(tmp_path), "run", "--campaign", "c1"], {}
+        argv, env = ["--workspace", str(tmp_path), "poll", "--campaign", "c1"], {}
     else:
-        argv, env = ["run", "--campaign", "c1"], {"AUTORESEARCH_WORKSPACE": str(tmp_path)}
+        argv, env = ["poll", "--campaign", "c1"], {"AUTORESEARCH_WORKSPACE": str(tmp_path)}
     code, payload = _run(capsys, argv, env)
     assert code == cli.EXIT_INTERNAL == 1
     assert payload == {
         "ok": False,
-        "command": "run",
-        "error": {"code": "not_implemented", "message": "run is not implemented yet", "details": {"command": "run"}},
+        "command": "poll",
+        "error": {"code": "not_implemented", "message": "poll is not implemented yet", "details": {"command": "poll"}},
     }
 
 
@@ -180,7 +180,7 @@ def test_a_worker_accepts_a_flag_equal_to_its_attempt_s_workspace(tmp_path: Path
 
 
 def test_a_free_command_needs_no_workspace(capsys: pytest.CaptureFixture[str]) -> None:
-    code, payload = _run(capsys, ["pointer"], {})
+    code, payload = _run(capsys, ["optimizer-random"], {})
     assert (code, payload["error"]["code"]) == (1, "not_implemented")
     assert cli.resolve_workspace(Path("/ignored"), {}, "free") is None
 
