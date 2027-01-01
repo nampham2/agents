@@ -2,22 +2,42 @@
 
 ## Releases
 
-### 0.63.0 a second plugin: the autoresearch skeleton
+### 0.63.0 a second plugin: autoresearch
 
 - A second cross-host plugin, `autoresearch`, ships beside `research`: a marketplace entry, its own
   `plugin.json`, a `bin/autoresearch` wrapper for the Claude Code `PATH` and the launcher beside
   `skills/autoresearch/SKILL.md` for Pi (`package.json` `pi.skills` gains
   `./plugins/autoresearch/skills`). Install with `claude plugin install autoresearch@agents`; Pi
   exposes `/skill:autoresearch`.
-- The `autoresearch` CLI parses every command of its contract and resolves the workspace from
-  `--workspace` or `AUTORESEARCH_WORKSPACE`, refusing with `workspace_missing` (exit 4) when a
-  command needs one. `--help` and `--version` work; the commands answer `not_implemented` (exit 1)
-  until their runner code lands. The skill is a stub that states the four standing rules.
+- The `autoresearch` CLI runs optimization campaigns: `init` freezes a contract against a profile
+  read from the base commit and pins the baseline; `run` dispatches headless workers under the
+  `serial`, `fresh-starts`, `fork` (`paper` and `local-pilot` presets) or `optimizer` policy within
+  four budget limits; workers `submit`, `dev-score` and `ask` with an attempt token; `evaluate`
+  scores a pinned submission in a clean evaluator worktree (deterministic, or paired noisy runs with
+  a bootstrap bound and a final held-out run); `status`, `pause`, `resume` (with `--new-segment`),
+  `cancel`, `answer`, `attempt`, `poll`, `recover`, `report`, `compare`, `retro`, `pointer` and
+  `optimizer-random` complete the contract. Every command prints one JSON object and exits with a
+  class code.
+- Every decision is appended to a per-campaign JSONL ledger under `flock` before it is announced;
+  `recover` repairs a torn tail, stops on corruption and reconciles lost attempts and
+  evaluations. A generic command backend carries evaluations that outlive the agent, with the
+  evaluation id as idempotency key.
+- `retro` runs bounded retrospectives: immutable overlays of prompt, handoff, search defaults and
+  tools, matched incumbent and candidate arms, a canary with expand, rollback and expiry.
+- The skill states the four standing rules with the command that enforces each, the worker flow
+  and the operator flow; `references/operator.md` covers profiles, contracts, the onboarding test,
+  budgets, policies, the optimizer protocol, the command backend, segments, retros, recovery and
+  host permission notes. A doc test checks that every command the design, skill and reference name
+  exists and that every YAML example parses, validates and freezes through `init`.
+- The workspace comes from `--workspace` or `AUTORESEARCH_WORKSPACE` (`workspace_missing`, exit 4,
+  otherwise) and is never inside the target checkout.
 - The launcher sources a byte-identical copy of research's `python_select.sh`, so both plugins hold
   the same Python floor; a test pins the identity, and the launcher-floor, host-agnostic,
   bin-wrapper and version tests and the CI `python-floor` job cover both plugins.
 - `docs/autoresearch/design.md` carries the source design (revision 3) with the CLI renamed from
-  `ar` to `autoresearch` and an implementation status table.
+  `ar` to `autoresearch`, a final implementation status table and the list of deviations: no
+  containers, JSONL under `flock` instead of a coordinator store, one generic command backend, no
+  hooks or Pi extension, no pi-autoresearch import, real pilots left to the user.
 - Coverage is gated at 100 percent on both plugins' scripts.
 - The shipped-skill check accepts a skill named like its plugin: the prefix of
   `/autoresearch:autoresearch` is no longer read as a bare `/autoresearch`.

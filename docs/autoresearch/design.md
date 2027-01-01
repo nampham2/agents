@@ -2,7 +2,7 @@
 
 **Implementation design · Revised 31 December 2026 · Proposed**
 
-**Status:** being implemented as the `autoresearch` plugin in [`plugins/autoresearch`](../../plugins/autoresearch); the runner CLI is `autoresearch` (this design's `ar`, renamed because `/usr/bin/ar` exists).
+**Status:** implemented as the `autoresearch` plugin in [`plugins/autoresearch`](../../plugins/autoresearch); the runner CLI is `autoresearch` (this design's `ar`, renamed because `/usr/bin/ar` exists).
 
 Build a runner that can answer three questions after any experiment: Which exact code ran? What independent evidence supports the result? Which decision survived a restart? Start with serial trials. Enable fresh-context branching per task once it earns its cost in a matched-budget pilot.
 
@@ -271,45 +271,60 @@ Stages 1–3 deliver the default runner. Stages 4–5 apply to branching. Stage 
 
 ## Implementation status
 
-Each row maps a part of this design to the code that implements it. Status is updated as each part lands.
+Each row maps a part of this design to the code that implements it, as of release 0.63.0. Module names are files under `plugins/autoresearch/skills/autoresearch/scripts/`; the protocol is `plugins/autoresearch/skills/autoresearch/SKILL.md` with its operator reference `references/operator.md`.
 
 | Design section or stage | Implemented by | Status |
 | --- | --- | --- |
-| Operating model, four standing rules | `SKILL.md`; enforcement in scope, budget, submit, evaluate, decide, ledger | planned |
-| Rule budget, activation table | `search.policy`, profile `mode`, retro allowance | planned |
+| Operating model, four standing rules | `SKILL.md` (the rules, each with the command that enforces it); enforcement in `autoresearch_scope`, `autoresearch_budget`, `autoresearch_submit`, `autoresearch_evaluate`, `autoresearch_decide`, `autoresearch_ledger` | done (T12: worker and operator protocol; enforcement T04-T10) |
+| Rule budget, activation table | `search.policy` in `autoresearch_contract`, profile `mode` in `autoresearch_profiles`, retro allowance in `autoresearch_retro` | done (serial by default; branching, noisy scoring and retros are opt-in per contract, profile and retro profile) |
 | 1 Research basis | documentation only | n/a |
-| 2 Ownership and execution | runner (coordinator), hosts (adapter), evaluate (evaluator) | planned |
-| 2 Git worktrees | `autoresearch_git`, `autoresearch_runner` | done (T06: linked detached worker and evaluator worktrees, hooks off, dirty trees preserved; T08: the serial worker keeps its worktree across trials and resets it to a checkpoint) |
-| 2 Separate permissions for an enforced boundary | not implemented; documented deployment option | deferred |
-| 3 Experiment contract (minimal and expanded) | `autoresearch_contract`, `autoresearch_yaml` | done (T05 freeze; T06 baseline pin and clean evaluation at init) |
+| 2 Ownership and execution | `autoresearch_runner` (coordinator function), `autoresearch_hosts` (adapter), `autoresearch_evaluate` (clean evaluator) | done (T06-T08: one CLI invocation, a headless worker per attempt, evaluation in a separate worktree) |
+| 2 Git worktrees | `autoresearch_git`, `autoresearch_runner` | done (T06: linked detached worker and evaluator worktrees under the workspace, hooks off, dirty trees preserved; T08: the serial worker keeps its worktree across trials and resets it to a checkpoint) |
+| 2 Separate permissions for an enforced boundary | not implemented; same-user lightweight mode only, containers or a separate user documented as a deployment option in `references/operator.md` | deferred (out of scope) |
+| 3 Experiment contract (minimal and expanded) | `autoresearch_contract`, `autoresearch_yaml`, `autoresearch_schema` | done (T05 freeze; T06 baseline pin and clean evaluation at init; T12: the operator reference's examples are checked by `test_design_doc.py`) |
 | 3 Four limits, reservations, worker-minutes | `autoresearch_budget` | done (T05: caps, admission, reconciliation fold; T08: runner admission, timeout kill, actual or reserved charge, overshoot reported) |
-| 3 Connecting an existing repository, onboarding test | `autoresearch_profiles`; operator reference | partial (T05: profiles read at base, schema; operator reference T12) |
-| 3 Evaluations that outlive the agent | `autoresearch_backend` (generic command backend) | done (T09: submit/status/cancel commands, evaluation id as idempotency key, request and reservation durable before submission, status lookup before any submit, unknown holds the reservation, `poll`, cancellation that waits for the backend, late completions fenced; a changed evaluator, workload or environment opens a new comparison segment with `resume --new-segment`) |
-| 3 Vendor CI, ML scheduler, replay backends | not implemented | deferred |
+| 3 Connecting an existing repository, onboarding test | `autoresearch_profiles`; `references/operator.md` | done (T05: profiles read at base, schema; T12: profile authoring and the onboarding test in the operator reference) |
+| 3 Evaluations that outlive the agent | `autoresearch_backend` (generic command backend) | done (T09: submit/status/cancel commands, evaluation id as idempotency key, request and reservation durable before submission, status lookup before any submit, unknown holds the reservation, `autoresearch poll`, cancellation that waits for the backend, late completions fenced; a changed evaluator, workload or environment opens a new comparison segment with `autoresearch resume --new-segment`) |
+| 3 Vendor CI, ML scheduler, replay backends | not implemented; reachable through the generic command backend | deferred (DEV-BACKEND) |
 | 4 Identify, verify and pin, check the full change | `autoresearch_submit`, `autoresearch_scope` | done (T06) |
-| 4 Evaluate cleanly, record evidence | `autoresearch_evaluate` | done (T06: deterministic local runs; paired runs T07; T09: command-backend results validated like local runs) |
+| 4 Evaluate cleanly, record evidence | `autoresearch_evaluate` | done (T06: deterministic local runs; T07: paired runs; T09: command-backend results validated like local runs) |
 | 4 Deterministic scores | `autoresearch_decide` | done (T07: signed gain against the minimum, ties keep the incumbent, submission-order tie break, repeat check pauses the profile) |
 | 4 Noisy scores, final untouched inputs | `autoresearch_stats`, `autoresearch_confirm`, `autoresearch_decide` | done (T07: seeded paired order under a timing slot, throughput floor, median paired gain with bootstrap lower bound, final held-out run once per final set) |
-| 5 Pointers: working tip, best verified, leader | `autoresearch_state`, `autoresearch_report` | done (T08: tip and best per branch, leader by decision; shown by `status` and `report`) |
+| 5 Pointers: working tip, best verified, leader | `autoresearch_state`, `autoresearch_report` | done (T08: tip and best per branch, leader by decision; shown by `autoresearch status` and `autoresearch report`) |
 | 5 Serial policy | `autoresearch_runner` | done (T08: per-trial records, bounded sequence before a reset to the leader, failure limit, stop reasons) |
 | 5 Fork policy, paper schedule, local pilot | `autoresearch_schedule`, `autoresearch_rounds`, `autoresearch_pool` | done (T10: `paper` and `local-pilot` presets with overrides, fresh starts sharing the budget, rounds that freeze the leader and allocate branches equally, cutoff and result deadline, missing and late submissions recorded, deterministic ranking with a submission-order tie break, one confirmed finalist on noisy scores, the incumbent kept when nothing qualifies, the trunk continuing from the winner) |
 | 5 Fresh branch packet, recovery packet | `autoresearch_packets` | done (T08; overlay prompt and handoff applied; T10: the round's branch packet, identical for every branch of a round, `packet-v2`) |
+| 5 Classical optimizer for numeric spaces | `autoresearch_optimizer`: external ask/tell command protocol plus the `autoresearch optimizer-random` reference | partial (T10; no bundled TPE or CMA-ES: an operator supplies one as the optimizer command, DEV-OPTIMIZER) |
 | 5 Full tree-search scheduler (AIDE) | not implemented (optional in the design) | deferred |
-| 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | partial (T04: ledger, tail repair, corruption stop; T06: evidence layout, unreproducible submissions, sub ref re-pin; T08: lost attempts, interrupted local evaluations, summary view; T09: only evaluations whose process died are interrupted, command-backend evaluations reconciled by status lookup) |
-| 6 Durable worker pool on a coordinator store | JSONL under flock instead (DEV-STORE) | changed |
-| 6 Interruption table | section 8 of the architecture document; tests listed there | partial (T08: worker timeout and failure limit, pause, cancel, human input; T09: new segment after an invalid baseline or evaluator drift, duplicate and late completions on a backend; round closure T10) |
-| 7 One runner, two host adapters | `autoresearch_hosts`, `autoresearch_runner` | done (T08: argv, environment, usage parsing, transcript location; usage field names confirmed by the real-host smoke) |
-| 7 Protocol in repository `.claude/skills` / `.pi/skills` | plugin skill plus `autoresearch pointer` (DEV-PROTOCOL) | changed |
-| 7 Claude hooks, Pi extension | not implemented (DEV-HOOKS) | deferred |
-| 7 Pi Durable mapping | job and attempt ids, session ids in the ledger; no durable service | partial |
-| 7 pi-autoresearch import, community skill | not implemented (DEV-PI-IMPORT) | deferred |
+| 6 Ledger, evidence layout, crash recovery | `autoresearch_ledger`, `autoresearch_events`, `autoresearch_state`, `autoresearch_recover` | done (T04: ledger, tail repair, corruption stop; T06: evidence layout, unreproducible submissions, sub ref re-pin; T08: lost attempts, interrupted local evaluations, summary view; T09: only evaluations whose process died are interrupted, command-backend evaluations reconciled by status lookup) |
+| 6 Durable worker pool on a coordinator store | JSONL ledger under `flock` in `autoresearch_ledger`, supervised by `autoresearch_pool` | changed (DEV-STORE) |
+| 6 Interruption table | tests in `test_runner.py`, `test_backend.py`, `test_search.py`, `test_pool.py`, `test_recovery.py` | done (T08: worker timeout and failure limit, pause, cancel, human input; T09: new segment after an invalid baseline or evaluator drift, duplicate and late completions on a backend; T10: round cutoff, missing and late submissions) |
+| 7 One runner, two host adapters | `autoresearch_hosts`, `autoresearch_runner` | done (T08: argv, environment, usage parsing, transcript location, tested with fake hosts; the usage field names and transcript paths are assumptions the parser treats tolerantly, to be confirmed by the real-host smoke, T13) |
+| 7 Protocol in repository `.claude/skills` / `.pi/skills` | plugin skill `SKILL.md` plus `autoresearch pointer` | changed (DEV-PROTOCOL; T12) |
+| 7 Claude hooks, Pi extension | not implemented; status through `autoresearch status` | deferred (DEV-HOOKS) |
+| 7 Pi Durable mapping | job and attempt ids, parent, working tip, session ids, artifacts and usage in the ledger; no durable service | partial |
+| 7 pi-autoresearch import, community skill | not implemented | deferred (DEV-PI-IMPORT) |
 | 8 Automatic retrospectives (`autoresearch retro`) | `autoresearch_retro`, `autoresearch_overlays`, `autoresearch_retro_decide` | done (T15: durable cursor over closed non-retro campaigns in scope, one batch per input range and incumbent, analysis worker through an ordinary proposal campaign, matched incumbent and candidate arms, tolerance decision, alternating canary, expand, rollback and expiry, immutable overlay revisions pinned at init) |
-| 8 Changes to trusted code become proposals | proposal campaign records; no auto-adoption | done (T15: overlay keys outside the editable scope and notes under `notes/` are recorded as `retro_proposal_recorded`, never activated) |
+| 8 Changes to trusted code become proposals | proposal campaign records in `autoresearch_retro`; no auto-adoption | done (T15: overlay keys outside the editable scope and notes under `notes/` are recorded as `retro_proposal_recorded`, never activated) |
 | 9 Stage 1 clean evaluation | tests: `test_submission.py`, `test_evaluate.py`, `test_scope.py` | done (T06) |
 | 9 Stage 2 durable promotion | tests: `test_ledger.py`, `test_recovery.py`, `test_authority.py`, `test_decide.py` | done (T04: ledger, recovery and authority; T07: promotion transaction, crash points, fences) |
-| 9 Stage 3 serial pilot | runner and tests; real pilot with spend left to the user | partial (T08: runner and fake-host tests) |
-| 9 Stage 4 matched-budget comparison | policies and `compare`; real comparison campaigns left to the user | partial (T10: serial, fresh-starts, fork and optimizer policies through `run`, the `optimizer-random` reference and the ask/tell command protocol, `compare` grouping closed campaigns by policy with confirmed gains, cost, failures and retries; real campaigns left to the user) |
-| 9 Stage 5 durable fan-out | `autoresearch_pool`, timing slots; factory UI not implemented | partial (T10: supervised workers up to `maximum_active_workers` in their own worktrees and process groups, timing runs serialized on workspace timing slots, dispatch keys, ambiguous launches reconciled before redispatch, expired and cut-off attempts fenced, completions charged once; factory UI not implemented) |
+| 9 Stage 3 serial pilot | `autoresearch_runner` and `test_runner.py` with fake hosts | partial (T08; a real pilot spends model tokens and is left to the user) |
+| 9 Stage 4 matched-budget comparison | policies and `autoresearch compare` in `autoresearch_report` | partial (T10: serial, fresh-starts, fork and optimizer policies through `autoresearch run`, the ask/tell protocol, `compare` grouping closed campaigns by policy with confirmed gains, cost, failures and retries; real comparison campaigns are left to the user) |
+| 9 Stage 5 durable fan-out | `autoresearch_pool`, timing slots | partial (T10: supervised workers up to `maximum_active_workers` in their own worktrees and process groups, timing runs serialized on workspace timing slots, dispatch keys, ambiguous launches reconciled before redispatch, expired and cut-off attempts fenced, completions charged once; the factory UI is not implemented) |
 | 9 Stage 6 retro on the serial runner | `autoresearch_retro` and tests | done (T15: `test_retro.py`, `test_overlays.py` with fake hosts and synthetic closed campaigns) |
-| 9 Completion report | `autoresearch_report` | done (T08: `report`, `derived/summary.md`) |
-| CLI name `ar` | `autoresearch` (DEV-CLI) | changed |
+| 9 Completion report | `autoresearch_report` | done (T08: `autoresearch report`, `derived/summary.md`) |
+| CLI name `ar` | `autoresearch` | changed (DEV-CLI) |
+
+### Deviations from this design
+
+| Id | This design says | As built | Reason |
+| --- | --- | --- | --- |
+| DEV-CLI | the runner CLI is `ar` | `autoresearch` | `/usr/bin/ar` exists |
+| DEV-PROTOCOL | protocol in the repository's `.claude/skills` and `.pi/skills` plus a `CLAUDE.md` pointer | one plugin skill for both hosts, versioned with the runner; `autoresearch pointer` prints the section to paste into a repository's `CLAUDE.md` or `AGENTS.md` | one copy of the protocol |
+| DEV-ISOLATION | separate permissions when an enforced boundary is needed | same-user linked worktrees only; no containers; a container or separate user is documented as a deployment option | out of scope |
+| DEV-STORE | a durable worker pool on the existing coordinator store | an append-only JSONL ledger per campaign under `flock` is the sole authority, single-host pools included | no database or service |
+| DEV-BACKEND | adapters for CI, schedulers and replay services | one generic command backend (submit, status, cancel commands) | out of scope; existing systems plug in through it |
+| DEV-OPTIMIZER | a classical optimizer (TPE, CMA-ES) for numeric spaces | an external ask/tell command plus a random-search reference | out of scope |
+| DEV-HOOKS | Claude hooks for status or logging; an optional Pi extension | none; `autoresearch status` and `autoresearch report` | out of scope |
+| DEV-PI-IMPORT | assess the pi-autoresearch log import and the community skill | not implemented | not required |
+| DEV-PILOTS | stages 3 to 5 run real pilots and comparisons | the runner, policies and `compare` are implemented and tested with fake hosts; real pilots and matched-budget campaigns, which spend model tokens, are left to the user | spend is the user's decision |

@@ -141,6 +141,13 @@ when a host renames its tool.
   enforced by `tests/plugins/research/test_markdown_width.py`.
 - The project skill's `SKILL.md` plus `references/commands.md` have a word budget enforced by
   `test_default_instruction_payload_budget`; trim before adding.
+- The autoresearch plugin's tests live under `tests/plugins/autoresearch/autoresearch/`. Its
+  scripts need 100% statement coverage and a cyclomatic complexity of at most 10 per function. Its
+  tests get 60 s in all, summed serially (`uv run pytest tests/plugins/autoresearch -n 0 --no-cov
+  --durations=0`), and no single test above 2 s: reuse the campaign fixtures and `tests/templates.py`
+  repositories, inject the clock, write fake hosts and backends as fixture executables, never sleep.
+  `test_design_doc.py` checks that every command the design, the skill and `references/operator.md`
+  name exists and that every YAML example there validates and freezes through `init`.
 
 ## Research workspace invariants
 
