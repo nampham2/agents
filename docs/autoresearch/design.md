@@ -303,13 +303,13 @@ Each row maps a part of this design to the code that implements it. Status is up
 | 7 Claude hooks, Pi extension | not implemented (DEV-HOOKS) | deferred |
 | 7 Pi Durable mapping | job and attempt ids, session ids in the ledger; no durable service | partial |
 | 7 pi-autoresearch import, community skill | not implemented (DEV-PI-IMPORT) | deferred |
-| 8 Automatic retrospectives (`autoresearch retro`) | `autoresearch_retro`, `autoresearch_overlays`, `autoresearch_retro_decide` | planned |
-| 8 Changes to trusted code become proposals | proposal campaign records; no auto-adoption | planned |
+| 8 Automatic retrospectives (`autoresearch retro`) | `autoresearch_retro`, `autoresearch_overlays`, `autoresearch_retro_decide` | done (T15: durable cursor over closed non-retro campaigns in scope, one batch per input range and incumbent, analysis worker through an ordinary proposal campaign, matched incumbent and candidate arms, tolerance decision, alternating canary, expand, rollback and expiry, immutable overlay revisions pinned at init) |
+| 8 Changes to trusted code become proposals | proposal campaign records; no auto-adoption | done (T15: overlay keys outside the editable scope and notes under `notes/` are recorded as `retro_proposal_recorded`, never activated) |
 | 9 Stage 1 clean evaluation | tests: `test_submission.py`, `test_evaluate.py`, `test_scope.py` | done (T06) |
 | 9 Stage 2 durable promotion | tests: `test_ledger.py`, `test_recovery.py`, `test_authority.py`, `test_decide.py` | done (T04: ledger, recovery and authority; T07: promotion transaction, crash points, fences) |
 | 9 Stage 3 serial pilot | runner and tests; real pilot with spend left to the user | partial (T08: runner and fake-host tests) |
 | 9 Stage 4 matched-budget comparison | policies and `compare`; real comparison campaigns left to the user | partial (T10: serial, fresh-starts, fork and optimizer policies through `run`, the `optimizer-random` reference and the ask/tell command protocol, `compare` grouping closed campaigns by policy with confirmed gains, cost, failures and retries; real campaigns left to the user) |
 | 9 Stage 5 durable fan-out | `autoresearch_pool`, timing slots; factory UI not implemented | partial (T10: supervised workers up to `maximum_active_workers` in their own worktrees and process groups, timing runs serialized on workspace timing slots, dispatch keys, ambiguous launches reconciled before redispatch, expired and cut-off attempts fenced, completions charged once; factory UI not implemented) |
-| 9 Stage 6 retro on the serial runner | `autoresearch_retro` and tests | planned |
+| 9 Stage 6 retro on the serial runner | `autoresearch_retro` and tests | done (T15: `test_retro.py`, `test_overlays.py` with fake hosts and synthetic closed campaigns) |
 | 9 Completion report | `autoresearch_report` | done (T08: `report`, `derived/summary.md`) |
 | CLI name `ar` | `autoresearch` (DEV-CLI) | changed |

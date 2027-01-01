@@ -46,7 +46,8 @@ def test_make_event_fills_the_whole_envelope() -> None:
 
 
 def test_every_registered_type_has_disjoint_required_and_optional_fields() -> None:
-    assert len(events.EVENT_TYPES) == 60  # the 48 campaign and 12 retro-only types of section 4.2
+    assert len(events.EVENT_TYPES) == 61  # the 48 campaign and 12 retro-only types of section 4.2, plus
+    # retro_proposal_recorded (D-T11-PROPOSAL, task T15)
     for name, spec in events.EVENT_TYPES.items():
         assert not spec.required & spec.optional, name
         assert set(spec.ids) <= set(events.ID_FIELDS), name

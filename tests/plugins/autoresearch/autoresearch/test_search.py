@@ -5,6 +5,7 @@ a late completion after the round closed, and a fork campaign run end to end thr
 from __future__ import annotations
 
 import json
+import os
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -317,13 +318,14 @@ FORK = """\
 task_id: bundle-size
 objective: Reduce packaged bytes while preserving behavior.
 mutable_paths: [src/]
+required_checks: []
 evaluation: {profile: bundle-bytes-v1}
 budget: {max_trials: 4, per_attempt_tokens: 100, model_token_cap: 1000, maximum_active_workers: 2}
 search: {policy: fork, fork: {preset: local-pilot}}
 host: {name: claude, timeout_minutes: 1, kill_grace_seconds: 0.1}
 """
 SMALLER = [{"write": {"src/value.txt": "1\n"}}, {"commit": "shrink"}, {"submit": "a shorter value"}]
-LARGER = [{"write": {"src/value.txt": "123456789\n"}}, {"commit": "grow"}, {"usage": False}, {"exit": 3}]
+CRASH = [{"usage": False}, {"exit": 3}]
 EMPTY = [{"write": {"src/value.txt": ""}}, {"commit": "empty"}, {"submit": "no value"}]
 
 
@@ -334,10 +336,25 @@ def test_fork_campaign_runs_trunk_round_and_continues_from_the_winner(
     tmp_path: Path,
     host_probe: None,
     fake_hosts: FakeHosts,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import shutil
+    import sys
+
+    import autoresearch_pool
+
+    # Kept under 2 s: no required checks (FORK), exits are noticed sooner, one round branch submits,
+    # the trunk's second attempt crashes without a commit, and the worker's launcher finds only this
+    # interpreter to probe.
+    monkeypatch.setattr(autoresearch_pool, "POLL_SECONDS", 0.01)
+    python = tmp_path / "python-bin"
+    python.mkdir()
+    (python / "python3").symlink_to(sys.executable)
+    git_dir = str(Path(shutil.which("git") or "/usr/bin/git").parent)
+    env = {**fake_hosts.env(), "PATH": os.pathsep.join([str(fake_hosts.bin), str(python), git_dir, "/usr/bin", "/bin"])}
     init_contract(capsys, ws, toy_repo, tmp_path, FORK)
-    fake_hosts.plan(SMALLER, LARGER, EMPTY, EMPTY)
-    code, payload = run_cli(capsys, ["--workspace", str(ws), "run", "--campaign", "c-1"], fake_hosts.env())
+    fake_hosts.plan(SMALLER, CRASH, EMPTY, CRASH)
+    code, payload = run_cli(capsys, ["--workspace", str(ws), "run", "--campaign", "c-1"], env)
     assert code == 0, payload
     assert payload["stop_reason"] == "budget_exhausted"
     state = _state(ws)

@@ -126,6 +126,7 @@ EVENT_TYPES: dict[str, EventSpec] = {
     "retro_candidate_proposed": _spec(
         "batch revision parent_revision hypothesis mechanism cites falsifier scope proposal_campaign submission"
     ),
+    "retro_proposal_recorded": _spec("batch areas notes document submission proposal_campaign"),
     "retro_arm_launched": _spec("batch revision arm set task seed campaign"),
     "retro_decision": _spec("batch kind primary_outcome rows stats reason"),
     "overlay_activated": _spec("scope_key revision expected_previous mode canary"),

@@ -259,7 +259,14 @@ def pointer_command(arguments: argparse.Namespace, context: Context) -> dict[str
     return handler(arguments, context)
 
 
+def retro_command(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
+    from autoresearch_retro import retro
+
+    return retro(context, arguments.profile, dry_run=arguments.dry_run)
+
+
 HANDLERS: dict[str, Handler] = {
+    "retro": retro_command,
     "run": _runner("run_command"),
     "pause": _runner("pause_command"),
     "resume": _runner("resume_command"),

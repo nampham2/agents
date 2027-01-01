@@ -140,8 +140,9 @@ def test_a_worker_command_without_a_workspace_is_refused(capsys: pytest.CaptureF
 
 @pytest.mark.parametrize("source", ["flag", "environment"])
 def test_a_resolved_workspace_reaches_the_not_implemented_handler(
-    capsys: pytest.CaptureFixture[str], tmp_path: Path, source: str
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str
 ) -> None:
+    monkeypatch.setitem(cli.COMMANDS, "retro", cli.CommandSpec("operator", cli.not_implemented))
     if source == "flag":
         argv, env = ["--workspace", str(tmp_path), "retro", "--profile", "p"], {}
     else:
@@ -216,8 +217,8 @@ def test_main_reads_the_process_environment_by_default(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("AUTORESEARCH_WORKSPACE", str(tmp_path))
-    assert cli.main(["retro", "--profile", "p"]) == 1
-    assert json.loads(capsys.readouterr().out)["error"]["code"] == "not_implemented"
+    assert cli.main(["retro", "--profile", "p"]) == 4
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "retro_profile_invalid"
 
 
 def test_each_error_class_carries_its_exit_code_and_payload() -> None:

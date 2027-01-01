@@ -298,9 +298,9 @@ def _resolve_search(search: dict[str, Any], contract: dict[str, Any], profile: d
 
 def overlay_revision(overlay: dict[str, Any]) -> str:
     """`rev-0` for the empty overlay, else `rev-<12 hex of its canonical sha256>` (section 4.1)."""
-    if overlay == REV0:
-        return "rev-0"
-    return "rev-" + sha256_bytes(canonical_json(overlay).encode())[:12]
+    from autoresearch_overlays import revision_id
+
+    return revision_id(overlay)
 
 
 def _apply_overlay(contract: dict[str, Any], overlay: dict[str, Any]) -> None:
@@ -423,9 +423,27 @@ def load_resolved(layout: Layout, campaign: str, state: dict[str, Any]) -> dict[
     return json.loads(data)
 
 
-def active_overlay(layout: Layout, contract: dict[str, Any]) -> dict[str, Any]:
-    """The overlay a new campaign pins. T11 replaces this with the scope's active pointer."""
-    return dict(REV0)
+def active_overlay(layout: Layout, contract: dict[str, Any], repo: Path, now: Any) -> tuple[dict[str, Any], dict]:
+    """The overlay a new campaign pins and the tags of its `campaign_initialized` event.
+
+    A contract naming a `retro_profile` whose scope covers it pins that scope's active revision, or
+    one arm of its canary (section 6.12); any other campaign pins `rev-0`.
+    """
+    from autoresearch_overlays import active_for, in_scope, load_revision
+    from autoresearch_profiles import load_retro_profile
+
+    name = contract["retro_profile"]
+    if name is None:
+        return dict(REV0), {}
+    profile = load_retro_profile(layout, name)
+    scope = profile["scope"]
+    if not in_scope(contract["task_id"], contract["evaluation"]["profile"], repo, scope):
+        return dict(REV0), {"retro_profile": name}
+    assignment = active_for(layout, {**scope, "profile": name}, now)
+    tags = {"retro_profile": name, "overlay_arm": assignment.arm}
+    if assignment.batch is not None:
+        tags["retro_batch"] = assignment.batch
+    return load_revision(layout, assignment.revision), tags
 
 
 # The baseline step of init (section 5.1): pin the base commit and evaluate it cleanly, unless
@@ -442,12 +460,15 @@ BASELINE_HOOK: Callable[["Context", Layout, str, dict, bool], dict[str, Any]] = 
 class Frozen:
     """Everything init resolved before it touches the workspace."""
 
-    def __init__(self, data: bytes, contract: dict[str, Any], repo: Path, resolved: dict[str, Any]) -> None:
+    def __init__(
+        self, data: bytes, contract: dict[str, Any], repo: Path, resolved: dict[str, Any], tags: dict | None = None
+    ) -> None:
         self.data = data
         self.contract = contract
         self.repo = repo
         self.resolved = resolved
         self.digest = contract_digest(resolved)
+        self.tags = dict(tags or {})
 
 
 def _base_commit(repo: Path, base: str) -> str:
@@ -459,8 +480,12 @@ def _base_commit(repo: Path, base: str) -> str:
         fail(CODE, "base", f"{base!r} names no commit in {repo}")
 
 
-def freeze(ctx: "Context", contract_path: Path, repo_flag: Path) -> Frozen:
-    """Parse, validate and resolve; refuses before anything is written."""
+def freeze(ctx: "Context", contract_path: Path, repo_flag: Path, pinned: tuple[dict, dict] | None = None) -> Frozen:
+    """Parse, validate and resolve; refuses before anything is written.
+
+    `pinned` is an `(overlay, tags)` pair a retro pass gives its own campaigns; other campaigns pin
+    the active overlay of their scope.
+    """
     from autoresearch_git import toplevel
 
     path = contract_path if contract_path.is_absolute() else ctx.cwd / contract_path
@@ -470,8 +495,8 @@ def freeze(ctx: "Context", contract_path: Path, repo_flag: Path) -> Frozen:
     assert ctx.workspace is not None
     refuse_inside_target(ctx.workspace, repo)
     base = _base_commit(repo, contract["base"] or "HEAD")
-    overlay = active_overlay(Layout(ctx.workspace), contract)
-    return Frozen(data, contract, repo, resolve_at(contract, repo, base, overlay))
+    overlay, tags = pinned or active_overlay(Layout(ctx.workspace), contract, repo, ctx.now())
+    return Frozen(data, contract, repo, resolve_at(contract, repo, base, overlay), tags)
 
 
 def resolve_at(contract: dict[str, Any], repo: Path, base: str, overlay: dict[str, Any]) -> dict[str, Any]:
@@ -514,6 +539,7 @@ def _initialized(frozen: Frozen, layout: Layout, campaign: str) -> dict[str, Any
         "overlay_revision": frozen.resolved["resolution"]["overlay"]["revision"],
         "overlay_arm": "incumbent",
         "retro": False,
+        **frozen.tags,
     }
 
 
@@ -603,12 +629,14 @@ def open_segment(ctx: "Context", campaign: str, base: str | None) -> str:
     return segment
 
 
-def init_campaign(ctx: "Context", arguments: "argparse.Namespace") -> dict[str, Any]:
+def init_campaign(
+    ctx: "Context", arguments: "argparse.Namespace", pinned: tuple[dict, dict] | None = None
+) -> dict[str, Any]:
     """The `init` command: freeze the contract into a new (or the named) campaign's ledger."""
     from autoresearch_git import is_dirty
 
     assert ctx.workspace is not None
-    frozen = freeze(ctx, arguments.contract, arguments.repo)
+    frozen = freeze(ctx, arguments.contract, arguments.repo, pinned)
     layout = Layout(ctx.workspace)
     campaign = _claim(layout, frozen, arguments.campaign_id, ctx.now())
     record(ctx, layout, frozen, campaign)
