@@ -178,7 +178,7 @@ def test_tracked_groups_are_kept_until_stopped_and_killed_on_request(tmp_path: P
     assert outside.wait() == 0 and procs._TRACKED == []
 
 
-def test_identity_is_the_start_time_of_a_live_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _checks_identity_of_live_and_gone_processes() -> None:
     own = procs.identity(os.getpid())
     assert own and own == procs.identity(os.getpid())
     assert procs.owned_group(os.getpid(), own)
@@ -187,13 +187,23 @@ def test_identity_is_the_start_time_of_a_live_process(tmp_path: Path, monkeypatc
     child = subprocess.Popen(["true"])
     child.wait()
     assert procs.identity(child.pid) is None  # gone
+
+
+def test_identity_is_the_start_time_of_a_live_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The `ps -o lstart=` path, taken wherever /proc is absent; forced here so every OS runs it.
     monkeypatch.setattr(procs, "PROC_ROOT", tmp_path / "absent")
+    _checks_identity_of_live_and_gone_processes()
 
     def no_ps(*arguments: object, **options: object) -> None:
         raise OSError("no ps")
 
     monkeypatch.setattr(subprocess, "run", no_ps)
     assert procs.identity(os.getpid()) is None
+
+
+@pytest.mark.skipif(not procs.PROC_ROOT.is_dir(), reason="the real /proc path exists only on Linux")
+def test_identity_from_the_real_proc() -> None:
+    _checks_identity_of_live_and_gone_processes()
 
 
 def test_identity_reads_the_start_time_from_proc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
