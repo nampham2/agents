@@ -117,6 +117,40 @@ def test_out_of_scope_edit_symlink_and_submodule_rejected(
     assert (rejected["type"], rejected["data"]["code"]) == ("submission_rejected", "scope_violation")
 
 
+DIRECTORY_HARNESS = """\
+task_id: bundle-size
+objective: Reduce packaged bytes while preserving behavior.
+mutable_paths: [src/, "traces/*.txt"]
+evaluation: {profile: dir-harness-v1}
+budget: {max_trials: 8}
+"""
+
+
+def test_a_harness_directory_declared_without_a_slash_protects_what_is_under_it(
+    capsys: pytest.CaptureFixture[str],
+    toy_repo: Path,
+    ws: Path,
+    tmp_path: Path,
+    host_probe: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from .conftest import TOY_PROFILE, init_contract, worker_env
+
+    profile = TOY_PROFILE.replace("toy-v1", "dir-harness-v1").replace(
+        "harness_paths: [.autoresearch/]", "harness_paths: [traces]"
+    )
+    commit(toy_repo, {".autoresearch/profiles/dir-harness-v1.yaml": profile}, "profile")
+    init_contract(capsys, ws, toy_repo, tmp_path, DIRECTORY_HARNESS, "--no-baseline")
+    attempt = open_attempt(capsys, ws)
+    opened = Opened(ws, toy_repo, attempt, worker_env(attempt))
+    commit(opened.worktree, {"traces/notes.txt": "a scorer input\n"})
+    code, payload = submit(capsys, opened, monkeypatch)
+    assert code == 5, payload  # accepted before: `traces` matched only the exact path
+    assert payload["error"]["code"] == "scope_violation"
+    found = {(item["path"], item["code"]) for item in payload["error"]["details"]["violations"]}
+    assert found == {("traces/notes.txt", "protected_path")}
+
+
 def test_undeclared_or_missing_artifacts_are_refused(
     capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -3,13 +3,16 @@ resume, cancel, answer, the failure limit, the timeout kill and recovery after a
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
+import signal
 import time
 from pathlib import Path
 from typing import Any
 
+import autoresearch_procs
 import autoresearch_runner
 import pytest
 from autoresearch_ledger import Ledger
@@ -479,6 +482,177 @@ def test_recover_after_a_killed_runner_reconciles(
     assert _state(ws)["attempts"]["att-0001"]["status"] == "ended"
     usage = _of(ws, "usage_reconciled")[-1]["data"]
     assert (usage["target"], usage["known"]) == ("att-0001", False)
+
+
+class UnhandledSignalError(Exception):
+    """What a signal raises in these tests when `run` installed no handler of its own."""
+
+
+def _unhandled(number: int, frame: Any) -> None:
+    raise UnhandledSignalError(number)
+
+
+def _when_started(fake_hosts: FakeHosts, then: Any) -> Any:
+    """A `_wait` that acts once the fake host has started its sleeping child, then waits as usual."""
+    wait = autoresearch_runner._wait
+    child_pid = fake_hosts.state / "child.pid"
+
+    def started(process: Any, timeout: float, grace: float) -> tuple:
+        for _ in range(1000):
+            if child_pid.exists() or process.poll() is not None:
+                break
+            time.sleep(0.01)
+        then()
+        return wait(process, timeout, grace)
+
+    return started
+
+
+def _kill_leftover(ws: Path) -> None:
+    """Stop a host a failing run left behind, so a red test does not leak a sleeping process."""
+    pid_file = ws / "campaigns/c-1/attempts/att-0001/pid"
+    with contextlib.suppress(OSError, ValueError):
+        os.killpg(int(pid_file.read_text().split()[0]), signal.SIGKILL)
+
+
+def _lock_free(ws: Path) -> bool:
+    with (ws / "campaigns/c-1/run.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+def test_a_signal_to_run_kills_its_worker_and_ends_the_attempt(
+    capsys: pytest.CaptureFixture[str],
+    toy_repo: Path,
+    ws: Path,
+    tmp_path: Path,
+    host_probe: None,
+    fake_hosts: FakeHosts,
+    monkeypatch: pytest.MonkeyPatch,
+    number: int,
+) -> None:
+    init_contract(capsys, ws, toy_repo, tmp_path, _contract(), "--no-baseline")
+    fake_hosts.plan([{"sleep": 30}])
+    monkeypatch.setattr(autoresearch_runner, "_wait", _when_started(fake_hosts, lambda: os.kill(os.getpid(), number)))
+    previous = signal.signal(number, _unhandled)
+    try:
+        code, payload = _run(capsys, ws, fake_hosts)
+    finally:
+        restored = signal.signal(number, previous)
+        _kill_leftover(ws)
+    assert restored is _unhandled  # run put back the handler it found
+    assert (code, payload["error"]["code"], payload["error"]["details"]) == (
+        128 + number,
+        "interrupted",
+        {"signal": number},
+    )
+    record = _state(ws)["attempts"]["att-0001"]
+    assert (record["status"], record["outcome"]) == ("ended", "cancelled")
+    assert not group_alive(record["pgid"])
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((fake_hosts.state / "child.pid").read_text()), 0)
+    usage = [event["data"] for event in _of(ws, "usage_reconciled") if event["data"]["target"] == "att-0001"]
+    assert [item["known"] for item in usage] == [False]  # the killed host reported nothing: reservation kept
+    assert _lock_free(ws)
+
+
+def test_an_error_in_run_kills_its_worker_and_ends_the_attempt_lost(
+    capsys: pytest.CaptureFixture[str],
+    toy_repo: Path,
+    ws: Path,
+    tmp_path: Path,
+    host_probe: None,
+    fake_hosts: FakeHosts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    init_contract(capsys, ws, toy_repo, tmp_path, _contract(), "--no-baseline")
+    fake_hosts.plan([{"sleep": 30}])
+
+    def fail() -> None:
+        raise RuntimeError("an internal error while the host runs")
+
+    monkeypatch.setattr(autoresearch_runner, "_wait", _when_started(fake_hosts, fail))
+    try:
+        with pytest.raises(RuntimeError):
+            _run(capsys, ws, fake_hosts)
+    finally:
+        _kill_leftover(ws)
+    record = _state(ws)["attempts"]["att-0001"]
+    assert (record["status"], record["outcome"]) == ("ended", "lost")
+    assert not group_alive(record["pgid"])
+    assert _lock_free(ws)
+
+
+@pytest.mark.parametrize("command", ["recover", "cancel"])
+def test_a_recorded_group_that_is_no_longer_ours_is_not_signalled(
+    capsys: pytest.CaptureFixture[str],
+    toy_repo: Path,
+    ws: Path,
+    tmp_path: Path,
+    host_probe: None,
+    fake_hosts: FakeHosts,
+    crash_at: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    from .conftest import SimulatedCrash
+
+    init_contract(capsys, ws, toy_repo, tmp_path, _contract(), "--no-baseline")
+    fake_hosts.plan([{"sleep": 30}])
+    crash_at("after_launch")
+    with pytest.raises(SimulatedCrash):
+        _run(capsys, ws, fake_hosts)
+    capsys.readouterr()
+    crash_at("none")
+    pgid = _state(ws)["attempts"]["att-0001"]["pgid"]
+    # After a reboot the recorded id may name another process: its start time differs from the one
+    # recorded at launch, so the group is treated as gone and left alone.
+    monkeypatch.setattr(autoresearch_procs, "identity", lambda pid: "a later process", raising=False)
+    try:
+        code, payload = _cli(capsys, ws, command, "--campaign", "c-1")
+        assert code == 0, payload
+        assert group_alive(pgid)
+    finally:
+        _kill_leftover(ws)
+    record = _state(ws)["attempts"]["att-0001"]
+    assert (record["status"], record["outcome"]) == ("ended", "lost" if command == "recover" else "cancelled")
+
+
+@pytest.mark.parametrize("point", ["before_append:attempt_started", "after_append:attempt_reserved"])
+def test_recover_resolves_an_ambiguous_launch_from_its_pid_file(
+    capsys: pytest.CaptureFixture[str],
+    toy_repo: Path,
+    ws: Path,
+    tmp_path: Path,
+    host_probe: None,
+    fake_hosts: FakeHosts,
+    crash_at: Any,
+    point: str,
+) -> None:
+    from .conftest import SimulatedCrash
+
+    init_contract(capsys, ws, toy_repo, tmp_path, _contract(), "--no-baseline")
+    fake_hosts.plan([{"sleep": 30}])
+    crash_at(point)
+    with pytest.raises(SimulatedCrash):
+        _run(capsys, ws, fake_hosts)
+    capsys.readouterr()
+    crash_at("none")
+    pid_file = ws / "campaigns/c-1/attempts/att-0001/pid"
+    launched = point.startswith("before_append")  # the host started; only its pid file says so
+    assert pid_file.is_file() == launched and _state(ws)["attempts"]["att-0001"]["pgid"] is None
+    pgid = int(pid_file.read_text().split()[0]) if launched else None
+    try:
+        assert pgid is None or group_alive(pgid)
+        code, recovered = _cli(capsys, ws, "recover", "--campaign", "c-1")
+        assert pgid is None or not group_alive(pgid)  # killed by recover, its start time matching
+    finally:
+        _kill_leftover(ws)
+    assert (code, recovered["reconciled_attempts"]) == (0, [{"attempt": "att-0001", "outcome": "lost"}])
 
 
 def test_recover_marks_an_interrupted_evaluation_invalid(

@@ -20,8 +20,6 @@ Role = Literal["operator", "worker", "both", "free"]
 
 PROG = "autoresearch"
 MANIFEST = Path(__file__).resolve().parents[3] / ".claude-plugin/plugin.json"
-# Exit code of section 4.10 for an internal error; the other classes live in autoresearch_errors.
-EXIT_INTERNAL = 1
 # A pointer is written for a target repository's instruction file; its kind is that file's stem.
 POINTER_KINDS = tuple(name.removesuffix(".md").lower() for name in ("CLAUDE.md", "AGENTS.md"))
 
@@ -42,18 +40,6 @@ Handler = Callable[[argparse.Namespace, Context], dict[str, Any]]
 class CommandSpec(NamedTuple):
     role: Role
     handler: Handler
-
-
-class CommandNotImplementedError(AutoresearchError):
-    exit_code = EXIT_INTERNAL
-
-    def __init__(self, command: str) -> None:
-        super().__init__("not_implemented", f"{command} is not implemented yet", {"command": command})
-
-
-def not_implemented(arguments: argparse.Namespace, context: Context) -> dict[str, Any]:
-    """The handler of every command its owning task has not registered yet."""
-    raise CommandNotImplementedError(arguments.command)
 
 
 # Argument tables: a plain argument is (flags, options); a Group is a mutually exclusive set of them.
@@ -286,8 +272,9 @@ HANDLERS: dict[str, Handler] = {
     "ask": ask_command,
 }
 
+# `optimizer-random` has no handler: `main` answers it with the optimizer protocol, not the envelope.
 COMMANDS: dict[str, CommandSpec] = {
-    name: CommandSpec(definition.role, HANDLERS.get(name, not_implemented)) for name, definition in DEFINITIONS.items()
+    name: CommandSpec(definition.role, HANDLERS[name]) for name, definition in DEFINITIONS.items() if name in HANDLERS
 }
 
 

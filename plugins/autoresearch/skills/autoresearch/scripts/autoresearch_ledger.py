@@ -174,12 +174,20 @@ class Ledger:
                     ) from None
                 self._sleep(LOCK_POLL_SECONDS)
 
+    def _preserve_corrupt(self, data: bytes) -> Path:
+        """A full copy of a corrupt ledger, made once per content: every later command on the same
+        bytes names the copy already kept instead of writing another."""
+        for kept in sorted(self.corrupt_dir.glob("*-events.jsonl.bytes")):
+            if kept.stat().st_size == len(data) and kept.read_bytes() == data:
+                return kept
+        return self._preserve("events.jsonl", data)
+
     def _load(self) -> list[dict[str, Any]]:
         data = self._bytes()
         try:
             return parse_all(data, self.campaign)
         except LedgerCorruptError as error:
-            error.details["preserved"] = str(self._preserve("events.jsonl", data))
+            error.details["preserved"] = str(self._preserve_corrupt(data))
             raise
 
     @contextmanager

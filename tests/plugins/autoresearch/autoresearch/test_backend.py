@@ -156,6 +156,46 @@ def test_the_evaluation_id_is_the_idempotency_key_and_a_duplicate_completion_dec
     assert _state(ws)["leader"]["score"] == 4
 
 
+def _completed_while_paused(capsys: pytest.CaptureFixture[str], ws: Path, remote: FakeBackend) -> None:
+    """sub-0001's evaluation completes on the backend while the campaign is paused: nothing decided."""
+    remote.plan(states=["succeeded"], result={"metrics": {"bytes": 4}})
+    _evaluate(capsys, ws, remote)
+    assert _cli(capsys, ws, remote, "pause", "--campaign", "c-1")[0] == 0
+    assert _poll(capsys, ws, remote)["advanced"][0]["to"] == "completed"
+    assert (_state(ws)["status"], _of(ws, "decision_recorded")) == ("paused", [])
+
+
+def test_an_evaluation_completed_while_paused_is_decided_on_resume(
+    capsys: pytest.CaptureFixture[str], ws: Path, remote: FakeBackend
+) -> None:
+    _completed_while_paused(capsys, ws, remote)
+    code, payload = _cli(capsys, ws, remote, "resume", "--campaign", "c-1")
+    assert (code, payload["status"]) == (0, "active"), payload
+    assert [event["submission"] for event in _of(ws, "decision_recorded")] == ["sub-0001"]
+    assert [item["kind"] for item in payload["decisions"]] == ["promote"]
+    state = _state(ws)
+    assert (state["leader"]["submission"], state["leader"]["score"]) == ("sub-0001", 4)
+    assert state["branches"]["b01"]["best"]["submission"] == "sub-0001"
+    code, again = _cli(capsys, ws, remote, "resume", "--campaign", "c-1")
+    assert (code, again["decisions"], len(_of(ws, "decision_recorded"))) == (0, [], 1)  # decided once
+
+
+def test_the_queue_decides_an_evaluation_left_undecided(
+    capsys: pytest.CaptureFixture[str], ws: Path, remote: FakeBackend
+) -> None:
+    import autoresearch_runner
+
+    _completed_while_paused(capsys, ws, remote)
+    with Ledger(ws / "campaigns/c-1/events.jsonl", "c-1").transaction("operator") as transaction:
+        transaction.append("resume_requested", {"scope": "campaign"})
+        transaction.append("campaign_resumed", {})  # resumed by a version that did not decide it
+    ctx = Context(workspace=ws, env=remote.env())
+    done = autoresearch_runner.process_queue(ctx, "c-1")
+    assert [(item["submission"], item["decision"]["kind"]) for item in done] == [("sub-0001", "promote")]
+    assert autoresearch_runner.process_queue(ctx, "c-1") == []
+    assert len(_of(ws, "decision_recorded")) == 1
+
+
 def test_lost_responses_and_lost_jobs_reconcile_before_any_resubmit(
     capsys: pytest.CaptureFixture[str], ws: Path, baselined: FakeBackend
 ) -> None:

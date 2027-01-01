@@ -251,6 +251,46 @@ def test_missing_or_invalid_settings_refuse_validation(old: str, new: str, field
     assert raised.value.details["field"] == field
 
 
+PERMISSION_AND_TOOL_FLAGS = [
+    "--dangerously-skip-permissions",
+    "--permission-mode",
+    "--permission-prompts",
+    "--allowedTools",
+    "--allowed-tools",
+    "--disallowedTools",
+    "--disallowed-tools",
+    "--settings",
+    "--tools",
+    "-t",
+    "--no-tools",
+    "--no-builtin-tools",
+    "--exclude-tools",
+]
+
+
+@pytest.mark.parametrize("flag", [*PERMISSION_AND_TOOL_FLAGS, "--permission-mode=bypassPermissions", "--tools=bash"])
+@pytest.mark.parametrize("host", ["claude", "pi"])
+def test_extra_args_cannot_set_permissions_or_tools(flag: str, host: str) -> None:
+    text = MINIMAL + f'host: {{name: {host}, extra_args: [--verbose, "{flag}", value]}}\n'
+    with pytest.raises(ConfigError) as raised:
+        validate_contract(load(text, source="c"))
+    assert (raised.value.code, raised.value.details["field"]) == ("contract_invalid", "host.extra_args")
+    name = flag.split("=")[0]
+    assert raised.value.details["problem"] == (
+        f"{name!r} sets permissions or tools; use host.permission and host.tools instead"
+    )
+
+
+def test_other_extra_args_are_kept() -> None:
+    text = MINIMAL + "host: {extra_args: [--verbose, --toolset-note, -tx, --settingsfile]}\n"
+    assert validate_contract(load(text, source="c"))["host"]["extra_args"] == [
+        "--verbose",
+        "--toolset-note",
+        "-tx",
+        "--settingsfile",
+    ]
+
+
 def test_explicit_overrides_are_kept() -> None:
     text = MINIMAL.replace(
         "budget: {max_trials: 8}",

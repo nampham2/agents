@@ -15,6 +15,7 @@ and environment an interactive worker needs; `attempt --close ATT` ends it and c
 import fcntl
 import os
 import shlex
+import signal
 import subprocess
 import time
 from collections.abc import Iterator
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import autoresearch_ledger
-from autoresearch_errors import BudgetError, RefusedError, UsageError
+from autoresearch_errors import BudgetError, RefusedError, StoppedBySignalError, UsageError
 from autoresearch_state import register
 
 if TYPE_CHECKING:
@@ -563,12 +564,17 @@ def prepare_launch(ctx: "Context", ledger: "Ledger", launch: Launch) -> Prepared
 
 
 def record_start(ctx: "Context", ledger: "Ledger", launch: Launch, prepared: Prepared, pid: int) -> None:
-    """The pid file first (it resolves an ambiguous launch), then `attempt_started`."""
-    (prepared.directory / "pid").write_text(str(pid), encoding="utf-8")
+    """The pid file first (it resolves an ambiguous launch), then `attempt_started`. Both carry the
+    leader's start time, which a later `recover`, `run` or `cancel` checks before it signals the group."""
+    from autoresearch_procs import identity
+
+    started = identity(pid)
+    (prepared.directory / "pid").write_text(f"{pid}\n{started or ''}\n", encoding="utf-8")
     with ledger.transaction("supervisor", timeout=_timeout(ctx)) as transaction:
         data = {
             "pid": pid,
             "pgid": pid,
+            "leader_started": started,
             "argv_sha256": prepared.argv_digest,
             "prompt_path": str(prepared.directory / "prompt.md"),
         }
@@ -694,13 +700,15 @@ def advance_branch(ctx: "Context", ledger: "Ledger", submission: str, direction:
 
 
 def process_queue(ctx: "Context", campaign: str) -> list[dict[str, Any]]:
-    """Evaluate and decide every pinned, unevaluated submission, in submission order."""
+    """Decide what completed undecided, then evaluate and decide every pinned, unevaluated submission,
+    in submission order."""
+    from autoresearch_decide import decide_undecided
     from autoresearch_evaluate import evaluate_and_decide, request_candidate
 
+    done = decide_undecided(ctx, campaign)
     ledger = _ledger(ctx, campaign)
     state = _read(ledger)
     direction = resolved_contract(ctx, campaign, state)["evaluation"]["direction"]
-    done: list[dict[str, Any]] = []
     for name, record in sorted(state["submissions"].items()):
         if record["status"] != "pinned" or record["evaluations"] or _in_round(state, record):
             continue
@@ -854,10 +862,70 @@ def _decisions(state: dict[str, Any], submissions: list[dict[str, Any]]) -> list
     return [item["decision"] for item in submissions if item.get("decision") and item["decision"].get("decision")]
 
 
+# Stopping `run` early (section 7.3): SIGINT, SIGTERM and SIGHUP raise `RunInterrupted` in the
+# runner; a signal, an error or an exit kills every group the run started that is still live and
+# ends their attempts before the run lock is released. Any other BaseException stands for the
+# process dying on the spot, which no cleanup can follow: `recover` and the next `run` handle that.
+
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+class RunInterrupted(BaseException):
+    """Raised inside `run` by the handler of one of `STOP_SIGNALS`."""
+
+    def __init__(self, number: int) -> None:
+        super().__init__(number)
+        self.number = number
+
+
+STOPPING = (Exception, KeyboardInterrupt, SystemExit, RunInterrupted)
+
+
+def _interrupt(number: int, frame: Any) -> None:
+    raise RunInterrupted(number)
+
+
+@contextmanager
+def interruptible() -> Iterator[None]:
+    """Turn the stop signals into `RunInterrupted` for the block; the previous handlers come back after."""
+    previous = {number: signal.signal(number, _interrupt) for number in STOP_SIGNALS}
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+def stop_workers(ctx: "Context", ledger: "Ledger", groups: set[int], grace: float, error: BaseException) -> None:
+    """Kill every group the run started that is still live, then end every attempt left open:
+    `cancelled` after a signal, `lost` after an error, each with its usage or its reservation."""
+    from autoresearch_procs import kill_tracked
+
+    for number in STOP_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)  # a second Ctrl-C does not cut the cleanup short
+    kill_tracked(groups, grace)
+    reconcile_launches(ctx, ledger, "cancelled" if isinstance(error, (RunInterrupted, KeyboardInterrupt)) else "lost")
+
+
+def _drive(ctx: "Context", ledger: "Ledger", resolved: dict[str, Any], progress: "Progress", max_attempts) -> str:
+    """Reconcile, then run the policy; whatever stops it early leaves no worker behind."""
+    from autoresearch_evaluate import marker_scope
+    from autoresearch_procs import tracked
+
+    policy = _policy(resolved)
+    with marker_scope(), tracked() as groups, interruptible():
+        try:
+            reconcile_launches(ctx, ledger)
+            return policy(ctx, ledger, progress, max_attempts)
+        except STOPPING as error:
+            stop_workers(ctx, ledger, groups, resolved["host"]["kill_grace_seconds"], error)
+            if isinstance(error, RunInterrupted):
+                raise StoppedBySignalError(error.number) from None
+            raise
+
+
 def run(ctx: "Context", campaign: str, *, max_attempts: int | None) -> dict[str, Any]:
     """`run`: the serial policy until a stop reason (section 5.2)."""
-    from autoresearch_evaluate import marker_scope
-
     assert ctx.workspace is not None
     ledger = _ledger(ctx, campaign)
     with run_lock(ctx.workspace, campaign) as held:
@@ -866,11 +934,8 @@ def run(ctx: "Context", campaign: str, *, max_attempts: int | None) -> dict[str,
         state = _read(ledger)
         if state["status"] in ("closed", "closing", "cancelled"):
             _refuse_status(state, TRUNK)
-        policy = _policy(resolved_contract(ctx, campaign, state))
         progress = Progress()
-        with marker_scope():
-            reconcile_launches(ctx, ledger)
-            stop = policy(ctx, ledger, progress, max_attempts)
+        stop = _drive(ctx, ledger, resolved_contract(ctx, campaign, state), progress, max_attempts)
     state = _read(ledger)
     answer = {
         "campaign": campaign,
@@ -916,9 +981,10 @@ def _policy(resolved: dict[str, Any]) -> Any:
     return run_serial if policy == "serial" else run_rounds
 
 
-def reconcile_launches(ctx: "Context", ledger: "Ledger") -> list[str]:
+def reconcile_launches(ctx: "Context", ledger: "Ledger", outcome: str = "lost") -> list[str]:
     """Before any dispatch: a headless attempt a dead runner left reserved or started is resolved
-    (its group killed when alive, ended `lost` with its usage), so its retry is a new attempt."""
+    (its group killed when alive and still ours, ended `outcome` with its usage), so its retry is a
+    new attempt. A fenced attempt, or any under a cancel, ends `cancelled`."""
     from autoresearch_recover import stray_attempts
 
     assert ctx.workspace is not None
@@ -930,7 +996,7 @@ def reconcile_launches(ctx: "Context", ledger: "Ledger") -> list[str]:
                 record = transaction.state["attempts"][name]
                 usage = parse_attempt_usage(transaction.state, record, directory)
                 cancelled = record["fenced"] or transaction.state["intents"]["cancel"]
-                record_end(transaction, name, Ending("cancelled" if cancelled else "lost"), usage, directory)
+                record_end(transaction, name, Ending("cancelled" if cancelled else outcome), usage, directory)
     return stray
 
 
@@ -983,7 +1049,17 @@ def resume(
             if state["status"] == "paused":
                 transaction.append("campaign_resumed", {})
         status = transaction.state["status"]
-    return {"campaign": campaign, "status": status}
+    return {"campaign": campaign, "status": status, "decisions": _decide_left(ctx, campaign)}
+
+
+def _decide_left(ctx: "Context", campaign: str) -> list[dict[str, Any]]:
+    """With no runner live, decide what completed while the campaign was paused (a live runner does
+    it at its next queue pass)."""
+    from autoresearch_decide import decide_undecided
+
+    assert ctx.workspace is not None
+    with run_lock(ctx.workspace, campaign) as held:
+        return [item["decision"] for item in decide_undecided(ctx, campaign)] if held else []
 
 
 def resume_new_segment(ctx: "Context", campaign: str, base: str | None) -> dict[str, Any]:
@@ -1003,11 +1079,21 @@ def resume_new_segment(ctx: "Context", campaign: str, base: str | None) -> dict[
     return {"campaign": campaign, "status": _read(ledger)["status"], "segment": segment, "baseline": baseline}
 
 
+def kill_owned(pgid: int, leader_started: str | None, grace: float) -> bool:
+    """Kill a recorded group no `Popen` of this process holds, only while it is still the one recorded
+    at launch (its leader's start time matches); otherwise it is gone and is left alone."""
+    from autoresearch_procs import group_alive, kill_group, owned_group
+
+    if not (group_alive(pgid) and owned_group(pgid, leader_started)):
+        return False
+    kill_group(pgid, grace, reap=True)
+    return True
+
+
 def cancel(ctx: "Context", campaign: str, reason: str | None) -> dict[str, Any]:
     """Persist the cancellation, fence and kill live attempts, ask the backend to cancel its jobs;
     without a runner, finish it here (a backend job holds the end back until it is confirmed)."""
     from autoresearch_backend import cancel_evaluation, outstanding
-    from autoresearch_procs import kill_group
 
     assert ctx.workspace is not None
     ledger = _ledger(ctx, campaign)
@@ -1019,11 +1105,11 @@ def cancel(ctx: "Context", campaign: str, reason: str | None) -> dict[str, Any]:
         live = _live(state)
         for attempt in live:
             transaction.append("attempt_fenced", {"reason": "cancelled"}, key=f"fence:{attempt}", attempt=attempt)
-        groups = [state["attempts"][attempt]["pgid"] for attempt in live if state["attempts"][attempt]["pgid"]]
+        groups = [state["attempts"][attempt] for attempt in live if state["attempts"][attempt]["pgid"]]
         grace = resolved_contract(ctx, campaign, state)["host"]["kill_grace_seconds"]
         remote = [name for name in outstanding(state) if state["evaluations"][name]["status"] != "cancel_requested"]
-    for pgid in groups:
-        kill_group(pgid, grace, reap=True)  # no Popen of ours holds a fenced group
+    for record in groups:
+        kill_owned(record["pgid"], record.get("leader_started"), grace)
     for evaluation in remote:
         cancel_evaluation(ctx, campaign, evaluation)
     with run_lock(ctx.workspace, campaign) as held:

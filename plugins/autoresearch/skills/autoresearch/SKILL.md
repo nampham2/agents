@@ -28,8 +28,9 @@ Every command except `pointer` and `optimizer-random` needs a workspace outside 
 The runner enforces each rule in code; you do not re-check it by hand.
 
 1. **Work within the approved scope and budget.** `autoresearch submit` rejects a change outside
-   `mutable_paths` or touching protected files (exit 5); `autoresearch run` and
-   `autoresearch attempt` admit an attempt only within the budget (exit 7).
+   `mutable_paths` or touching protected files (exit 5); `autoresearch attempt` refuses an attempt
+   the budget cannot admit (exit 7), and `autoresearch run` admits one only within the budget: it
+   stops with `idle`, or closes the campaign as `budget_exhausted`.
 2. **Score an identifiable submission with an independent, pinned evaluator.** `submit` pins the
    exact commit; `autoresearch evaluate` runs the profile frozen at `autoresearch init` in a clean
    evaluator worktree.
@@ -44,6 +45,12 @@ The runner enforces each rule in code; you do not re-check it by hand.
 
 If `AUTORESEARCH_ATTEMPT` is set you are a **worker**: follow the worker flow and never call an
 operator command (they refuse with `operator_in_attempt`). Otherwise you are the **operator**.
+
+The operator/worker split guards against mistakes; it is not a security boundary. A worker with a
+shell runs as the operator's OS user, so it can unset `AUTORESEARCH_ATTEMPT` and call operator
+commands, write the campaign ledger, evidence and artifacts in the workspace, and set git
+configuration that the target checkout shares with its worktrees. Use a container or a separate OS
+user when you need an enforced boundary.
 
 ## Worker flow
 

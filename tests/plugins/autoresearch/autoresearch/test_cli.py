@@ -1,5 +1,5 @@
-"""The CLI skeleton: the parser exposes every command of the contract, the workspace resolves or is
-refused, and a command whose task has not landed answers `not_implemented` as one JSON object."""
+"""The CLI skeleton: the parser exposes every command of the contract with a handler, and the
+workspace resolves or is refused."""
 
 from __future__ import annotations
 
@@ -51,7 +51,9 @@ def _run(capsys: pytest.CaptureFixture[str], argv: list[str], env: dict[str, str
 
 def test_the_parser_exposes_exactly_the_contract_commands_with_their_roles() -> None:
     assert set(_choices()) == set(CONTRACT_COMMANDS)
-    assert {name: spec.role for name, spec in cli.COMMANDS.items()} == CONTRACT_COMMANDS
+    assert {name: definition.role for name, definition in cli.DEFINITIONS.items()} == CONTRACT_COMMANDS
+    handled = {name: spec.role for name, spec in cli.COMMANDS.items()}
+    assert handled == {name: role for name, role in CONTRACT_COMMANDS.items() if name != "optimizer-random"}
 
 
 @pytest.mark.parametrize(
@@ -139,25 +141,19 @@ def test_a_worker_command_without_a_workspace_is_refused(capsys: pytest.CaptureF
 
 
 @pytest.mark.parametrize("source", ["flag", "environment"])
-def test_a_resolved_workspace_reaches_the_not_implemented_handler(
+def test_a_resolved_workspace_reaches_the_handler(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str
 ) -> None:
-    monkeypatch.setitem(cli.COMMANDS, "retro", cli.CommandSpec("operator", cli.not_implemented))
+    def handler(arguments: argparse.Namespace, context: cli.Context) -> dict[str, Any]:
+        return {"workspace": str(context.workspace), "profile": arguments.profile}
+
+    monkeypatch.setitem(cli.COMMANDS, "retro", cli.CommandSpec("operator", handler))
     if source == "flag":
         argv, env = ["--workspace", str(tmp_path), "retro", "--profile", "p"], {}
     else:
         argv, env = ["retro", "--profile", "p"], {"AUTORESEARCH_WORKSPACE": str(tmp_path)}
     code, payload = _run(capsys, argv, env)
-    assert code == cli.EXIT_INTERNAL == 1
-    assert payload == {
-        "ok": False,
-        "command": "retro",
-        "error": {
-            "code": "not_implemented",
-            "message": "retro is not implemented yet",
-            "details": {"command": "retro"},
-        },
-    }
+    assert (code, payload) == (0, {"ok": True, "command": "retro", "workspace": str(tmp_path), "profile": "p"})
 
 
 def test_the_flag_wins_over_the_environment_for_an_operator(tmp_path: Path) -> None:

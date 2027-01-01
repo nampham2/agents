@@ -186,6 +186,9 @@ autoresearch report --campaign bundle-size-20270101-001 --format markdown --writ
 - `run` dispatches headless workers under the policy until a stop reason: `budget_exhausted`,
   `paused`, `cancelled`, `blocked`, `idle`, `policy_complete` or `max_attempts`. Only one `run` per
   campaign holds its run lock (`runner_active`).
+- Launched from an agent tool with a timeout, start `run` detached, with `nohup` or as a background
+  job, and read its output file. SIGINT, SIGTERM or SIGHUP stops `run`: it kills its live workers,
+  ends their attempts `cancelled` with their usage charged, and exits 128 plus the signal number.
 - `pause --campaign C [--branch B] [--reason TEXT]`, `resume --campaign C [--branch B]` and
   `cancel --campaign C [--reason TEXT]` record the intent first; a live `run` acts on it at its next
   checkpoint. Cancel kills live attempts and asks a command backend to cancel its jobs.
@@ -386,15 +389,21 @@ the command writes nothing.
 ## 11. Real-host notes
 
 - Workers run as your OS user in linked worktrees under the workspace. This is lightweight
-  isolation: the scope check and the clean evaluator make results trustworthy, but nothing stops a
-  worker process from reading files your user can read. Use a container or a separate user when
-  you need an enforced boundary.
+  isolation, and the operator/worker split guards against mistakes, not against a hostile worker.
+  The scope check and the clean evaluator keep an honest worker's results trustworthy, but a worker
+  with a shell can read any file your user can read, unset `AUTORESEARCH_ATTEMPT` and call operator
+  commands, write the ledger, evidence and artifacts in the workspace (including a result a
+  running evaluation has not recorded yet), and set git configuration that the target checkout
+  shares with its worktrees. Use a container or a separate user when you need an enforced boundary.
 - `host.permission: allowlist` (default) passes `host.tools` as the worker's allowed tools and turns
   permission prompts off, so a tool outside the list is denied, never prompted; an unattended
   session cannot hang on a question.
 - `host.permission: bypass` skips the host's permission checks entirely. Only adapters that support
   it accept it (`init` refuses otherwise), and it is recorded in the frozen contract as a risk you
   approved. Opt in only for a disposable checkout and workspace.
+- `host.extra_args` cannot carry a flag that sets permissions or tools (`init` refuses it with
+  `contract_invalid`, in the `--flag=value` spelling too): choose them with `host.permission` and
+  `host.tools`, so the frozen contract records what the worker may do.
 - `init` records the host's `--version`; usage is read from the host's output, and a session whose
   usage cannot be read keeps its whole reservation charged.
 - Real pilots spend model tokens and evaluator time: start with a small `max_trials` and check the

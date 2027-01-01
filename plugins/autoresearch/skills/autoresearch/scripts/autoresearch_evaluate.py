@@ -8,6 +8,7 @@ A crash, a timeout or a bad measurement gives a null score.
 """
 
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import autoresearch_ledger
-from autoresearch_errors import LockTimeoutError, UsageError
+from autoresearch_errors import LockTimeoutError, RejectedError, UsageError
 from autoresearch_files import DIRECTORY_MODE, FILE_MODE, atomic_write, canonical_json, iso, sha256_bytes, sha256_file
 from autoresearch_state import register
 
@@ -258,20 +259,47 @@ def _inside(root: Path, relative: str) -> Path:
     return target
 
 
+class ArtifactMismatchError(RejectedError):
+    """A stored artifact no longer hashes to its manifest digest; nothing was evaluated."""
+
+    def __init__(self, mismatched: list[dict[str, str]]) -> None:
+        message = "stored artifacts differ from their pinned digests: " + ", ".join(i["path"] for i in mismatched)
+        super().__init__("artifact_mismatch", message, {"mismatched": mismatched})
+        self.mismatched = mismatched
+
+
+def _copy_hashed(source: Path, target: Path) -> str:
+    """Copy `source` to `target`; the sha256 of the bytes written, the ones the evaluator will read."""
+    digest = hashlib.sha256()
+    with source.open("rb") as reader, target.open("wb") as writer:
+        for block in iter(lambda: reader.read(1 << 20), b""):
+            digest.update(block)
+            writer.write(block)
+    return digest.hexdigest()
+
+
 def materialize(
     layout: "Layout", repo: Path, campaign: str, evaluation: str, commit: str, manifest: list[dict[str, Any]]
 ) -> Path:
-    """A fresh evaluator worktree at `commit` holding the manifest's artifacts and nothing else."""
+    """A fresh evaluator worktree at `commit` holding the manifest's artifacts and nothing else. Each
+    artifact is hashed as it is copied, so the manifest digest recorded with the result is the hash of
+    the bytes evaluated; on any mismatch the worktree is removed and `ArtifactMismatchError` raised."""
     from autoresearch_git import worktree_add, worktree_remove
 
     worktree = layout.eval_worktree(campaign, evaluation)
     if worktree.exists() and not worktree_remove(repo, worktree, force=True):
         shutil.rmtree(worktree)  # left by a crashed run and no longer registered
     worktree_add(repo, worktree, commit)
+    mismatched = []
     for item in manifest:
         target = _inside(worktree, item["path"])
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(layout.artifact(campaign, item["sha256"]), target)
+        actual = _copy_hashed(layout.artifact(campaign, item["sha256"]), target)
+        if actual != item["sha256"]:
+            mismatched.append({"path": item["path"], "sha256": item["sha256"], "actual_sha256": actual})
+    if mismatched:
+        worktree_remove(repo, worktree, force=True)
+        raise ArtifactMismatchError(mismatched)
     return worktree
 
 
@@ -618,6 +646,16 @@ def load_job(ctx: "Context", campaign: str, evaluation: str) -> tuple["Ledger", 
     return ledger, job, state
 
 
+def _execute_and_record(ctx: "Context", layout: "Layout", ledger: "Ledger", job: Job) -> None:
+    """Run the evaluation and record it; a tampered artifact makes the submission unreproducible."""
+    try:
+        document = execute(ctx, layout, job)
+    except ArtifactMismatchError as error:
+        mark_unreproducible(ledger, ctx, job, {"mismatched": error.mismatched})
+    else:
+        record_outcome(ledger, ctx, job, document)
+
+
 def evaluate_local(ctx: "Context", campaign: str, evaluation: str) -> dict[str, Any]:
     """Run one requested evaluation to its recorded outcome; a done evaluation is only summarized."""
     from autoresearch_git import object_exists
@@ -634,7 +672,7 @@ def evaluate_local(ctx: "Context", campaign: str, evaluation: str) -> dict[str, 
         elif missing:
             mark_unreproducible(ledger, ctx, job, {"missing": missing})
         else:
-            record_outcome(ledger, ctx, job, execute(ctx, layout, job))
+            _execute_and_record(ctx, layout, ledger, job)
         state = fold(ledger.read(), campaign)
     return summary(state, evaluation)
 

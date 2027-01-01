@@ -145,3 +145,8 @@ def worktree_remove(repo: Path, path: Path, *, force: bool) -> bool:
 
 def object_exists(repo: Path, oid: str) -> bool:
     return _status(repo, "cat-file", "-e", oid) == 0
+
+
+def is_tree(repo: Path, commit: str, path: str) -> bool:
+    """Whether `path` names a directory in `commit`."""
+    return _status(repo, "cat-file", "-e", f"{commit}:{path}/") == 0  # a trailing `/` resolves only a tree

@@ -177,7 +177,7 @@ def _search(raw: Any) -> dict[str, Any]:
 
 
 def _host(raw: Any) -> dict[str, Any]:
-    from autoresearch_hosts import DEFAULT_HOST, HOST_NAMES, allows_bypass, default_tools
+    from autoresearch_hosts import DEFAULT_HOST, HOST_NAMES, allows_bypass, default_tools, reserved_flag
 
     host = apply(raw, HOST, code=CODE, path="host.")
     host["name"] = host["name"] or DEFAULT_HOST
@@ -185,6 +185,9 @@ def _host(raw: Any) -> dict[str, Any]:
         fail(CODE, "host.name", "must be one of " + ", ".join(HOST_NAMES))
     if host["permission"] == "bypass" and not allows_bypass(host["name"]):
         fail(CODE, "host.permission", f"bypass is not available for host {host['name']!r}")
+    flag = reserved_flag(host["extra_args"])
+    if flag is not None:
+        fail(CODE, "host.extra_args", f"{flag!r} sets permissions or tools; use host.permission and host.tools instead")
     if host["tools"] is None:
         host["tools"] = default_tools(host["name"])
     host["git_identity"] = apply(host["git_identity"], IDENTITY, code=CODE, path="host.git_identity.")
@@ -501,11 +504,15 @@ def freeze(ctx: "Context", contract_path: Path, repo_flag: Path, pinned: tuple[d
 
 def resolve_at(contract: dict[str, Any], repo: Path, base: str, overlay: dict[str, Any]) -> dict[str, Any]:
     """Resolve the contract against the profile, harness and workloads at commit `base`."""
+    from autoresearch_git import is_tree
     from autoresearch_hosts import host_version
 
     name = contract["evaluation"]["profile"]
     source = read_profile(repo, base, name)
-    document = validate_profile(source.document, mutable_paths=contract["mutable_paths"], name=name)
+    mutable = contract["mutable_paths"]
+    document = validate_profile(
+        source.document, mutable_paths=mutable, name=name, is_directory=lambda path: is_tree(repo, base, path)
+    )
     host = {"name": contract["host"]["name"], "version": host_version(contract["host"]["name"])}
     profile = {"document": document, "blob": source.blob, "sha256": source.sha256}
     return resolve(contract, repo, base, profile, overlay, host)

@@ -108,19 +108,31 @@ def _grace(ctx: Context, campaign: str, state: dict[str, Any]) -> float:
     return resolved_contract(ctx, campaign, state)["host"]["kill_grace_seconds"]
 
 
+def recorded_group(directory: Path, record: dict[str, Any]) -> tuple[int | None, str | None]:
+    """The attempt's group id and its leader's start time: from the ledger, else from the pid file
+    written just before `attempt_started` (`<pid>` and `<start time>` on two lines)."""
+    if record["pgid"]:
+        return record["pgid"], record.get("leader_started")
+    pid_file = directory / "pid"
+    if not pid_file.is_file():
+        return None, None
+    pid, _, started = pid_file.read_text(encoding="utf-8").partition("\n")
+    return int(pid), started.strip() or None
+
+
 def stray_attempts(ctx: Context, ledger: Ledger, state: dict[str, Any]) -> list[str]:
-    """Kill the group of every headless attempt not ended; returns them. Interactive ones are live."""
-    from autoresearch_procs import group_alive, kill_group
+    """Kill the group of every headless attempt not ended while it is still the one launched; returns
+    them. Interactive ones are live."""
+    from autoresearch_runner import kill_owned
 
     assert ctx.workspace is not None
     stray = []
     for name, record in sorted(state["attempts"].items()):
         if record["status"] == "ended" or record.get("mode") != "headless":
             continue
-        pid_file = ctx.workspace / "campaigns" / ledger.campaign / "attempts" / name / "pid"
-        pgid = record["pgid"] or (int(pid_file.read_text()) if pid_file.is_file() else None)
-        if pgid and group_alive(pgid):
-            kill_group(pgid, _grace(ctx, ledger.campaign, state), reap=True)
+        pgid, started = recorded_group(ctx.workspace / "campaigns" / ledger.campaign / "attempts" / name, record)
+        if pgid:
+            kill_owned(pgid, started, _grace(ctx, ledger.campaign, state))
         stray.append(name)
     return stray
 

@@ -85,3 +85,9 @@ def test_ancestry_of_an_unknown_commit_and_a_git_that_cannot_start(
     monkeypatch.setenv("PATH", "")
     with pytest.raises(ExternalError):
         ag.object_exists(toy_repo, "HEAD")
+
+
+def test_is_tree_tells_a_directory_from_a_file_or_nothing(toy_repo: Path) -> None:
+    assert ag.is_tree(toy_repo, "HEAD", "traces")
+    assert not ag.is_tree(toy_repo, "HEAD", "traces/dev.jsonl")
+    assert not ag.is_tree(toy_repo, "HEAD", "absent")

@@ -453,6 +453,43 @@ def conclude(ctx: "Context", campaign: str, evaluation: str) -> dict[str, Any] |
     return {name: data.get(name) for name in ("decision", "kind", "reason", "evaluations")}
 
 
+def undecided(state: dict[str, Any]) -> list[str]:
+    """Candidate and repeat evaluations outside rounds that ended, unfenced, with no decision yet: the
+    campaign was not active when they completed, or the leader kept moving under both verdicts. An
+    evaluation closed as interrupted never ran, so it is not decided."""
+    return [
+        name
+        for name, record in sorted(state["evaluations"].items())
+        if record["role"] in ("candidate", "repeat")
+        and record["status"] in DONE
+        and not record["round"]
+        and not record.get("fenced")
+        and record.get("invalid_reason") != "interrupted"
+        and decision_key(record, name) not in state["keys"]
+    ]
+
+
+def decide_undecided(ctx: "Context", campaign: str) -> list[dict[str, Any]]:
+    """Decide every `undecided` evaluation the campaign now admits, in evaluation order, and move its
+    branch; a decision is keyed, so a second sweep or a concurrent poller records nothing twice."""
+    from autoresearch_backend import advance_branch_of
+    from autoresearch_ledger import campaign_ledger
+    from autoresearch_recover import ledger_state
+
+    assert ctx.workspace is not None
+    ledger = campaign_ledger(ctx.workspace, campaign, now=ctx.now)
+    state = ledger_state(ledger)
+    decided = []
+    for name in undecided(state):
+        decision = conclude(ctx, campaign, name)
+        if decision is not None and decision.get("decision") is not None:
+            advance_branch_of(ctx, ledger, campaign, name)
+            decided.append(
+                {"submission": state["evaluations"][name]["submission"], "evaluation": name, "decision": decision}
+            )
+    return decided
+
+
 @register("decision_recorded")
 def _on_decision(state: dict[str, Any], event: dict[str, Any]) -> None:
     from autoresearch_errors import LedgerCorruptError

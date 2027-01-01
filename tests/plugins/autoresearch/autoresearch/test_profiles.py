@@ -333,3 +333,17 @@ def test_a_missing_retro_profile_is_refused(tmp_path: Path) -> None:
         with pytest.raises(ConfigError) as raised:
             load_retro_profile(Layout(tmp_path), name)
         assert raised.value.code == "retro_profile_invalid"
+
+
+def test_harness_directories_get_their_slash_and_files_stay_exact() -> None:
+    document = _set(_toy(), "harness_paths", ["bench", "bench.cfg", "data/*.bin", "tools/"])
+    asked: list[str] = []
+
+    def is_directory(path: str) -> bool:
+        asked.append(path)
+        return path == "bench"
+
+    profile = validate_profile(document, mutable_paths=["src/"], is_directory=is_directory)
+    assert profile["harness_paths"] == ["bench/", "bench.cfg", "data/*.bin", "tools/"]
+    assert asked == ["bench", "bench.cfg"]  # a glob or an entry with its slash is taken as written
+    assert validate_profile(document, mutable_paths=["src/"])["harness_paths"][0] == "bench"

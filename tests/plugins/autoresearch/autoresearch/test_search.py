@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from autoresearch_cli import Context
 from autoresearch_decide import PAIRED, ROUND_RANK, Verdict
 from autoresearch_errors import RefusedError
 from autoresearch_ledger import Ledger
+from autoresearch_procs import group_alive
 from autoresearch_schedule import Phase
 from autoresearch_state import fold
 
@@ -523,6 +525,49 @@ def test_pause_waits_for_live_branches_and_cancel_kills_them(
     code, payload = run_cli(capsys, ["--workspace", str(ws), "run", "--campaign", "c-1"], fake_hosts.env())
     assert (code, payload["stop_reason"], payload["status"]) == (0, "cancelled", "cancelled")
     assert {event["data"]["outcome"] for event in _of(ws, "attempt_ended")} == {"cancelled"}
+
+
+def test_a_hang_up_stops_the_pool_and_ends_every_live_branch(
+    capsys: pytest.CaptureFixture[str],
+    toy_repo: Path,
+    ws: Path,
+    tmp_path: Path,
+    host_probe: None,
+    fake_hosts: FakeHosts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    init_contract(capsys, ws, toy_repo, tmp_path, LIVE)
+    fake_hosts.plan([{"sleep": 30}])
+    read = rounds._read
+    sent: list[int] = []
+
+    def hang_up_once_both_run(ledger: Ledger) -> dict[str, Any]:
+        state = read(ledger)
+        live = [item for item in state["attempts"].values() if item["pid"] and item["status"] != "ended"]
+        if len(live) == 2 and not sent:
+            sent.append(signal.SIGHUP)
+            os.kill(os.getpid(), signal.SIGHUP)  # the terminal that started `run` went away
+        return state
+
+    def unhandled(number: int, frame: Any) -> None:
+        raise RuntimeError("run installed no handler")
+
+    monkeypatch.setattr(rounds, "_read", hang_up_once_both_run)
+    previous = signal.signal(signal.SIGHUP, unhandled)
+    try:
+        code, payload = run_cli(capsys, ["--workspace", str(ws), "run", "--campaign", "c-1"], fake_hosts.env())
+    finally:
+        signal.signal(signal.SIGHUP, previous)
+        for record in _state(ws)["attempts"].values():
+            if record["pgid"] and group_alive(record["pgid"]):
+                os.killpg(record["pgid"], signal.SIGKILL)
+    assert (code, payload["error"]["code"]) == (128 + signal.SIGHUP, "interrupted")
+    attempts = _state(ws)["attempts"]
+    assert sorted(attempts) == ["att-0001", "att-0002"]
+    assert {name: record["outcome"] for name, record in attempts.items()} == dict.fromkeys(attempts, "cancelled")
+    assert not any(group_alive(record["pgid"]) for record in attempts.values())
+    charged = [event["data"]["target"] for event in _of(ws, "usage_reconciled")]
+    assert charged.count("att-0001") == charged.count("att-0002") == 1
 
 
 def test_a_trunk_attempt_refused_admission_stops_idle(

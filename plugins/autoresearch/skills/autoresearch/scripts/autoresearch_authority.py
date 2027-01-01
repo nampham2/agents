@@ -2,7 +2,12 @@
 
 A worker command runs inside an attempt whose environment carries `AUTORESEARCH_ATTEMPT`
 (`<attempt>.<nonce>`); the ledger stores only the nonce's sha256. Operator commands refuse to run
-while that variable is set, so a worker cannot promote, cancel or recover on its own authority.
+while that variable is set, so a worker does not promote, cancel or recover by mistake.
+
+The split guards against mistakes; it is not a security boundary. A worker with a shell runs as the
+operator's OS user: it can unset the token and call operator commands, write the ledger, evidence
+and artifacts in the workspace, and set git configuration shared with the target checkout. An
+enforced boundary needs a container or a separate OS user (section 9).
 """
 
 import hmac

@@ -262,11 +262,12 @@ def complete(ctx: "Context", campaign: str, evaluation: str, answer: dict[str, A
             publish_baseline(ctx, campaign)
     decision = conclude(ctx, campaign, evaluation)
     if decision is not None and decision.get("decision") is not None:
-        _advance_branch(ctx, ledger, campaign, evaluation)
+        advance_branch_of(ctx, ledger, campaign, evaluation)
     return {"decision": decision}
 
 
-def _advance_branch(ctx: "Context", ledger: "Ledger", campaign: str, evaluation: str) -> None:
+def advance_branch_of(ctx: "Context", ledger: "Ledger", campaign: str, evaluation: str) -> None:
+    """Move the pointers of the branch whose submission the decided evaluation scored."""
     from autoresearch_runner import advance_branch, resolved_contract
     from autoresearch_state import fold
 

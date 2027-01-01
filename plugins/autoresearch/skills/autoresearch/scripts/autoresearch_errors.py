@@ -50,6 +50,14 @@ class LockTimeoutError(AutoresearchError):
     exit_code = 9
 
 
+class StoppedBySignalError(AutoresearchError):
+    """`run` stopped by SIGINT, SIGTERM or SIGHUP: exit 128 + the signal number, as a shell reports it."""
+
+    def __init__(self, number: int) -> None:
+        super().__init__("interrupted", f"stopped by signal {number}", {"signal": number})
+        self.exit_code = 128 + number
+
+
 def error_payload(exc: AutoresearchError) -> dict[str, Any]:
     """The `error` member of a failure object."""
     return {"code": exc.code, "message": str(exc), "details": exc.details}

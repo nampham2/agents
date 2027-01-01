@@ -73,7 +73,7 @@ EVENT_TYPES: dict[str, EventSpec] = {
         "resume_session",
         ids="job attempt",
     ),
-    "attempt_started": _spec("pid pgid argv_sha256 prompt_path", ids="attempt"),
+    "attempt_started": _spec("pid pgid argv_sha256 prompt_path", "leader_started", ids="attempt"),
     "attempt_ended": _spec(
         "outcome exit_code signal seconds stdout_path stderr_path", "session_id transcript error", ids="attempt"
     ),
@@ -84,7 +84,7 @@ EVENT_TYPES: dict[str, EventSpec] = {
     ),
     "submission_pinned": _spec("ref commit", ids="submission"),
     "submission_rejected": _spec("code violations", ids="attempt submission"),
-    "submission_unreproducible": _spec("", "missing missing_commit", ids="submission"),
+    "submission_unreproducible": _spec("", "missing missing_commit mismatched", ids="submission"),
     "dev_score_recorded": _spec("commit workload passed metrics score seconds log_path", ids="attempt", keyed=False),
     "evaluation_requested": _spec(
         "role stage commit workload backend reservation",

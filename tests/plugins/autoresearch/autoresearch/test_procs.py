@@ -160,3 +160,50 @@ def test_kill_group_reaps_its_own_children_only_when_asked(tmp_path: Path) -> No
     )
     procs.kill_group(kept.pid, 0)
     assert kept.wait() in (-signal.SIGTERM, -signal.SIGKILL)  # without reap the status is still the owner's to read
+
+
+def test_tracked_groups_are_kept_until_stopped_and_killed_on_request(tmp_path: Path) -> None:
+    with procs.tracked() as groups:
+        done = procs.spawn(["true"], cwd=tmp_path, env=dict(os.environ), stdout=tmp_path / "o", stderr=tmp_path / "o")
+        left = procs.spawn(
+            ["sleep", "30"], cwd=tmp_path, env=dict(os.environ), stdout=tmp_path / "o", stderr=tmp_path / "o"
+        )
+        assert groups == {done.pid, left.pid}
+        done.wait()
+        procs.kill_group(done.pid, 0)
+        assert groups == {left.pid}  # a group the supervisor stopped is forgotten
+        assert procs.kill_tracked(groups, 0.1) == [left.pid]
+        assert groups == set() and left.wait() == -signal.SIGTERM
+    outside = procs.spawn(["true"], cwd=tmp_path, env=dict(os.environ), stdout=tmp_path / "o", stderr=tmp_path / "o")
+    assert outside.wait() == 0 and procs._TRACKED == []
+
+
+def test_identity_is_the_start_time_of_a_live_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    own = procs.identity(os.getpid())
+    assert own and own == procs.identity(os.getpid())
+    assert procs.owned_group(os.getpid(), own)
+    assert not procs.owned_group(os.getpid(), None)  # nothing recorded: not provably ours
+    assert not procs.owned_group(os.getpid(), "another start")
+    child = subprocess.Popen(["true"])
+    child.wait()
+    assert procs.identity(child.pid) is None  # gone
+    monkeypatch.setattr(procs, "PROC_ROOT", tmp_path / "absent")
+
+    def no_ps(*arguments: object, **options: object) -> None:
+        raise OSError("no ps")
+
+    monkeypatch.setattr(subprocess, "run", no_ps)
+    assert procs.identity(os.getpid()) is None
+
+
+def test_identity_reads_the_start_time_from_proc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "proc"
+    (root / "700").mkdir(parents=True)
+    fields = " ".join(str(number) for number in range(3, 25))  # fields 3 to 24; field 22 is "22"
+    (root / "700" / "stat").write_text(f"700 (odd ) name) S {fields[2:]}\n")
+    (root / "701").mkdir()
+    (root / "701" / "stat").write_text("701 (cut) S 1 2\n")
+    monkeypatch.setattr(procs, "PROC_ROOT", root)
+    assert procs.identity(700) == "22"
+    assert procs.identity(701) is None  # truncated
+    assert procs.identity(702) is None  # no such process

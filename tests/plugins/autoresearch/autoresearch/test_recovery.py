@@ -187,6 +187,28 @@ def test_mid_file_corruption_stops_and_preserves(
     assert ledger.path.read_bytes() == damaged
 
 
+def test_a_corrupt_ledger_is_preserved_once_per_content(ledger: Ledger, clock: Clock) -> None:
+    _request_cancel(ledger)
+    lines = ledger.path.read_bytes().split(b"\n")
+    lines[0] = lines[0].replace(b'"actor":"operator"', b'"actor":"intruder"')
+    ledger.path.write_bytes(b"\n".join(lines))
+    preserved = []
+    for _ in range(3):  # every command on a corrupt campaign meets the same bytes
+        clock.advance(1)
+        with pytest.raises(LedgerCorruptError) as raised, ledger.transaction("operator", timeout=1):
+            pass
+        preserved.append(raised.value.details["preserved"])
+    assert len(set(preserved)) == 1
+    assert len(list(ledger.corrupt_dir.iterdir())) == 1
+    lines[1] = lines[1].replace(b'"actor":"operator"', b'"actor":"intruder"')
+    ledger.path.write_bytes(b"\n".join(lines))  # damaged further: these bytes are kept as well
+    clock.advance(1)
+    with pytest.raises(LedgerCorruptError) as raised, ledger.transaction("operator", timeout=1):
+        pass
+    assert raised.value.details["preserved"] != preserved[0]
+    assert len(list(ledger.corrupt_dir.iterdir())) == 2
+
+
 def test_recover_of_an_unknown_campaign_is_a_configuration_error(
     workspace: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -283,6 +305,25 @@ def test_an_artifact_lost_before_evaluation_makes_the_submission_unreproducible(
     events = Ledger(opened.ws / "campaigns/c-1/events.jsonl", "c-1").read()
     unrepro = next(event for event in events if event["type"] == "submission_unreproducible")
     assert unrepro["data"] == {"missing": [{"path": "model.bin", "sha256": stored.name}]}
+
+
+def test_a_tampered_artifact_is_never_evaluated_and_makes_the_submission_unreproducible(
+    capsys: pytest.CaptureFixture[str], opened: Opened, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    stored = _artifact_submission(capsys, opened, monkeypatch)
+    stored.chmod(0o644)
+    stored.write_bytes(b"a larger set of weights")  # rewritten in the store after it was pinned
+    argv = ["--workspace", str(opened.ws), "evaluate", "--campaign", "c-1", "--submission", "sub-0001"]
+    code, payload = run_cli(capsys, argv)
+    assert (code, payload["valid"], payload["score"], payload["invalid_reason"]) == (0, False, None, "unreproducible")
+    events = Ledger(opened.ws / "campaigns/c-1/events.jsonl", "c-1").read()
+    unrepro = next(event for event in events if event["type"] == "submission_unreproducible")
+    actual = hashlib.sha256(b"a larger set of weights").hexdigest()
+    assert unrepro["data"] == {"mismatched": [{"path": "model.bin", "sha256": stored.name, "actual_sha256": actual}]}
+    assert not (opened.ws / "campaigns/c-1/evidence/ev-0002/result.json").exists()  # the harness never ran
+    assert not (opened.ws / "worktrees/c-1/eval-ev-0002").exists()
 
 
 # Promotion crash points (section 6.10): a crash before the decision keeps the old leader, a crash

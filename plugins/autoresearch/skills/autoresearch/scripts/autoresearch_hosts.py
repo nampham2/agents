@@ -37,6 +37,37 @@ HOSTS: dict[str, HostDefaults] = {
 HOST_NAMES = (*HOSTS, NO_HOST)
 
 
+# Flags of either host that set permissions or the tool set. The adapter writes them from
+# `host.permission` and `host.tools`; in `host.extra_args` they would override that choice, so
+# contract validation refuses them, in the `--flag value` and the `--flag=value` spelling alike.
+PERMISSION_AND_TOOL_FLAGS = frozenset(
+    {
+        "--dangerously-skip-permissions",
+        "--permission-mode",
+        "--permission-prompts",
+        "--allowedTools",
+        "--allowed-tools",
+        "--disallowedTools",
+        "--disallowed-tools",
+        "--settings",
+        "--tools",
+        "-t",
+        "--no-tools",
+        "--no-builtin-tools",
+        "--exclude-tools",
+    }
+)
+
+
+def reserved_flag(arguments: list[str]) -> str | None:
+    """The first of `arguments` that sets permissions or tools (its flag name), or None."""
+    for argument in arguments:
+        name = argument.split("=", 1)[0]
+        if name in PERMISSION_AND_TOOL_FLAGS:
+            return name
+    return None
+
+
 def default_tools(name: str) -> list[str]:
     """The tool allowlist a contract gets when it names none; empty for `none`."""
     return list(HOSTS[name].tools) if name in HOSTS else []

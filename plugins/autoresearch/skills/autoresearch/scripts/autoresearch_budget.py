@@ -239,6 +239,7 @@ def _on_attempt_reserved(state: dict[str, Any], event: dict[str, Any]) -> None:
         "reservation": data["reservation"],
         "pid": None,
         "pgid": None,
+        "leader_started": None,
         "session_id": data["session_id"],
         "worktree": data["worktree"],
         "parent_commit": data["parent_commit"],
@@ -270,9 +271,9 @@ def _branch(state: dict[str, Any], name: str) -> dict[str, Any]:
 @register("attempt_started")
 def _on_attempt_started(state: dict[str, Any], event: dict[str, Any]) -> None:
     attempt = state["attempts"][event["attempt"]]
-    attempt.update(
-        status="running", pid=event["data"]["pid"], pgid=event["data"]["pgid"], started_at=event["timestamp"]
-    )
+    data = event["data"]
+    attempt.update(status="running", pid=data["pid"], pgid=data["pgid"], started_at=event["timestamp"])
+    attempt["leader_started"] = data.get("leader_started")
     branch = _branch(state, attempt["branch"])
     if branch["status"] == "idle":
         branch["status"] = "running"

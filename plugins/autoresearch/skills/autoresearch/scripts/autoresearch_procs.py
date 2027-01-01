@@ -2,6 +2,11 @@
 
 Every child starts in a new session, so its process group id equals its pid and one `killpg` reaches
 every process it spawned. Output goes to files, never pipes, so a chatty child cannot block.
+
+Inside `tracked()` every group this process starts is remembered until `kill_group` has stopped it,
+so a `run` that is interrupted can kill what it left running. `identity` is the start time of a
+group's leader: recorded at launch, it tells a later supervisor whether a recorded group id still
+names the same process before it signals that group (after a reboot the id may name another).
 """
 
 import contextlib
@@ -9,13 +14,15 @@ import os
 import signal
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
 POLL_SECONDS = 0.01
 KILL_SETTLE_SECONDS = 1.0
 PROC_ROOT = Path("/proc")
+_TRACKED: list[set[int]] = []
 
 
 class ProcResult(NamedTuple):
@@ -34,11 +41,61 @@ def spawn(
     stderr.parent.mkdir(parents=True, exist_ok=True)
     with stdout.open("wb") as out:
         if stderr == stdout:
-            return subprocess.Popen(
+            process = subprocess.Popen(
                 argv, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=stdin, start_new_session=True
             )
-        with stderr.open("wb") as err:
-            return subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err, stdin=stdin, start_new_session=True)
+        else:
+            with stderr.open("wb") as err:
+                process = subprocess.Popen(
+                    argv, cwd=cwd, env=env, stdout=out, stderr=err, stdin=stdin, start_new_session=True
+                )
+    for groups in _TRACKED:
+        groups.add(process.pid)
+    return process
+
+
+@contextmanager
+def tracked() -> Iterator[set[int]]:
+    """The groups started inside the block and not yet stopped by `kill_group`."""
+    groups: set[int] = set()
+    _TRACKED.append(groups)
+    try:
+        yield groups
+    finally:
+        _TRACKED.remove(groups)
+
+
+def kill_tracked(groups: set[int], grace: float) -> list[int]:
+    """Kill every group still in `groups` (children of this process); returns the ones killed."""
+    killed = sorted(groups)
+    for pgid in killed:
+        kill_group(pgid, grace)
+    return killed
+
+
+def identity(pid: int) -> str | None:
+    """The start time of process `pid`, or None when no such process can be read. Linux gives it in
+    clock ticks since boot (`/proc/<pid>/stat` field 22); elsewhere `ps -o lstart=` prints it."""
+    if PROC_ROOT.is_dir():
+        try:
+            fields = (PROC_ROOT / str(pid) / "stat").read_text(encoding="ascii", errors="replace")
+        except OSError:
+            return None
+        rest = fields.rpartition(")")[2].split()
+        return rest[19] if len(rest) > 19 else None
+    try:
+        listed = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return listed.stdout.strip() or None
+
+
+def owned_group(pgid: int, recorded: str | None) -> bool:
+    """Whether the group's leader is still the process whose start time was recorded at launch. A
+    group without a record, or whose leader is gone or was started later, is not signalled."""
+    return recorded is not None and identity(pgid) == recorded
 
 
 def _live_member(pgid: int, proc_root: Path) -> bool:
@@ -102,6 +159,8 @@ def kill_group(pgid: int, grace: float, *, sleep: Callable[[float], None] = time
                 _wait_gone(pgid, KILL_SETTLE_SECONDS, sleep)
     if reap:
         _reap(pgid)
+    for groups in _TRACKED:
+        groups.discard(pgid)
 
 
 def _codes(returncode: int) -> tuple[int | None, int | None]:

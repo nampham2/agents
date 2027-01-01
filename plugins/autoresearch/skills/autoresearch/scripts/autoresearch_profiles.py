@@ -6,6 +6,7 @@ uncommitted or candidate edit cannot change the evaluator.
 """
 
 import re
+from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -210,13 +211,27 @@ def _sections(profile: dict[str, Any]) -> None:
     profile["backend"] = _backend(profile["backend"])
 
 
-def validate_profile(raw: Any, *, mutable_paths: list[str], name: str | None = None) -> dict[str, Any]:
-    """The profile with every default filled; refuses a schema error and a mutable path over a protected one."""
+def directory_form(path: str, is_directory: Callable[[str], bool] | None) -> str:
+    """`path` with a trailing `/` when it names a directory (at the base commit), so the scope check,
+    which matches a slash-less entry exactly, protects everything under it."""
+    if path.endswith("/") or any(char in path for char in "*?[") or is_directory is None:
+        return path
+    return path + "/" if is_directory(path) else path
+
+
+def validate_profile(
+    raw: Any, *, mutable_paths: list[str], name: str | None = None, is_directory: Callable[[str], bool] | None = None
+) -> dict[str, Any]:
+    """The profile with every default filled; refuses a schema error and a mutable path over a protected one.
+
+    `is_directory` tells which harness entries name a directory at the base commit; each gets its `/`.
+    """
     profile = apply(raw, PROFILE, code=CODE)
     if name is not None and profile["name"] != name:
         fail(CODE, "name", f"{profile['name']!r} differs from the file name {name!r}")
     for index, path in enumerate(profile["harness_paths"]):
         check_relative(path, f"harness_paths[{index}]", CODE)
+    profile["harness_paths"] = [directory_form(path, is_directory) for path in profile["harness_paths"]]
     _sections(profile)
     for pattern in mutable_paths:
         for protected in protected_paths(profile):
