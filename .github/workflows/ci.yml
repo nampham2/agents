@@ -102,6 +102,11 @@ jobs:
           # show-graph renders text a user reads, so importing the module is not enough. The project
           # above is fresh and has no tasks, so this reaches the dispatch and the empty-plan render.
           launch "$scripts/research-project" show-graph "$project"
+          # The autoresearch plugin sources the same selector: its CLI must start on the floor too,
+          # through the skill-local launcher and the bin wrapper.
+          autoresearch="$PWD/plugins/autoresearch"
+          launch "$autoresearch/skills/autoresearch/scripts/autoresearch" --help | grep -q '^usage: autoresearch'
+          launch "$autoresearch/bin/autoresearch" --version | grep -q '^autoresearch [0-9]'
           # The dashboard is a server, so import is not enough either: serve the fresh workspace, answer
           # one request, and stop it. An async job in a non-interactive shell ignores SIGINT, so it is
           # stopped with TERM, and its exit status is not judged here. The suite covers Ctrl-C.
@@ -129,3 +134,6 @@ jobs:
           # Only the managed Python installed above may be used, and nothing is downloaded.
           env PATH="$bare" UV_PYTHON_PREFERENCE=only-managed UV_PYTHON_DOWNLOADS=never \
             "$scripts/research-project" --help | grep -q '^usage: research-project'
+          env PATH="$bare" UV_PYTHON_PREFERENCE=only-managed UV_PYTHON_DOWNLOADS=never \
+            "$PWD/plugins/autoresearch/skills/autoresearch/scripts/autoresearch" --help \
+            | grep -q '^usage: autoresearch'

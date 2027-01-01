@@ -1,6 +1,6 @@
 [project]
 name = "agents"
-version = "0.62.0"
+version = "0.63.0"
 description = "Cross-host agent skills, plugins, and supporting utilities"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -25,7 +25,10 @@ package = false
 [tool.ty.environment]
 # Mirrors the sys.path insert in tests/conftest.py, so the type checker and editors
 # resolve the plugin scripts the same way Claude and the tests do.
-extra-paths = ["plugins/research/skills/project/scripts"]
+extra-paths = [
+    "plugins/research/skills/project/scripts",
+    "plugins/autoresearch/skills/autoresearch/scripts",
+]
 
 [tool.ruff]
 line-length = 120
@@ -53,6 +56,7 @@ addopts = """
     --durations-min=1
     --strict-markers
     --cov=plugins/research/skills/project/scripts
+    --cov=plugins/autoresearch/skills/autoresearch/scripts
     --cov-report=term-missing
     -n auto
     --dist loadgroup

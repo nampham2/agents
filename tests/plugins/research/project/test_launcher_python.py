@@ -38,6 +38,20 @@ SCRIPTS = {
     "research-validate": "validate_workspace.py",
     "research-dashboard": "workspace_dashboard.py",
 }
+AUTORESEARCH_BIN = REPO_ROOT / "plugins/autoresearch/bin"
+AUTORESEARCH_SCRIPTS = (REPO_ROOT / "plugins/autoresearch/skills/autoresearch/scripts").resolve()
+# Every skill-local launcher of every plugin, by path, with the script it runs.
+LAUNCHERS = {
+    **{SKILL_SCRIPTS / name: SKILL_SCRIPTS / script for name, script in SCRIPTS.items()},
+    AUTORESEARCH_SCRIPTS / "autoresearch": AUTORESEARCH_SCRIPTS / "autoresearch_cli.py",
+}
+# Each plugin's two entry surfaces for one launcher name: the Claude PATH wrapper and the skill-local one.
+SURFACES = [
+    (BIN, "research-project"),
+    (SKILL_SCRIPTS, "research-project"),
+    (AUTORESEARCH_BIN, "autoresearch"),
+    (AUTORESEARCH_SCRIPTS, "autoresearch"),
+]
 TOOLS = ("bash", "dirname", "readlink", "env")
 
 
@@ -108,22 +122,30 @@ def _arguments(result: subprocess.CompletedProcess[str]) -> list[str]:
     return [line.split(":", 1)[1] for line in result.stdout.splitlines() if line.startswith("arg:")]
 
 
-@pytest.mark.parametrize("launcher", sorted(SCRIPTS))
-def test_each_launcher_runs_its_script_on_a_qualifying_python(sandbox: Sandbox, launcher: str) -> None:
+@pytest.mark.parametrize("launcher", sorted(LAUNCHERS), ids=lambda path: path.name)
+def test_each_launcher_runs_its_script_on_a_qualifying_python(sandbox: Sandbox, launcher: Path) -> None:
     sandbox.python("python3", minor=12)
-    result = sandbox.run(SKILL_SCRIPTS / launcher, "alpha", "two words")
+    result = sandbox.run(launcher, "alpha", "two words")
     assert result.returncode == 0, result.stderr
     assert _ran(result) == "python3"
-    assert _arguments(result) == [str(SKILL_SCRIPTS / SCRIPTS[launcher]), "alpha", "two words"]
+    assert _arguments(result) == [str(LAUNCHERS[launcher]), "alpha", "two words"]
 
 
-@pytest.mark.parametrize("surface", [BIN, SKILL_SCRIPTS])
-def test_both_entry_surfaces_choose_the_same_interpreter(sandbox: Sandbox, surface: Path) -> None:
+@pytest.mark.parametrize(("surface", "name"), SURFACES, ids=lambda value: str(value).rsplit("/plugins/", 1)[-1])
+def test_both_entry_surfaces_choose_the_same_interpreter(sandbox: Sandbox, surface: Path, name: str) -> None:
     sandbox.python("python3", minor=9)
     sandbox.python("python3.12", minor=12)
-    result = sandbox.run(surface / "research-project", "--help")
+    result = sandbox.run(surface / name, "--help")
     assert result.returncode == 0, result.stderr
     assert _ran(result) == "python3.12"
+
+
+def test_the_autoresearch_launcher_refuses_below_the_floor_like_research(sandbox: Sandbox) -> None:
+    sandbox.python("python3", minor=10)
+    result = sandbox.run(AUTORESEARCH_SCRIPTS / "autoresearch", "--help")
+    assert result.returncode == 1
+    assert _ran(result) == ""
+    assert "autoresearch_cli.py needs Python 3.11 or later and none was found" in result.stderr
 
 
 def test_the_newest_qualifying_python_wins(sandbox: Sandbox) -> None:
@@ -207,14 +229,24 @@ def test_a_symlinked_launcher_still_finds_the_selector(sandbox: Sandbox, tmp_pat
     assert _ran(sandbox.run(link)) == "python3"
 
 
-def test_a_launcher_without_its_selector_says_so(sandbox: Sandbox, tmp_path: Path) -> None:
+@pytest.mark.parametrize("launcher", sorted(LAUNCHERS), ids=lambda path: path.name)
+def test_a_launcher_without_its_selector_says_so(sandbox: Sandbox, tmp_path: Path, launcher: Path) -> None:
     lonely = tmp_path / "lonely"
     lonely.mkdir()
-    shutil.copy(SKILL_SCRIPTS / "research-project", lonely / "research-project")
-    (lonely / "manage_workspace.py").write_text("", encoding="utf-8")
-    result = sandbox.run(lonely / "research-project")
+    shutil.copy(launcher, lonely / launcher.name)
+    (lonely / LAUNCHERS[launcher].name).write_text("", encoding="utf-8")
+    result = sandbox.run(lonely / launcher.name)
     assert result.returncode == 1
     assert "python_select.sh is missing" in result.stderr
+
+
+def test_a_launcher_without_its_script_says_so(sandbox: Sandbox, tmp_path: Path) -> None:
+    lonely = tmp_path / "lonely"
+    lonely.mkdir()
+    shutil.copy(AUTORESEARCH_SCRIPTS / "autoresearch", lonely / "autoresearch")
+    result = sandbox.run(lonely / "autoresearch")
+    assert result.returncode == 1
+    assert "autoresearch_cli.py is missing; the launcher must stay beside the autoresearch scripts" in result.stderr
 
 
 def _number(selector: str, name: str) -> int:
@@ -232,10 +264,11 @@ def test_the_floor_matches_the_development_toolchain() -> None:
 
 
 def test_the_launchers_are_executable_and_the_selector_is_only_sourced() -> None:
-    for name in SCRIPTS:
-        assert os.access(SKILL_SCRIPTS / name, os.X_OK)
-    assert SELECTOR.is_file()
-    assert not os.access(SELECTOR, os.X_OK)
+    for launcher in LAUNCHERS:
+        assert os.access(launcher, os.X_OK)
+    for selector in (SELECTOR, AUTORESEARCH_SCRIPTS / "python_select.sh"):
+        assert selector.is_file()
+        assert not os.access(selector, os.X_OK)
 
 
 # --- the gate actions through the launchers, as a real process on the machine's own PATH -------------------------

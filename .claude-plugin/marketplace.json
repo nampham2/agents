@@ -7,6 +7,11 @@
       "name": "research",
       "source": "./plugins/research",
       "description": "project — persistent, transactional workspace management for long-running work, with a round-based interview that reaches explicit consensus on the goal before work starts"
+    },
+    {
+      "name": "autoresearch",
+      "source": "./plugins/autoresearch",
+      "description": "autoresearch — a campaign runner that scores agent-written code changes with a pinned, independent evaluator and promotes only verified improvements from an append-only ledger"
     }
   ]
 }

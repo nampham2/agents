@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -179,7 +180,7 @@ def test_a_worktree_without_the_version_files_is_skipped(scene: Scene) -> None:
 
 def test_a_live_project_on_the_same_repository_occupies_its_base(scene: Scene) -> None:
     scene.other_project("Other work", "EXECUTING", "0.30.0")
-    assert "workspace: project 2026-" in refused(scene, "0.30.0")
+    assert re.search(r"workspace: project \d{4}-\d{2}-\d{2}-\d{3} ", refused(scene, "0.30.0"))
 
 
 @pytest.mark.parametrize("status", ["DONE", "CANCELLED"])
@@ -246,7 +247,7 @@ def test_every_occupier_is_named_and_the_suggestion_is_above_the_highest_version
     git(scene.repository, "tag", "v0.29.9")
     message = refused(scene, "0.30.0")
     assert "remote: origin/feat/other carries 0.30.0" in message
-    assert "workspace: project 2026-" in message
+    assert re.search(r"workspace: project \d{4}-\d{2}-\d{2}-\d{3} ", message)
     assert "The next free base is 0.32.5, the patch above the highest version seen (0.32.4)" in message
 
 

@@ -1,0 +1,8 @@
+{
+  "name": "autoresearch",
+  "description": "Autoresearch campaigns — a runner that scores agent-written code changes with a pinned, independent evaluator, keeps an append-only ledger and promotes only verified improvements",
+  "author": {
+    "name": "Nam Pham"
+  },
+  "version": "0.63.0"
+}

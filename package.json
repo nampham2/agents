@@ -1,11 +1,12 @@
 {
   "name": "agents",
-  "version": "0.62.0",
+  "version": "0.63.0",
   "private": true,
-  "description": "Cross-host agent skills and plugins, including the research Pi package.",
+  "description": "Cross-host agent skills and plugins, including the research and autoresearch Pi packages.",
   "pi": {
     "skills": [
-      "./plugins/research/skills"
+      "./plugins/research/skills",
+      "./plugins/autoresearch/skills"
     ]
   }
 }

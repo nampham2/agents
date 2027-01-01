@@ -25,7 +25,8 @@ uv lock --check
 ```
 
 Run lint and type checks over the whole repository, tests included. The test suite enforces 100%
-coverage of `plugins/research/skills/project/scripts`.
+coverage of `plugins/research/skills/project/scripts` and
+`plugins/autoresearch/skills/autoresearch/scripts`.
 
 Tests:
 
@@ -65,25 +66,27 @@ Tests:
 ## Cross-host plugin contract
 
 Plugins are installed through each host's own install mechanism, never by symlink or direct
-directory placement. Keep these surfaces aligned:
+directory placement. Two plugins ship, `research` and `autoresearch`; `<plugin>` below is either.
+Keep these surfaces aligned for both:
 
 | Host | Repository catalog | Plugin manifest | Command entry |
 | --- | --- | --- | --- |
-| Claude Code | `.claude-plugin/marketplace.json` | `plugins/research/.claude-plugin/plugin.json` | `plugins/research/bin/` on `PATH` |
-| Pi | `package.json` `pi.skills` | `package.json` `pi.skills` | launcher in `scripts/` beside the loaded project `SKILL.md` |
+| Claude Code | `.claude-plugin/marketplace.json` | `plugins/<plugin>/.claude-plugin/plugin.json` | `plugins/<plugin>/bin/` on `PATH` |
+| Pi | `package.json` `pi.skills` | `package.json` `pi.skills` | launcher in `scripts/` beside the loaded `SKILL.md` |
 
 - A shared plugin change must work in Claude Code and Pi. Test every affected host surface;
   success in one host does not imply compatibility with the other. Testing the Pi surface means
   the tool tests through the skill-local launchers and the version test over `package.json`.
-- Claude invokes `research-project` and `research-validate` by name. Pi resolves the same
-  executable launchers relative to the loaded `skills/project/SKILL.md`. Top-level wrappers
-  delegate to those skill-local launchers.
+- Claude invokes `research-project`, `research-validate` and `autoresearch` by name. Pi resolves
+  the same executable launchers relative to the loaded `skills/project/SKILL.md` or
+  `skills/autoresearch/SKILL.md`. Top-level wrappers delegate to those skill-local launchers.
 - Never search plugin caches, infer a plugin root from the current directory, depend on
   `CLAUDE_PLUGIN_ROOT` in a session shell, or invoke `manage_workspace.py` and
   `validate_workspace.py` directly from skill instructions.
 - Claude discovers `skills/<name>/SKILL.md` by convention; its `plugin.json` must not contain a
-  `skills` key. After manifest changes, run `claude plugin validate --strict .` and
-  `claude plugin validate --strict plugins/research` where the `claude` CLI is installed. On a
+  `skills` key. After manifest changes, run `claude plugin validate --strict .`,
+  `claude plugin validate --strict plugins/research` and
+  `claude plugin validate --strict plugins/autoresearch` where the `claude` CLI is installed. On a
   host without it, record the validation as not run, with the reason, instead of an acceptance
   check you cannot meet.
 - Skill frontmatter is not portable between hosts. Claude Code honours `user-invocable: false`,
@@ -95,7 +98,7 @@ directory placement. Keep these surfaces aligned:
   precedent. Never reach for `disable-model-invocation` to hide a skill: it is the opposite
   lever, blocking the model from loading the skill, which would break the skill that invokes it.
 - `pyproject.toml` `[project].version` is canonical. It must match the `agents` package in
-  `uv.lock`, the Claude plugin manifest and `package.json`, after the alpha spellings normalize.
+  `uv.lock`, both Claude plugin manifests and `package.json`, after the alpha spellings normalize.
   Committed manifests use SemVer. Run `uv lock` after a bump and the focused CI check:
   `PYTEST_ADDOPTS="-n 0" uv run pytest -q --no-cov tests/plugins/research/test_plugin_versions.py`.
 - A project branch records an alpha line only when it needs a test or experiment build; a project
@@ -118,7 +121,8 @@ when a host renames its tool.
 
 - The dev toolchain and the shipped plugin scripts both require Python 3.11+. The three launchers
   (`research-project`, `research-validate`, `research-dashboard`) source
-  `skills/project/scripts/python_select.sh`, which holds the floor and ranks every candidate it
+  `skills/project/scripts/python_select.sh`, which holds the floor (the `autoresearch` launcher
+  sources a byte-identical copy, pinned by a test) and ranks every candidate it
   probes -- each `python3.NN` name it knows, and `python3` -- by version,
   running the newest that qualifies; then `uv run --python '>=3.11'`; else exits with both fixes. It
   ranks rather than taking the first qualifying name because a host can hold an older `python3.11`
@@ -137,6 +141,13 @@ when a host renames its tool.
   enforced by `tests/plugins/research/test_markdown_width.py`.
 - The project skill's `SKILL.md` plus `references/commands.md` have a word budget enforced by
   `test_default_instruction_payload_budget`; trim before adding.
+- The autoresearch plugin's tests live under `tests/plugins/autoresearch/autoresearch/`. Its
+  scripts need 100% statement coverage and a cyclomatic complexity of at most 10 per function. Its
+  tests get 60 s in all, summed serially (`uv run pytest tests/plugins/autoresearch -n 0 --no-cov
+  --durations=0`), and no single test above 2 s: reuse the campaign fixtures and `tests/templates.py`
+  repositories, inject the clock, write fake hosts and backends as fixture executables, never sleep.
+  `test_design_doc.py` checks that every command the design, the skill and `references/operator.md`
+  name exists and that every YAML example there validates and freezes through `init`.
 
 ## Research workspace invariants
 
