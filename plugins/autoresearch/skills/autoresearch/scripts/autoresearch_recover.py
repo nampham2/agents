@@ -120,7 +120,7 @@ def stray_attempts(ctx: Context, ledger: Ledger, state: dict[str, Any]) -> list[
         pid_file = ctx.workspace / "campaigns" / ledger.campaign / "attempts" / name / "pid"
         pgid = record["pgid"] or (int(pid_file.read_text()) if pid_file.is_file() else None)
         if pgid and group_alive(pgid):
-            kill_group(pgid, _grace(ctx, ledger.campaign, state))
+            kill_group(pgid, _grace(ctx, ledger.campaign, state), reap=True)
         stray.append(name)
     return stray
 

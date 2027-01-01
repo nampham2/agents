@@ -1023,7 +1023,7 @@ def cancel(ctx: "Context", campaign: str, reason: str | None) -> dict[str, Any]:
         grace = resolved_contract(ctx, campaign, state)["host"]["kill_grace_seconds"]
         remote = [name for name in outstanding(state) if state["evaluations"][name]["status"] != "cancel_requested"]
     for pgid in groups:
-        kill_group(pgid, grace)
+        kill_group(pgid, grace, reap=True)  # no Popen of ours holds a fenced group
     for evaluation in remote:
         cancel_evaluation(ctx, campaign, evaluation)
     with run_lock(ctx.workspace, campaign) as held:

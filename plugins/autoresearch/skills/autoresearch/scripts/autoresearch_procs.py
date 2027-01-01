@@ -4,6 +4,7 @@ Every child starts in a new session, so its process group id equals its pid and 
 every process it spawned. Output goes to files, never pipes, so a chatty child cannot block.
 """
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -13,6 +14,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 POLL_SECONDS = 0.01
+KILL_SETTLE_SECONDS = 1.0
+PROC_ROOT = Path("/proc")
 
 
 class ProcResult(NamedTuple):
@@ -38,31 +41,67 @@ def spawn(
             return subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err, stdin=stdin, start_new_session=True)
 
 
+def _live_member(pgid: int, proc_root: Path) -> bool:
+    """Whether /proc lists a process of the group that is not a zombie; unreadable entries are skipped."""
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_text(encoding="ascii", errors="replace").rpartition(")")[2].split()
+        except OSError:
+            continue  # gone between the listing and the read, or not ours to read
+        if len(fields) > 2 and fields[2] == str(pgid) and fields[0] not in ("Z", "X"):
+            return True
+    return False
+
+
 def group_alive(pgid: int) -> bool:
     """Whether any process of the group can still run. A group left with only zombies answers EPERM
-    on macOS; the supervisor only signals groups it started, so EPERM means nothing is left to stop."""
+    on macOS; the supervisor only signals groups it started, so EPERM means nothing is left to stop.
+    Linux lets the probe reach a zombie, so where /proc exists it decides from the members' states."""
     try:
         os.killpg(pgid, 0)
     except (ProcessLookupError, PermissionError):
         return False
-    return True
+    if not PROC_ROOT.is_dir():
+        return True
+    return _live_member(pgid, PROC_ROOT)
 
 
-def kill_group(pgid: int, grace: float, *, sleep: Callable[[float], None] = time.sleep) -> None:
-    """SIGTERM the group, wait up to `grace` seconds for it to go, then SIGKILL what is left."""
+def _reap(pgid: int) -> None:
+    """Collect the exit status of every child of this process in the group that has ended."""
+    try:
+        while os.waitpid(-pgid, os.WNOHANG)[0]:
+            pass
+    except ChildProcessError:
+        pass  # none of the group is our child, or all of it is collected
+
+
+def _wait_gone(pgid: int, seconds: float, sleep: Callable[[float], None]) -> bool:
+    """Poll until the group is gone (True) or `seconds` pass (False); no probe at all for 0."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not group_alive(pgid):
+            return True
+        sleep(POLL_SECONDS)
+    return False
+
+
+def kill_group(pgid: int, grace: float, *, sleep: Callable[[float], None] = time.sleep, reap: bool = False) -> None:
+    """SIGTERM the group, wait up to `grace` seconds for it to go, then SIGKILL what is left and wait
+    briefly for it to die. With `reap`, the children of this process left in the group as zombies are
+    collected; only a caller that holds no `Popen` for the group passes it, or `Popen.wait` reads 0."""
     try:
         os.killpg(pgid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
-        return
-    deadline = time.monotonic() + grace
-    while time.monotonic() < deadline:
-        if not group_alive(pgid):
-            return
-        sleep(POLL_SECONDS)
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        return
+        pass  # gone already, or only zombies left (macOS)
+    else:
+        if not _wait_gone(pgid, grace, sleep):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pgid, signal.SIGKILL)
+                _wait_gone(pgid, KILL_SETTLE_SECONDS, sleep)
+    if reap:
+        _reap(pgid)
 
 
 def _codes(returncode: int) -> tuple[int | None, int | None]:

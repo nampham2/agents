@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -101,3 +102,61 @@ def test_group_helpers_tolerate_a_vanished_or_foreign_group(monkeypatch: pytest.
     monkeypatch.setattr(os, "killpg", gone)
     procs.kill_group(12345, 1)
     assert not procs.group_alive(12345)
+
+
+def _stat(root: Path, pid: int, comm: str, state: str, pgrp: int) -> None:
+    (root / str(pid)).mkdir(parents=True)
+    (root / str(pid) / "stat").write_text(f"{pid} ({comm}) {state} 1 {pgrp} {pgrp} 0 -1 4194560 0 0\n")
+
+
+def test_a_group_of_zombies_is_dead_where_proc_tells(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # On Linux killpg(pgid, 0) succeeds while a zombie member waits for its parent; /proc decides.
+    monkeypatch.setattr(os, "killpg", lambda pgid, number: None)
+    root = tmp_path / "proc"
+    _stat(root, 700, "sleep", "Z", 700)
+    _stat(root, 701, "odd ) name (x", "Z", 700)  # comm holds spaces and parentheses
+    _stat(root, 800, "other", "S", 800)  # a live process of another group
+    (root / "self").mkdir()  # not a pid
+    (root / "702").mkdir()  # vanished: no stat left
+    (root / "704").mkdir()
+    (root / "704" / "stat").write_text("704 (cut")  # truncated: no fields after the name
+    (root / "uptime").write_text("1\n")
+    monkeypatch.setattr(procs, "PROC_ROOT", root)
+    assert not procs.group_alive(700)
+    _stat(root, 703, "sh", "S", 700)
+    assert procs.group_alive(700)
+    assert procs.group_alive(800)
+
+
+def test_without_proc_the_probe_answers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "killpg", lambda pgid, number: None)
+    monkeypatch.setattr(procs, "PROC_ROOT", tmp_path / "absent")
+    assert procs.group_alive(700)
+
+
+def _zombie(pid: int) -> bool:
+    for _ in range(200):
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+        if state.startswith("Z"):
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def test_kill_group_reaps_its_own_children_only_when_asked(tmp_path: Path) -> None:
+    # A caller holding no Popen (recover, cancel) collects the zombie its killed child leaves.
+    child = procs.spawn(
+        ["sleep", "30"], cwd=tmp_path, env=dict(os.environ), stdout=tmp_path / "o", stderr=tmp_path / "o"
+    )
+    os.killpg(child.pid, signal.SIGKILL)
+    assert _zombie(child.pid)  # its status is still unread
+    procs.kill_group(child.pid, 0, reap=True)
+    assert not procs.group_alive(child.pid)
+    with pytest.raises(ChildProcessError):
+        os.waitpid(child.pid, os.WNOHANG)
+    child.returncode = -signal.SIGKILL  # its status went to the reap; keep Popen from waiting again
+    kept = procs.spawn(
+        ["sleep", "30"], cwd=tmp_path, env=dict(os.environ), stdout=tmp_path / "o", stderr=tmp_path / "o"
+    )
+    procs.kill_group(kept.pid, 0)
+    assert kept.wait() in (-signal.SIGTERM, -signal.SIGKILL)  # without reap the status is still the owner's to read
